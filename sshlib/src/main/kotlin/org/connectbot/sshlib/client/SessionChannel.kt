@@ -76,6 +76,9 @@ class SessionChannel internal constructor(
     )
     private val windowAvailable = Channel<Unit>(Channel.CONFLATED)
 
+    // A window adjustment wakes one receiver. Keep competing writers on the mutex.
+    private val writeMutex = Mutex()
+
     private val stdoutIngress = Channel<ByteArray>(Channel.UNLIMITED)
     private val stderrIngress = Channel<ByteArray>(Channel.UNLIMITED)
     private val extendedDataIngress = Channel<Pair<Int, ByteArray>>(Channel.UNLIMITED)
@@ -361,11 +364,13 @@ class SessionChannel internal constructor(
         }
     }
 
-    private suspend fun writeDirect(data: ByteArray) {
+    private suspend fun writeDirect(data: ByteArray) = writeMutex.withLock {
         var offset = 0
         while (offset < data.size) {
             while (window.remoteRemaining <= 0) {
-                windowAvailable.receive()
+                if (windowAvailable.receiveCatching().isClosed) {
+                    throw SshException("Cannot send data after EOF or CLOSE on channel $localChannelNumber")
+                }
             }
             var admittedBytes = 0
             if (!lifecycle.sendData {
@@ -474,7 +479,10 @@ class SessionChannel internal constructor(
     override suspend fun readExtended(): Pair<Int, ByteArray>? = _extendedData.receiveCatching().getOrNull()
 
     override suspend fun sendEof() {
-        lifecycle.sendEof { connection.sendChannelEof(_remoteChannelNumber) }
+        lifecycle.sendEof {
+            windowAvailable.close()
+            connection.sendChannelEof(_remoteChannelNumber)
+        }
     }
 
     private suspend fun performSendRequest(action: suspend () -> CompletableDeferred<Boolean>?): Boolean {
