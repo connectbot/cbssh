@@ -190,7 +190,7 @@ class SftpClientImplTest {
     }
 
     @Test
-    fun `file operations map eof status errors and unexpected packets`() = runBlocking {
+    fun `file operations map eof status errors and unexpected packets`(): Unit = runBlocking {
         val handle = SftpFileHandle(byteArrayOf(1))
         val eofClient = createClient(
             FakeSshSession(responseFor = { type, _ ->
@@ -218,7 +218,7 @@ class SftpClientImplTest {
         )
         assertIs<SftpResult.ProtocolError>(protocolClient.open("/bad", setOf(SftpOpenFlag.READ)))
         assertIs<SftpResult.ProtocolError>(protocolClient.read(handle, 0, 1))
-        assertEquals(SftpResult.Success(Unit), protocolClient.close(handle))
+        assertIs<SftpResult.ProtocolError>(protocolClient.close(handle))
     }
 
     @Test
@@ -253,7 +253,7 @@ class SftpClientImplTest {
     }
 
     @Test
-    fun `stat and status operations map errors and unexpected success packets`() = runBlocking {
+    fun `stat and status operations map errors and unexpected success packets`(): Unit = runBlocking {
         val errorClient = createClient(
             FakeSshSession(responseFor = { _, _ -> response(SSH_FXP_STATUS, statusPayload(SftpStatusCode.FAILURE)) }),
         )
@@ -266,7 +266,7 @@ class SftpClientImplTest {
         val protocolClient = createClient(FakeSshSession(responseFor = { _, _ -> response(SSH_FXP_VERSION, byteArrayOf()) }))
         assertIs<SftpResult.ProtocolError>(protocolClient.stat("/path"))
         assertIs<SftpResult.ProtocolError>(protocolClient.fstat(handle))
-        assertEquals(SftpResult.Success(Unit), protocolClient.remove("/path"))
+        assertIs<SftpResult.ProtocolError>(protocolClient.remove("/path"))
     }
 
     @Test

@@ -21,6 +21,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.connectbot.sshlib.SshException
 import org.connectbot.sshlib.protocol.SshChannelAcceptedTransition
 import org.connectbot.sshlib.protocol.SshChannelEffect
@@ -47,6 +49,9 @@ internal class ForwardingChannel(
         remoteInitial = remoteWindowSizeInitial,
     )
     private val windowAvailable = Channel<Unit>(Channel.CONFLATED)
+
+    // A window adjustment wakes one receiver. Keep competing writers on the mutex.
+    private val writeMutex = Mutex()
 
     private val incomingIngress = Channel<ByteArray>(Channel.UNLIMITED)
     private val _incomingData = Channel<ByteArray>(Channel.RENDEZVOUS)
@@ -172,11 +177,13 @@ internal class ForwardingChannel(
         delivery.abort()
     }
 
-    suspend fun sendData(data: ByteArray) {
+    suspend fun sendData(data: ByteArray) = writeMutex.withLock {
         var offset = 0
         while (offset < data.size) {
             while (window.remoteRemaining <= 0) {
-                windowAvailable.receive()
+                if (windowAvailable.receiveCatching().isClosed) {
+                    throw SshException("Cannot send data after EOF or CLOSE on forwarding channel $localChannelNumber")
+                }
             }
             var chunkSize = 0
             if (!lifecycle.sendData {
@@ -194,7 +201,10 @@ internal class ForwardingChannel(
     }
 
     suspend fun sendEof() {
-        lifecycle.sendEof { connection.sendChannelEof(remoteChannelNumber) }
+        lifecycle.sendEof {
+            windowAvailable.close()
+            connection.sendChannelEof(remoteChannelNumber)
+        }
     }
 
     suspend fun close() {
