@@ -702,6 +702,7 @@ package org.connectbot.sshlib {
     method public suspend java.lang.Object? forwardStream(io.ktor.utils.io.ByteReadChannel readChannel, io.ktor.utils.io.ByteWriteChannel writeChannel, java.lang.String remoteHost, int remotePort, optional java.lang.String originAddr, optional int originPort, kotlin.coroutines.Continuation<? super org.connectbot.sshlib.StreamForwarder?>);
     method @InaccessibleFromKotlin public org.connectbot.sshlib.ConnectionInfo? getConnectionInfo();
     method @InaccessibleFromKotlin public kotlinx.coroutines.flow.SharedFlow<java.lang.Throwable?> getDisconnectedFlow();
+    method @InaccessibleFromKotlin public Long? getLastRekeyAtEpochMillis();
     method @InaccessibleFromKotlin public java.util.List<org.connectbot.sshlib.AlgorithmPolicyWarning> getPolicyWarnings();
     method @InaccessibleFromKotlin public boolean isAuthenticated();
     method public boolean isPrivateKeyEncrypted(byte[] privateKeyData);
@@ -717,6 +718,7 @@ package org.connectbot.sshlib {
     property public org.connectbot.sshlib.ConnectionInfo? connectionInfo;
     property public kotlinx.coroutines.flow.SharedFlow<java.lang.Throwable?> disconnectedFlow;
     property public boolean isAuthenticated;
+    property public Long? lastRekeyAtEpochMillis;
     property public java.util.List<org.connectbot.sshlib.AlgorithmPolicyWarning> policyWarnings;
     property public java.net.InetSocketAddress? remoteAddress;
     field public static final org.connectbot.sshlib.SshClient.Companion Companion;
