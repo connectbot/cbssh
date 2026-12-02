@@ -447,6 +447,7 @@ $dokka.location:org.connectbot.sshlib/SshClient/forwardStream/#io.ktor.utils.io.
 $dokka.location:org.connectbot.sshlib/SshClient/isAuthenticated/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ssh-client/is-authenticated.html
 $dokka.location:org.connectbot.sshlib/SshClient/isPrivateKeyEncrypted/#kotlin.ByteArray/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ssh-client/is-private-key-encrypted.html
 $dokka.location:org.connectbot.sshlib/SshClient/isPrivateKeyEncrypted/#kotlin.String/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ssh-client/is-private-key-encrypted.html
+$dokka.location:org.connectbot.sshlib/SshClient/lastRekeyAtEpochMillis/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ssh-client/last-rekey-at-epoch-millis.html
 $dokka.location:org.connectbot.sshlib/SshClient/localPortForward/#java.net.InetSocketAddress#kotlin.String#kotlin.Int/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ssh-client/local-port-forward.html
 $dokka.location:org.connectbot.sshlib/SshClient/localPortForward/#kotlin.Int#kotlin.String#kotlin.Int/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ssh-client/local-port-forward.html
 $dokka.location:org.connectbot.sshlib/SshClient/openDirectTcpipTransport/#kotlin.String#kotlin.Int#kotlin.String#kotlin.Int/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ssh-client/open-direct-tcpip-transport.html
