@@ -1,8 +1,34 @@
 # Changelog
 
-## [Unreleased][Unreleased]
+## [0.6.11][0.6.11]
+
+Changes for library users since `0.6.10`.
+
+### Added
+
+- Added `SshClient.lastRekeyAtEpochMillis` to report when the most recent
+  rekey completed, in milliseconds since the Unix epoch.
+
+### Fixed
+
+- Fixed concurrent writes stalling on session and forwarding channels when
+  the server replenished the send window. Sending EOF now also wakes writers
+  waiting for window space.
+- Fixed SFTP operations that expect a status reply so they report success
+  only when the server returns `SSH_FX_OK`.
+
+## [0.6.10][0.6.10]
 
 Changes for library users since `0.6.9`.
+
+### Changed
+
+- Reduced allocations during SSH packet processing by reusing buffers.
+
+### Fixed
+
+- Fixed agent forwarding so the server receives the forwarding request before
+  the shell starts and can set `SSH_AUTH_SOCK` for the session.
 
 ## [0.6.9][0.6.9]
 
@@ -345,7 +371,8 @@ Changes for library users since `0.2.1`.
 - Limited zlib decompression output per packet to reduce decompression-bomb
   denial-of-service risk.
 
-[Unreleased]: https://github.com/connectbot/cbssh/compare/v0.6.9...main
+[0.6.11]: https://github.com/connectbot/cbssh/compare/v0.6.10...v0.6.11
+[0.6.10]: https://github.com/connectbot/cbssh/compare/v0.6.9...v0.6.10
 [0.6.9]: https://github.com/connectbot/cbssh/compare/v0.6.8...v0.6.9
 [0.6.8]: https://github.com/connectbot/cbssh/compare/v0.6.7...v0.6.8
 [0.6.7]: https://github.com/connectbot/cbssh/compare/v0.6.6...v0.6.7
