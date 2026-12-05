@@ -1,6 +1,6 @@
 [versions]
 serialization = "1.13.0"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 clikt = "5.2.1"
 spotless = "8.12.0"
 kaitai = "0.11"
