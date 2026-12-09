@@ -28,7 +28,7 @@ plugins {
 
 apply(from = rootProject.file("gradle/publication-staging.gradle.kts"))
 
-val kaitaiInputDir = file("src/main/resources/kaitai")
+val kaitaiInputDir = file("src/main/kaitai")
 val kaitaiOutputDir = file("build/generated/kaitai")
 val kaitaiCompiler = configurations.create("kaitaiCompiler")
 
@@ -101,6 +101,12 @@ java {
     withSourcesJar()
     toolchain {
         languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+tasks.named<Jar>("sourcesJar") {
+    from(kaitaiInputDir) {
+        into("kaitai")
     }
 }
 
