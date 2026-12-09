@@ -73,6 +73,7 @@ val testJdkVersion = providers.gradleProperty("jdkVersion").map(String::toInt).o
 
 tasks.test {
     useJUnitPlatform()
+    maxHeapSize = "1g"
     javaLauncher.set(
         javaToolchains.launcherFor {
             languageVersion.set(JavaLanguageVersion.of(testJdkVersion.get()))
