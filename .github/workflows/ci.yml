@@ -2,7 +2,7 @@
 name: Continuous Integration
 on:
   push:
-    branches: ['**', '!renovate/**']
+    branches: ['*', 'release/*', 'release-work/*']
     tags: ['v*.*.*']
   pull_request:
     branches: [main, 'release/**']
