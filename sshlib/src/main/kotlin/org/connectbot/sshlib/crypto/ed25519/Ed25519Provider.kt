@@ -20,6 +20,7 @@
 package org.connectbot.sshlib.crypto.ed25519
 
 import java.security.AccessController
+import java.security.InvalidParameterException
 import java.security.PrivilegedAction
 import java.security.Provider
 
@@ -35,21 +36,27 @@ internal class Ed25519Provider : Provider(NAME, 1.0, "ConnectBot Ed25519 JCA Pro
     }
 
     private fun setup() {
-        val packageName = Ed25519Provider::class.java.`package`.name
-        put("KeyFactory.$KEY_ALGORITHM", "$packageName.Ed25519KeyFactory")
-        put("KeyPairGenerator.$KEY_ALGORITHM", "$packageName.Ed25519KeyPairGenerator")
+        putService(Ed25519Service(this, "KeyFactory", Ed25519KeyFactory::class.java.name, ::Ed25519KeyFactory))
+        putService(Ed25519Service(this, "KeyPairGenerator", Ed25519KeyPairGenerator::class.java.name, ::Ed25519KeyPairGenerator))
+    }
 
-        // OID aliases: id-Ed25519 OBJECT IDENTIFIER ::= { 1 3 101 112 }
-        put("Alg.Alias.KeyFactory.1.3.101.112", KEY_ALGORITHM)
-        put("Alg.Alias.KeyFactory.EdDSA", KEY_ALGORITHM)
-        put("Alg.Alias.KeyFactory.OID.1.3.101.112", KEY_ALGORITHM)
-        put("Alg.Alias.KeyPairGenerator.1.3.101.112", KEY_ALGORITHM)
-        put("Alg.Alias.KeyPairGenerator.EdDSA", KEY_ALGORITHM)
-        put("Alg.Alias.KeyPairGenerator.OID.1.3.101.112", KEY_ALGORITHM)
+    private class Ed25519Service(
+        provider: Ed25519Provider,
+        type: String,
+        className: String,
+        private val create: () -> Any,
+    ) : Service(provider, type, KEY_ALGORITHM, className, ALIASES, emptyMap()) {
+        override fun newInstance(constructorParameter: Any?): Any {
+            if (constructorParameter != null) {
+                throw InvalidParameterException("$type does not accept a constructor parameter")
+            }
+            return create()
+        }
     }
 
     companion object {
         const val NAME = "ConnectBot Ed25519 Provider"
         const val KEY_ALGORITHM = "Ed25519"
+        private val ALIASES = listOf("1.3.101.112", "EdDSA", "OID.1.3.101.112")
     }
 }
