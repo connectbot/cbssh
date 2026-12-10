@@ -47,6 +47,7 @@ import org.connectbot.sshlib.protocol.ChannelRequestExitStatus
 import org.connectbot.sshlib.protocol.InvalidMessage
 import org.connectbot.sshlib.protocol.SshEnums
 import org.connectbot.sshlib.protocol.SshMsgChannelData
+import org.connectbot.sshlib.protocol.SshMsgChannelEof
 import org.connectbot.sshlib.protocol.SshMsgChannelFailure
 import org.connectbot.sshlib.protocol.SshMsgChannelOpen
 import org.connectbot.sshlib.protocol.SshMsgChannelOpenConfirmation
@@ -142,6 +143,7 @@ class FakeSshServer(
     private val receivedChannelOpenConfirmations = Channel<SshMsgChannelOpenConfirmation>(Channel.UNLIMITED)
     private val receivedChannelOpenFailures = Channel<SshMsgChannelOpenFailure>(Channel.UNLIMITED)
     private val receivedChannelData = Channel<SshMsgChannelData>(Channel.UNLIMITED)
+    private val receivedChannelEofs = Channel<SshMsgChannelEof>(Channel.UNLIMITED)
     private val receivedChannelWindowAdjusts = Channel<SshMsgChannelWindowAdjust>(Channel.UNLIMITED)
     private val receivedUnimplemented = Channel<SshMsgUnimplemented>(Channel.UNLIMITED)
     private val receivedGlobalRequests = Channel<SshMsgGlobalRequest>(Channel.UNLIMITED)
@@ -258,6 +260,12 @@ class FakeSshServer(
                         }
 
                         SshEnums.MessageType.SSH_MSG_CHANNEL_CLOSE -> receivedClosingPackets.trySend(msgType)
+
+                        SshEnums.MessageType.SSH_MSG_CHANNEL_EOF -> {
+                            val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
+                            val eof = SshMsgChannelEof(ByteBufferKaitaiStream(bodyBytes)).apply { _read() }
+                            receivedChannelEofs.trySend(eof)
+                        }
 
                         SshEnums.MessageType.SSH_MSG_EXT_INFO -> {
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
@@ -1074,6 +1082,8 @@ class FakeSshServer(
     suspend fun awaitChannelOpenFailure(): SshMsgChannelOpenFailure = receivedChannelOpenFailures.receive()
 
     suspend fun awaitChannelData(): SshMsgChannelData = receivedChannelData.receive()
+
+    suspend fun awaitChannelEof(): SshMsgChannelEof = receivedChannelEofs.receive()
 
     suspend fun awaitChannelWindowAdjust(): SshMsgChannelWindowAdjust = receivedChannelWindowAdjusts.receive()
 }
