@@ -14,7 +14,19 @@
         "status": "success"
       }
     },
-    "v0.6.12": {},
+    "v0.6.12": {
+      "published": {
+        "commit": "11ba1c45cea303f66d4c1f82c76f6ac6f18f6bf5",
+        "config": "81be23f7d39814bd7c2a22724f881f8bd2920aeb29be3f7685bfb86593430b8c",
+        "policy": 1
+      },
+      "attempt": {
+        "commit": "11ba1c45cea303f66d4c1f82c76f6ac6f18f6bf5",
+        "config": "81be23f7d39814bd7c2a22724f881f8bd2920aeb29be3f7685bfb86593430b8c",
+        "policy": 1,
+        "status": "success"
+      }
+    },
     "v0.6.11": {
       "published": {
         "commit": "bc54ed7bc7f5ff01b62ecfce1885b994bab11de9",
