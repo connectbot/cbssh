@@ -3,12 +3,12 @@
   "versions": {
     "main": {
       "published": {
-        "commit": "52371d5b16e574c27aa25306e7d9711f7363a340",
+        "commit": "57c336627b880d14982f7488c0ef1a9643919065",
         "config": "81be23f7d39814bd7c2a22724f881f8bd2920aeb29be3f7685bfb86593430b8c",
         "policy": 1
       },
       "attempt": {
-        "commit": "52371d5b16e574c27aa25306e7d9711f7363a340",
+        "commit": "57c336627b880d14982f7488c0ef1a9643919065",
         "config": "81be23f7d39814bd7c2a22724f881f8bd2920aeb29be3f7685bfb86593430b8c",
         "policy": 1,
         "status": "success"
