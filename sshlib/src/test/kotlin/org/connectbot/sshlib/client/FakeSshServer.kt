@@ -117,6 +117,7 @@ class FakeSshServer(
 
     var advertisePing: Boolean = false
     var advertiseExtInfo: Boolean = false
+    var initialExtensions: Map<String, ByteArray> = emptyMap()
     var kexAlgorithms: String? = null
     var encryptionAlgorithm: String = "aes128-ctr"
 
@@ -194,7 +195,13 @@ class FakeSshServer(
 
         // Initial KEX: reads directly from serverIo (no reader coroutine yet)
         doFullKex(serverIo)
-        sendExtInfo(serverIo)
+        val extensions = buildMap {
+            putAll(initialExtensions)
+            if (advertiseExtInfo && advertisePing) {
+                put("ping@openssh.com", "0".toByteArray(Charsets.US_ASCII))
+            }
+        }
+        if (extensions.isNotEmpty()) sendCustomExtInfo(extensions)
 
         // After initial KEX, the client MAY send SSH_MSG_EXT_INFO,
         // followed by a SERVICE_REQUEST (ssh-userauth).
@@ -661,23 +668,6 @@ class FakeSshServer(
         msg._check()
         writeMutex.withLock {
             serverIo.writePacket(SshEnums.MessageType.SSH_MSG_EXT_INFO.id().toInt(), msg.toByteArray())
-        }
-    }
-
-    private suspend fun sendExtInfo(io: PacketIO) {
-        if (!advertiseExtInfo || !advertisePing) return
-        val msg = SshMsgExtInfo()
-        msg.setNumExtensions(1L)
-        val ext = SshMsgExtInfo.Extension()
-        ext.set_root(msg)
-        ext.set_parent(msg)
-        ext.setExtensionName(createAsciiString("ping@openssh.com"))
-        ext.setExtensionValue(createByteString("0".toByteArray(Charsets.US_ASCII)))
-        ext._check()
-        msg.setExtensions(arrayListOf(ext))
-        msg._check()
-        writeMutex.withLock {
-            io.writePacket(SshEnums.MessageType.SSH_MSG_EXT_INFO.id().toInt(), msg.toByteArray())
         }
     }
 
