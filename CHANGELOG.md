@@ -1,8 +1,15 @@
 # Changelog
 
-## [Unreleased][Unreleased]
+## [0.6.13][0.6.13]
 
 Changes for library users since `0.6.12`.
+
+### Fixed
+
+- Fixed RSA public-key authentication with OpenSSH 7.2 through 9.5. These
+  servers send `SSH_MSG_EXT_INFO` without advertising `ext-info-s` in
+  their key exchange algorithm list. The client now accepts the packet
+  and uses `server-sig-algs` to select an RSA signature algorithm (#471).
 
 ## [0.6.12][0.6.12]
 
@@ -386,7 +393,7 @@ Changes for library users since `0.2.1`.
 - Limited zlib decompression output per packet to reduce decompression-bomb
   denial-of-service risk.
 
-[Unreleased]: https://github.com/connectbot/cbssh/compare/v0.6.12...main
+[0.6.13]: https://github.com/connectbot/cbssh/compare/v0.6.12...v0.6.13
 [0.6.12]: https://github.com/connectbot/cbssh/compare/v0.6.11...v0.6.12
 [0.6.11]: https://github.com/connectbot/cbssh/compare/v0.6.10...v0.6.11
 [0.6.10]: https://github.com/connectbot/cbssh/compare/v0.6.9...v0.6.10
