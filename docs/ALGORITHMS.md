@@ -12,6 +12,22 @@ the ordered, comma-separated `kexAlgorithms`, `hostKeyAlgorithms`,
 `encryptionAlgorithms`, and `macAlgorithms` strings in `SshClientConfig` to
 override the defaults.
 
+## Checking negotiated algorithms
+
+After connecting, inspect `SshClient.connectionInfo`. For example,
+`kexAlgorithm` can be `mlkem768x25519-sha256` while
+`serverHostKeyAlgorithm` is still `ssh-ed25519`. Both
+`sntrup761x25519-sha512` and `sntrup761x25519-sha512@openssh.com` also
+set `isPostQuantumSecure` to true. This flag covers key exchange only. Check the server
+host key separately for a composite signature such as `ssh-mldsa44-ed25519`.
+User authentication is independent of both fields.
+
+`CryptoPolicyPreset.FUTURE` requires hybrid key exchange and also raises
+cipher and key size requirements. It still permits classical host keys.
+Composite signatures require a compatible provider and peer. See the
+[ConnectBot Android guide](https://connectbot.org/guides/post-quantum-ssh/)
+for server compatibility and migration advice.
+
 ## Authentication
 
 - `keyboard-interactive`
