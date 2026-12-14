@@ -237,6 +237,7 @@ $dokka.location:org.connectbot.sshlib/ConnectionInfo/ConnectionInfo/#kotlin.Stri
 $dokka.location:org.connectbot.sshlib/ConnectionInfo/encryptionAlgorithmC2S/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connection-info/encryption-algorithm-c2-s.html
 $dokka.location:org.connectbot.sshlib/ConnectionInfo/encryptionAlgorithmS2C/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connection-info/encryption-algorithm-s2-c.html
 $dokka.location:org.connectbot.sshlib/ConnectionInfo/isPostQuantumSecure/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connection-info/is-post-quantum-secure.html
+$dokka.location:org.connectbot.sshlib/ConnectionInfo/isServerHostKeyPostQuantum/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connection-info/is-server-host-key-post-quantum.html
 $dokka.location:org.connectbot.sshlib/ConnectionInfo/kexAlgorithm/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connection-info/kex-algorithm.html
 $dokka.location:org.connectbot.sshlib/ConnectionInfo/macAlgorithmC2S/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connection-info/mac-algorithm-c2-s.html
 $dokka.location:org.connectbot.sshlib/ConnectionInfo/macAlgorithmS2C/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connection-info/mac-algorithm-s2-c.html

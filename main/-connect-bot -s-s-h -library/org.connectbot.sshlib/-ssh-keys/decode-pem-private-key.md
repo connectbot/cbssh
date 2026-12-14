@@ -18,7 +18,7 @@ Supports RSA, ECDSA (nistp256/384/521), and Ed25519 keys in:
 - 
    PKCS#8 (`BEGIN PRIVATE KEY`)
 - 
-   ML-DSA-44/Ed25519 composite keys in OpenSSH or PKCS#8 format
+   ML-DSA-44/Ed25519 and ML-DSA-87/P-384 composite keys in OpenSSH or PKCS#8 format
 - 
    Pure ML-DSA keys in PKCS#8 format
 
