@@ -18,6 +18,7 @@
 package org.connectbot.sshlib.crypto
 
 import io.kaitai.struct.ByteBufferKaitaiStream
+import io.kaitai.struct.KaitaiStream
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.connectbot.sshlib.SshException
 import org.connectbot.sshlib.SshKeys
@@ -95,22 +96,69 @@ internal class MldsaKeyEncodingTest {
         Unit
     }
 
-    @Test
-    fun `composite OpenSSH keys preserve seeds with optional bcrypt encryption`() = withMldsaTestProvider { provider ->
-        val pair = KeyPairGenerator.getInstance("MLDSA44-Ed25519-SHA512", provider).generateKeyPair()
+    @ParameterizedTest
+    @EnumSource(MldsaAlgorithm::class, names = ["MLDSA44_ED25519", "MLDSA87_P384"])
+    fun `composite OpenSSH keys preserve components with optional bcrypt encryption`(parameter: MldsaAlgorithm) = withMldsaTestProvider { provider ->
+        val pair = KeyPairGenerator.getInstance(parameter.jcaName, provider).generateKeyPair()
         for (password in listOf(null, "test passphrase")) {
             val encoded = SshKeys.encodeOpenSshPrivateKey(pair, password)
             assertEquals(password != null, PrivateKeyReader.isEncrypted(encoded))
             assertUsable(pair, SshKeys.decodePemPrivateKey(encoded, password))
             if (password != null) assertFailsWith<SshException> { SshKeys.decodePemPrivateKey(encoded, "wrong passphrase") }
         }
-        val other = KeyPairGenerator.getInstance("MLDSA44-Ed25519-SHA512", provider).generateKeyPair()
+        val other = KeyPairGenerator.getInstance(parameter.jcaName, provider).generateKeyPair()
         assertFailsWith<SshException> { SshKeys.encodeOpenSshPrivateKey(KeyPair(other.public, pair.private)) }
         // The SSH ML-DSA draft does not define an OpenSSH private-key container for pure ML-DSA.
         val pure = KeyPairGenerator.getInstance("ML-DSA-44", provider).generateKeyPair()
         assertFailsWith<SshException> { SshKeys.encodeOpenSshPrivateKey(pure) }
         Unit
     }
+
+    @ParameterizedTest
+    @EnumSource(MldsaAlgorithm::class, names = ["MLDSA44_ED25519", "MLDSA87_P384"])
+    fun `OpenSSH composite import consumes only the key fields`(parameter: MldsaAlgorithm) = withMldsaTestProvider { provider ->
+        val pair = KeyPairGenerator.getInstance(parameter.jcaName, provider).generateKeyPair()
+        val name = encodeSshString(parameter.sshName.toByteArray())
+        val fields = MldsaPrivateKeys.exportOpenSsh(parameter, pair)
+        val comment = encodeSshString("user@host".toByteArray())
+        val input = ByteBuffer.wrap(name + fields + comment)
+        input.position(name.size)
+        assertUsable(pair, MldsaPrivateKeys.importOpenSsh(parameter, input))
+        assertEquals(comment.size, input.remaining())
+    }
+
+    @Test
+    fun `draft composite signatures 01 P384 public and private examples round trip`() = withMldsaTestProvider {
+        // Section 4.1.4 key fields from the draft example, including the sign padding on d.
+        val resource = "/keys/draft-ietf-sshm-composite-sigs-01-p384.b64"
+        val vector = Base64.getMimeDecoder().decode(checkNotNull(javaClass.getResourceAsStream(resource)).use { it.readBytes() })
+        val name = encodeSshString("ssh-mldsa87-p384".toByteArray())
+        val pair = decodeP384(vector.copyOfRange(name.size, vector.size))
+        val publicKey = SshSigning.encodePublicKey(pair)
+        assertContentEquals(vector.copyOfRange(0, 2717), publicKey.publicKeyBlob)
+        assertContentEquals(vector, name + MldsaPrivateKeys.exportOpenSsh(MldsaAlgorithm.MLDSA87_P384, pair))
+    }
+
+    @Test
+    fun `OpenSSH P384 rejects invalid scalar encodings and trailing component bytes`() = withMldsaTestProvider { provider ->
+        val pair = KeyPairGenerator.getInstance(MldsaAlgorithm.MLDSA87_P384.jcaName, provider).generateKeyPair()
+        val fields = MldsaPrivateKeys.exportOpenSsh(MldsaAlgorithm.MLDSA87_P384, pair)
+        val publicPart = fields.copyOfRange(0, 4 + 2693)
+        val seed = fields.copyOfRange(publicPart.size + 4, publicPart.size + 4 + 32)
+        assertFailsWith<RuntimeException> { decodeP384(publicPart + encodeSshString(seed + encodeSshString(byteArrayOf()))) }
+        for (scalar in listOf(byteArrayOf(0), byteArrayOf(-1), byteArrayOf(0, 1), ByteArray(49) { 1 })) {
+            val malformed = publicPart + encodeSshString(seed + encodeSshString(scalar))
+            assertFailsWith<KaitaiStream.ValidationExprError> { decodeP384(malformed) }
+        }
+        val secret = fields.copyOfRange(publicPart.size + 4, fields.size)
+        assertFailsWith<KaitaiStream.ValidationExprError> { decodeP384(publicPart + encodeSshString(seed + encodeSshString(byteArrayOf(1)) + 0)) }
+        val outOfRange = byteArrayOf(0) + ByteArray(48) { -1 }
+        assertFailsWith<SshException> { decodeP384(publicPart + encodeSshString(seed + encodeSshString(outOfRange))) }
+        assertFailsWith<SshException> { decodeP384(publicPart + encodeSshString(secret.apply { this[0]++ })) }
+        Unit
+    }
+
+    private fun decodeP384(bytes: ByteArray): KeyPair = MldsaPrivateKeys.importOpenSsh(MldsaAlgorithm.MLDSA87_P384, ByteBuffer.wrap(bytes))
 
     @Test
     fun `OpenSSH schema rejects malformed public and seed lengths`() {

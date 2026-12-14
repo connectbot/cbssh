@@ -56,6 +56,9 @@ import org.connectbot.sshlib.PublicKey as SshHostKey
 /** These providers are test dependencies only; production operations use the installed JCA registry. */
 internal inline fun <T> withMldsaTestProvider(block: (Provider) -> T): T {
     val provider = Conscrypt.newProviderBuilder().setName("CbsshMldsaTest").build()
+    // The OpenJDK uber jar advertises ML-KEM but omits its KEM SPI on JDK 21.
+    // Keep key exchange on the normal JVM or bundled provider during signature tests.
+    provider.remove("KEM.ML-KEM")
     Security.addProvider(provider)
     try {
         return block(provider)
@@ -245,7 +248,7 @@ internal class MldsaSignatureAlgorithmTest {
     }
 }
 
-private class RejectingMldsaProvider : Provider("RejectingMldsa", 1.0, "Raw keys unavailable") {
+private class RejectingMldsaProvider : Provider("RejectingMldsa", "1.0", "Raw keys unavailable") {
     init {
         for (parameter in MldsaAlgorithm.entries) {
             put("KeyFactory.${parameter.jcaName}", RejectingMldsaKeyFactory::class.java.name)

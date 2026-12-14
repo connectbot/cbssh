@@ -1055,6 +1055,8 @@ class SshConnection(
                     else -> continue
                 }
             }
+            // The authentication helpers can return either result after a server reply.
+            @Suppress("kotlin:S6531")
             when (result) {
                 is InternalAuthResult.Success -> return PublicAuthResult.Success
 
@@ -1479,7 +1481,12 @@ class SshConnection(
         rekeyTimerJob?.cancel()
     }
 
+    @Volatile
+    internal var lastRekeyAtEpochMillis: Long? = null
+        private set
+
     private fun rekeyComplete() {
+        lastRekeyAtEpochMillis = System.currentTimeMillis()
         logger.info("Re-key complete")
         packetIO.resetByteCounters()
         isRekeying = false
@@ -1701,10 +1708,6 @@ class SshConnection(
     }
 
     private fun processServerExtInfo(extInfo: SshMsgExtInfo) {
-        if (!serverAdvertisesExtInfo) {
-            logger.warn("Ignoring SSH_MSG_EXT_INFO because server did not advertise ext-info-s")
-            return
-        }
         if (serverExtInfoReceivedCount >= 2) {
             logger.warn("Ignoring unexpected extra SSH_MSG_EXT_INFO from server")
             return

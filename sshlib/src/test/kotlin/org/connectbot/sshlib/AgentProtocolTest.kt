@@ -46,6 +46,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 import java.security.KeyPairGenerator
@@ -482,14 +484,16 @@ class AgentProtocolTest {
     private val noopVerifier: SessionBindVerifier = SessionBindVerifier { _, _, _ -> true }
     private val rejectingVerifier: SessionBindVerifier = SessionBindVerifier { _, _, _ -> false }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = ["MLDSA44-Ed25519-SHA512", "MLDSA87-ECDSA-P384-SHA512"])
     @ResourceLock("JCA_PROVIDERS")
-    fun `session binding verifies composite host signatures`() = withMldsaTestProvider { provider ->
+    fun `session binding verifies composite host signatures`(algorithm: String) = withMldsaTestProvider { provider ->
         runTest {
-            val pair = KeyPairGenerator.getInstance("MLDSA44-Ed25519-SHA512", provider).generateKeyPair()
-            val hostKey = SshSigning.encodePublicKey(pair).publicKeyBlob
+            val pair = KeyPairGenerator.getInstance(algorithm, provider).generateKeyPair()
+            val key = SshSigning.encodePublicKey(pair)
+            val hostKey = key.publicKeyBlob
             val sessionId = byteArrayOf(1, 2, 3, 4)
-            val signature = SshSigning.signWithKeyPair("ssh-mldsa44-ed25519", pair, sessionId)
+            val signature = SshSigning.signWithKeyPair(key.algorithmName, pair, sessionId)
             val agent = object : AgentProvider {
                 override suspend fun getIdentities() = AgentResult.Success(emptyList<AgentIdentity>())
                 override suspend fun signData(context: AgentSigningContext) = AgentResult.Success(null)

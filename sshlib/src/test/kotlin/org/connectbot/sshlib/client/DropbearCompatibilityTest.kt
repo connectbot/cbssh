@@ -105,7 +105,7 @@ class DropbearCompatibilityTest {
         @JvmStatic
         fun hostKeyConfigs() = listOf(
             HostKeyConfig("/etc/dropbear/dropbear_ed25519_host_key", "ssh-ed25519"),
-            HostKeyConfig("/etc/dropbear/dropbear_ecdsa_host_key", "ecdsa-sha2-nistp256"),
+            HostKeyConfig("/etc/dropbear/dropbear_ecdsa_host_key", "ecdsa-sha2-nistp384"),
             HostKeyConfig("/etc/dropbear/dropbear_rsa_host_key", "rsa-sha2-256"),
         )
 

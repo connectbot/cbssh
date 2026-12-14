@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -128,7 +128,7 @@ internal class DynamicPortForwarder(
             return
         }
 
-        val forwarder = DataForwarder(scope, sshChannel, readChannel, writeChannel)
+        val forwarder = DataForwarder(scope, sshChannel, readChannel, writeChannel, closeTransport = socket::close)
         synchronized(dataForwarders) { dataForwarders.add(forwarder) }
         forwarder.start()
     }

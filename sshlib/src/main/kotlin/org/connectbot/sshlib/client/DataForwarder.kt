@@ -23,20 +23,24 @@ import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Bidirectional data forwarder between a TCP connection (Ktor channels) and an SSH
  * forwarding channel.
  *
- * Runs two coroutines: TCP→SSH and SSH→TCP, cancelling both when either side closes.
+ * After TCP input EOF, SSH replies continue until the peer ends its stream or a reply read times out.
  */
 internal class DataForwarder(
     private val scope: CoroutineScope,
@@ -48,6 +52,7 @@ internal class DataForwarder(
     companion object {
         private val logger = LoggerFactory.getLogger(DataForwarder::class.java)
         private const val BUFFER_SIZE = 32 * 1024
+        private val replyReadTimeout = 3.minutes
     }
 
     private var job: Job? = null
@@ -56,11 +61,14 @@ internal class DataForwarder(
         job = scope.launch {
             try {
                 coroutineScope {
-                    val tcpToSsh = launch { forwardTcpToSsh() }
-                    val sshToTcp = launch { forwardSshToTcp() }
+                    val tcpToSsh = async { forwardTcpToSsh() }
+                    val sshToTcp = launch { forwardSshToTcp(tcpToSsh) }
 
-                    // When either direction finishes, cancel the other
-                    awaitFirst(tcpToSsh, sshToTcp)
+                    select<Unit> {
+                        sshToTcp.onJoin { tcpToSsh.cancel() }
+                        // Successful completion means SSH EOF was sent. Keep relaying the reply.
+                        tcpToSsh.onAwait { sshToTcp.join() }
+                    }
                 }
             } catch (_: CancellationException) {
                 // Normal shutdown
@@ -76,39 +84,29 @@ internal class DataForwarder(
         }
     }
 
-    private suspend fun awaitFirst(vararg jobs: Job) {
-        try {
-            select {
-                jobs.forEach { job ->
-                    job.onJoin { }
-                }
-            }
-        } finally {
-            jobs.forEach { it.cancel() }
-        }
-    }
-
     private suspend fun forwardTcpToSsh() {
         val buffer = ByteArray(BUFFER_SIZE)
-        try {
-            while (!tcpRead.isClosedForRead) {
-                val bytesRead = tcpRead.readAvailable(buffer)
-                if (bytesRead == -1) break
-                if (bytesRead > 0) {
-                    sshChannel.sendData(buffer.copyOf(bytesRead))
-                }
+        while (!tcpRead.isClosedForRead) {
+            val bytesRead = tcpRead.readAvailable(buffer)
+            if (bytesRead == -1) break
+            if (bytesRead > 0) {
+                sshChannel.sendData(buffer.copyOf(bytesRead))
             }
-            sshChannel.sendEof()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.debug("TCP→SSH ended: ${e.message}")
         }
+        tcpRead.closedCause?.let { throw it }
+        sshChannel.sendEof()
     }
 
-    private suspend fun forwardSshToTcp() {
+    private suspend fun forwardSshToTcp(tcpToSsh: Deferred<Unit>) {
         try {
-            for (data in sshChannel.incomingData) {
+            while (true) {
+                val result = receiveSshData(tcpToSsh)
+                if (result == null) {
+                    logger.debug("Timed out waiting for SSH forwarding data after TCP EOF")
+                    break
+                }
+                result.exceptionOrNull()?.let { throw it }
+                val data = result.getOrNull() ?: break
                 tcpWrite.writeFully(data, 0, data.size)
                 tcpWrite.flush()
             }
@@ -117,6 +115,19 @@ internal class DataForwarder(
         } catch (e: Exception) {
             logger.debug("SSH→TCP ended: ${e.message}")
         }
+    }
+
+    private suspend fun receiveSshData(tcpToSsh: Deferred<Unit>): ChannelResult<ByteArray>? {
+        val incoming = sshChannel.incomingData
+        if (!tcpToSsh.isCompleted) {
+            // An already pending read must start its timeout when TCP input ends.
+            select<ChannelResult<ByteArray>?> {
+                tcpToSsh.onAwait { null }
+                incoming.onReceiveCatching { it }
+            }?.let { return it }
+        }
+        tcpToSsh.await()
+        return withTimeoutOrNull(replyReadTimeout) { incoming.receiveCatching() }
     }
 
     private suspend fun cleanup() {

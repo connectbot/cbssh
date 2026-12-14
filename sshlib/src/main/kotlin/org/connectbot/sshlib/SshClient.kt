@@ -464,6 +464,10 @@ class SshClient private constructor(
     val connectionInfo: ConnectionInfo?
         get() = connection?.connectionInfo
 
+    /** Time of the most recent completed rekey in Unix epoch milliseconds, or null if unavailable. */
+    val lastRekeyAtEpochMillis: Long?
+        get() = connection?.lastRekeyAtEpochMillis
+
     /** Actual connected network peer; null for jump-host channels and disconnected clients. */
     val remoteAddress: java.net.InetSocketAddress?
         get() = transport?.remoteAddress

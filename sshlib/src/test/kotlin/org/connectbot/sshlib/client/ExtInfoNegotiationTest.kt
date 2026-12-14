@@ -383,14 +383,12 @@ class ExtInfoNegotiationTest {
         }
     }
 
-    // --- processServerExtInfo: ignored when server did not advertise ext-info-s ---
-
     @Test
-    fun `EXT_INFO from server is ignored when server did not advertise ext-info-s`() = runTest {
+    fun `client reads initial server signature algorithms without ext-info-s`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (clientTransport, serverTransport) = PipedTransport.create()
         val server = FakeSshServer(serverTransport, backgroundScope, dispatcher)
-        server.advertiseExtInfo = false
+        server.initialExtensions = mapOf("server-sig-algs" to "rsa-sha2-256".toByteArray(Charsets.US_ASCII))
         server.start()
 
         val connection = SshConnection(
@@ -399,22 +397,10 @@ class ExtInfoNegotiationTest {
             coroutineDispatcher = dispatcher,
         )
 
-        var authJob: kotlinx.coroutines.Job? = null
         try {
-            val result = connectInBackground(connection, backgroundScope, dispatcher)
-            assertIs<ConnectResult.Success>(result)
-
-            authJob = backgroundScope.launch(dispatcher) {
-                connection.authenticatePassword("user", "pass")
-            }
-            withTimeout(1000) { server.awaitUserauthRequest() }
-
-            // Send a rogue EXT_INFO even though server never advertised ext-info-s
-            server.sendCustomExtInfo(mapOf("server-sig-algs" to "ssh-ed25519".toByteArray(Charsets.US_ASCII)))
-            runCurrent()
-            assertNull(serverSigAlgs(connection), "server-sig-algs must remain null when EXT_INFO is ignored")
+            assertIs<ConnectResult.Success>(connectInBackground(connection, backgroundScope, dispatcher))
+            assertEquals(setOf("rsa-sha2-256"), serverSigAlgs(connection))
         } finally {
-            authJob?.cancel()
             connection.close()
         }
     }

@@ -92,18 +92,7 @@ internal class SftpClientImpl private constructor(
         val payload = ByteBuffer.allocate(4 + handle.handle.size)
         putString(payload, handle.handle)
 
-        return dispatchRequest(SSH_FXP_CLOSE, payload.array(), stateMachine::closeHandle) { response ->
-            if (response.type == SSH_FXP_STATUS) {
-                val status = decodeStatus(response.payloadBuffer)
-                if (status == SftpStatusCode.OK) {
-                    SftpResult.Success(Unit)
-                } else {
-                    decodeStatusError(response.payloadBuffer)
-                }
-            } else {
-                SftpResult.Success(Unit)
-            }
-        }
+        return dispatchStatusRequest(SSH_FXP_CLOSE, payload.array(), stateMachine::closeHandle)
     }
 
     override suspend fun read(handle: SftpFileHandle, offset: Long, length: Int): SftpResult<ByteArray?> = readData(handle, offset, length) { it.data() }
@@ -420,7 +409,7 @@ internal class SftpClientImpl private constructor(
                 decodeStatusError(response.payloadBuffer)
             }
         } else {
-            SftpResult.Success(Unit)
+            SftpResult.ProtocolError("Expected SSH_FXP_STATUS for SFTP request $type, got ${response.type}")
         }
     }
 

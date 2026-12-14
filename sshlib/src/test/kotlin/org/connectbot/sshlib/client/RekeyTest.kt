@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,15 +25,21 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.PublicKey
+import org.connectbot.sshlib.SshClient
+import org.connectbot.sshlib.SshClientConfig
 import org.connectbot.sshlib.transport.PipedTransport
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.test.assertIs
 
@@ -123,27 +129,52 @@ class RekeyTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (clientTransport, serverTransport) = PipedTransport.create()
         val server = FakeSshServer(serverTransport, backgroundScope, dispatcher)
-        server.start()
+        server.start(ignoreTransportErrors = true)
+        var trustKey = true
+        val verifier = object : HostKeyVerifier {
+            override suspend fun verify(key: PublicKey): Boolean = trustKey
+        }
 
         val connection = SshConnection(
             transport = clientTransport,
-            hostKeyVerifier = acceptAllVerifier,
+            hostKeyVerifier = verifier,
             rekeyIntervalMs = Long.MAX_VALUE,
             rekeyBytesLimit = Long.MAX_VALUE,
             coroutineDispatcher = dispatcher,
         )
+        val config = SshClientConfig {
+            host = "test.example"
+            hostKeyVerifier = verifier
+        }
+        val client = SshClient.createForTesting(config, clientTransport, connection)
 
         try {
             val result = connectInBackground(connection, backgroundScope, dispatcher)
             assertIs<ConnectResult.Success>(result)
 
-            server.initiateRekey()
-            server.rekeyCount.first { it >= 1 }
+            assertNull(client.lastRekeyAtEpochMillis)
+            repeat(2) { index ->
+                val before = System.currentTimeMillis()
+                server.initiateRekey()
+                server.rekeyCount.first { it == index + 1 }
+                runCurrent()
 
-            assertEquals(1, server.rekeyCount.value)
+                val lastRekey = assertIs<Long>(client.lastRekeyAtEpochMillis)
+                assertTrue(lastRekey in before..System.currentTimeMillis())
+            }
+
+            val lastCompletedRekey = client.lastRekeyAtEpochMillis
+            trustKey = false
+            val failure = withTimeout(5_000) {
+                server.initiateRekey()
+                connection.disconnectedFlow.first()
+            }
+            assertNotNull(failure)
+            assertEquals(lastCompletedRekey, client.lastRekeyAtEpochMillis)
         } finally {
-            connection.close()
+            client.disconnect()
         }
+        assertNull(client.lastRekeyAtEpochMillis)
     }
 
     @Test

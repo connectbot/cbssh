@@ -111,6 +111,7 @@ class SessionChannelTest {
         initialWindowSize: Int = 64 * 1024,
         bufferedStdout: Boolean = false,
         connectionScope: CoroutineScope = CoroutineScope(UnconfinedTestDispatcher()),
+        remoteWindowSize: Long = 64 * 1024L,
     ): Pair<SessionChannel, SshConnection> {
         val channel = SessionChannel(
             connection = connection,
@@ -118,7 +119,7 @@ class SessionChannelTest {
             localChannelNumber = 0,
             _remoteChannelNumber = 1,
             maxPacketSize = 32 * 1024,
-            remoteWindowSizeInitial = 64 * 1024L,
+            remoteWindowSizeInitial = remoteWindowSize,
             initialWindowSize = initialWindowSize,
             bufferedStdout = bufferedStdout,
         )
@@ -468,6 +469,39 @@ class SessionChannelTest {
             channel.onData(byteArrayOf(1))
         }
         assertTrue(channel.stdout.isClosedForReceive)
+    }
+
+    @Test
+    fun `one window adjustment lets both blocked writers use available credit`() = runTest {
+        val (channel, conn) = createChannel(remoteWindowSize = 0)
+        val first = async { channel.write(byteArrayOf(1)) }
+        val second = async { channel.write(byteArrayOf(2)) }
+        runCurrent()
+        assertFalse(first.isCompleted)
+        assertFalse(second.isCompleted)
+
+        channel.onWindowAdjust(2)
+
+        withTimeout(1000) {
+            first.await()
+            second.await()
+        }
+        coVerify(exactly = 2) { conn.sendChannelData(1, any(), 0, 1) }
+        channel.close()
+    }
+
+    @Test
+    fun `local EOF releases writers waiting for credit`() = runTest {
+        val (channel, conn) = createChannel(remoteWindowSize = 0)
+        val writer = async { assertFailsWith<SshException> { channel.write(byteArrayOf(1)) } }
+        runCurrent()
+        assertFalse(writer.isCompleted)
+
+        channel.sendEof()
+
+        withTimeout(1000) { writer.await() }
+        coVerify(exactly = 0) { conn.sendChannelData(1, any(), any(), any()) }
+        channel.close()
     }
 
     @Test
