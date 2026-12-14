@@ -20,7 +20,10 @@
             <trusting group="org.jvnet.staxex" name="stax-ex" version="1.8.1"/>
             <trusting group="^com[.]sun($|([.].*))" regex="true"/>
          </trusted-key>
-         <trusted-key id="06D0369BE1D0B06997DA66E8C33B56C147B01975" group="^org[.]sonarsource[.]scanner($|([.].*))" regex="true"/>
+         <trusted-key id="06D0369BE1D0B06997DA66E8C33B56C147B01975">
+            <trusting group="org.sonarsource.parent" name="parent" version="88.0.0.3367"/>
+            <trusting group="^org[.]sonarsource[.]scanner($|([.].*))" regex="true"/>
+         </trusted-key>
          <trusted-key id="0785B3EFF60B1B1BEA94E0BB7C25280EAE63EBE5" group="org.apache.httpcomponents"/>
          <trusted-key id="09939C73246B4BA7444CAA453D002DBC5EA9615F" group="dev.drewhamilton.poko"/>
          <trusted-key id="0CC641C3A62453AB390066C4A41F13C999945293" group="commons-logging" name="commons-logging"/>
