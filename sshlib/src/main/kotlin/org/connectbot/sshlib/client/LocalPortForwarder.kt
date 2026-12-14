@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,8 +28,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import org.connectbot.sshlib.PortForwarder
 import org.slf4j.LoggerFactory
 import java.net.InetSocketAddress
@@ -78,18 +76,7 @@ internal class LocalPortForwarder(
     override val isActive: Boolean get() = _isActive
 
     private fun startAcceptLoop() {
-        acceptJob = scope.launch {
-            try {
-                while (isActive) {
-                    val socket = serverSocket.accept()
-                    launch { handleConnection(socket) }
-                }
-            } catch (_: kotlinx.coroutines.CancellationException) {
-                // Normal shutdown
-            } catch (e: Exception) {
-                logger.debug("Accept loop ended: ${e.message}")
-            }
-        }
+        acceptJob = scope.acceptForwardedConnections(serverSocket, logger, ::handleConnection)
     }
 
     private suspend fun handleConnection(socket: Socket) {
