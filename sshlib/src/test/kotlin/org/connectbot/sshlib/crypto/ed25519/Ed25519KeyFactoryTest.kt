@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,6 +22,7 @@ import java.security.InvalidKeyException
 import java.security.Key
 import java.security.KeyFactory
 import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.spec.InvalidKeySpecException
@@ -40,6 +41,16 @@ class Ed25519KeyFactoryTest {
     private val testSeed = ByteArray(32) { it.toByte() }
 
     private fun generateKeyPair(): KeyPair = Ed25519KeyPairGenerator().generateKeyPair()
+
+    @Test
+    fun `JCA resolves both Ed25519 services and their aliases`() {
+        for (algorithm in listOf("Ed25519", "EdDSA", "1.3.101.112", "OID.1.3.101.112")) {
+            val keys = KeyPairGenerator.getInstance(algorithm, provider).generateKeyPair()
+            val restored = KeyFactory.getInstance(algorithm, provider).generatePublic(X509EncodedKeySpec(keys.public.encoded))
+            assertIs<Ed25519PublicKey>(restored)
+            assertEquals(keys.public, restored)
+        }
+    }
 
     @Test
     fun `generatePublic with X509EncodedKeySpec`() {

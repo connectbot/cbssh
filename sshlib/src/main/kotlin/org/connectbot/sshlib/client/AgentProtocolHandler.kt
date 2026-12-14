@@ -323,7 +323,7 @@ internal class AgentProtocolHandler(
     private suspend fun handleSignRequest(message: SshAgentMessage): ByteArray {
         logger.debug("Handling SIGN_REQUEST")
 
-        val payload = when (val result = parsePayload<SshAgentcSignRequest>(message)) {
+        val payload = when (val result = parsePayload(message, ::SshAgentcSignRequest)) {
             is AgentParseResult.Success -> result.value
 
             is AgentParseResult.Failure -> {
@@ -481,7 +481,7 @@ internal class AgentProtocolHandler(
     private suspend fun handleExtension(message: SshAgentMessage): ByteArray {
         logger.debug("Handling EXTENSION")
 
-        val ext = when (val result = parsePayload<SshAgentcExtension>(message)) {
+        val ext = when (val result = parsePayload(message, ::SshAgentcExtension)) {
             is AgentParseResult.Success -> result.value
 
             is AgentParseResult.Failure -> {
@@ -567,11 +567,12 @@ internal class AgentProtocolHandler(
         message
     }
 
-    private inline fun <reified T : KaitaiStruct.ReadWrite> parsePayload(
+    private inline fun <T : KaitaiStruct.ReadWrite> parsePayload(
         message: SshAgentMessage,
+        create: (KaitaiStream) -> T,
     ): AgentParseResult<T> = parseAgentInput("Malformed SSH agent payload") {
         val stream = ByteBufferKaitaiStream(message._raw_payload())
-        val payload = T::class.java.getConstructor(KaitaiStream::class.java).newInstance(stream)
+        val payload = create(stream)
         payload._read()
         payload
     }

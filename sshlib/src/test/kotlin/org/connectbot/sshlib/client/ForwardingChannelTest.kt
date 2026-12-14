@@ -24,6 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -224,6 +225,41 @@ class ForwardingChannelTest {
 
         val combined = sentChunks.flatMap { it.toList() }.toByteArray()
         assertArrayEquals(data, combined)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `one window adjustment lets both blocked forwarding writers proceed`() = runTest {
+        val (channel, conn) = createChannel(remoteWindowSize = 0)
+        val first = async { channel.sendData(byteArrayOf(1)) }
+        val second = async { channel.sendData(byteArrayOf(2)) }
+        runCurrent()
+        assertFalse(first.isCompleted)
+        assertFalse(second.isCompleted)
+
+        channel.onWindowAdjust(2)
+
+        withTimeout(1000) {
+            first.await()
+            second.await()
+        }
+        coVerify(exactly = 2) { conn.sendChannelData(1, any()) }
+        channel.close()
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `local EOF releases forwarding writers waiting for credit`() = runTest {
+        val (channel, conn) = createChannel(remoteWindowSize = 0)
+        val writer = async { assertFailsWith<SshException> { channel.sendData(byteArrayOf(1)) } }
+        runCurrent()
+        assertFalse(writer.isCompleted)
+
+        channel.sendEof()
+
+        withTimeout(1000) { writer.await() }
+        coVerify(exactly = 0) { conn.sendChannelData(1, any()) }
+        channel.close()
     }
 
     @Test

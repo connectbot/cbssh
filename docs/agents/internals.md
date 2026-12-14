@@ -32,7 +32,7 @@ All supported cryptographic algorithms are declared in enum registries. **Visibi
 
 **Kaitai Struct Compiler**: Generates Java classes from `.ksy` protocol definitions.
 - Module: `:protocol`
-- Input: `protocol/src/main/resources/kaitai/*.ksy`
+- Input: `protocol/src/main/kaitai/*.ksy`
 - Output: `protocol/build/generated/kaitai/org/connectbot/sshlib/protocol/`
 - The `kaitai` task automatically runs before compilation.
 

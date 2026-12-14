@@ -13,6 +13,7 @@ meta:
   - channel_open_session
   - channel_open_tun_openssh
   - channel_open_x11
+  - channel_request_auth_agent_req_openssh
   - channel_request_env
   - channel_request_exec
   - channel_request_exit_signal
@@ -63,6 +64,7 @@ meta:
   - ssh_mldsa_public_key_blob
   - ssh_mldsa_signature_blob
   - openssh_mldsa_ed25519_private_key
+  - openssh_mldsa_p384_private_key
   - ssh_msg_channel_close
   - ssh_msg_channel_data
   - ssh_msg_channel_eof

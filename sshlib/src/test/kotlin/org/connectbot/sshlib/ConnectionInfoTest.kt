@@ -17,6 +17,8 @@
 
 package org.connectbot.sshlib
 
+import org.connectbot.sshlib.crypto.SignatureEntry
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -31,6 +33,19 @@ class ConnectionInfoTest {
         macAlgorithmC2S = null,
         macAlgorithmS2C = null,
     )
+
+    @Test
+    fun `post-quantum host authentication is independent of key exchange`() {
+        val pq = setOf("ssh-mldsa44-ed25519", "ssh-mldsa87-p384", "ssh-mldsa-44", "ssh-mldsa-65", "ssh-mldsa-87")
+        for (name in SignatureEntry.entries.map { it.sshName } + "ssh-mldsa87-p384@example.com") {
+            val classical = info("curve25519-sha256").copy(serverHostKeyAlgorithm = name)
+            val hybrid = classical.copy(kexAlgorithm = "mlkem768x25519-sha256")
+            assertFalse(classical.isPostQuantumSecure)
+            assertTrue(hybrid.isPostQuantumSecure)
+            assertEquals(name in pq, classical.isServerHostKeyPostQuantum, name)
+            assertEquals(name in pq, hybrid.isServerHostKeyPostQuantum, name)
+        }
+    }
 
     @Test
     fun `isPostQuantumSecure is true for mlkem768x25519-sha256`() {

@@ -172,6 +172,7 @@ import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import org.connectbot.sshlib.AuthResult as PublicAuthResult
@@ -343,9 +344,9 @@ class SshConnection(
         override suspend fun sendKexInit() = this@SshConnection.sendKexInit()
         override fun receiveKexInit(msg: SshMsgKexinit, initialExchange: Boolean) = this@SshConnection.receiveKexInit(msg, initialExchange)
         override suspend fun sendKexExchangeInit() = this@SshConnection.sendKexExchangeInit()
-        override suspend fun receiveKexDhReply(msg: SshMsgKexdhReply) = this@SshConnection.receiveKexDhReply(msg)
-        override suspend fun receiveKexEcdhReply(msg: SshMsgKexEcdhReply) = this@SshConnection.receiveKexEcdhReply(msg)
-        override suspend fun receiveKexDhGexReply(msg: SshMsgKexDhGexReply) = this@SshConnection.receiveKexDhGexReply(msg)
+        override fun receiveKexDhReply(msg: SshMsgKexdhReply) = this@SshConnection.receiveKexDhReply(msg)
+        override fun receiveKexEcdhReply(msg: SshMsgKexEcdhReply) = this@SshConnection.receiveKexEcdhReply(msg)
+        override fun receiveKexDhGexReply(msg: SshMsgKexDhGexReply) = this@SshConnection.receiveKexDhGexReply(msg)
         override fun isRekeying(): Boolean = this@SshConnection.isRekeying
         override fun isAuthenticationRequestPending(): Boolean = this@SshConnection.authRequestPending
         override fun authenticationRequestStarted() {
@@ -419,11 +420,10 @@ class SshConnection(
     private var serverExtInfoReceivedCount: Int = 0
     private var clientExtInfoSent: Boolean = false
 
-    private var nextLocalChannelNumber = 0
-    private val channelNumberLock = Mutex()
+    private val nextLocalChannelNumber = AtomicInteger()
     private val channelRegistry = SshChannelRegistry()
 
-    private var agentProvider: AgentProvider? = null
+    @Volatile private var agentProvider: AgentProvider? = null
     private var serverHostKeyBlob: ByteArray? = null
 
     @Volatile private var serverAdvertisesHostBound: Boolean = false
@@ -597,7 +597,7 @@ class SshConnection(
             setData(createByteString(byteArrayOf()))
             _check()
         }
-        writePacket(SshEnums.MessageType.SSH_MSG_IGNORE.id().toInt(), msg.toByteArray())
+        writePacket(SshEnums.MessageType.SSH_MSG_IGNORE.id().toInt(), msg.toByteArray(4))
     }
 
     /** Each connection owns its heartbeat, which is retired with its transport. */
@@ -1055,6 +1055,8 @@ class SshConnection(
                     else -> continue
                 }
             }
+            // The authentication helpers can return either result after a server reply.
+            @Suppress("kotlin:S6531")
             when (result) {
                 is InternalAuthResult.Success -> return PublicAuthResult.Success
 
@@ -1479,7 +1481,12 @@ class SshConnection(
         rekeyTimerJob?.cancel()
     }
 
+    @Volatile
+    internal var lastRekeyAtEpochMillis: Long? = null
+        private set
+
     private fun rekeyComplete() {
+        lastRekeyAtEpochMillis = System.currentTimeMillis()
         logger.info("Re-key complete")
         packetIO.resetByteCounters()
         isRekeying = false
@@ -1529,7 +1536,7 @@ class SshConnection(
         )
     }
 
-    private suspend fun receiveKexDhReply(msg: SshMsgKexdhReply) {
+    private fun receiveKexDhReply(msg: SshMsgKexdhReply) {
         logger.info("Received DH_REPLY from server")
         completeKex(
             serverHostKey = msg.serverKey().data(),
@@ -1538,7 +1545,7 @@ class SshConnection(
         )
     }
 
-    private suspend fun receiveKexEcdhReply(msg: SshMsgKexEcdhReply) {
+    private fun receiveKexEcdhReply(msg: SshMsgKexEcdhReply) {
         logger.info("Received ECDH_REPLY from server")
         try {
             completeKex(
@@ -1552,7 +1559,7 @@ class SshConnection(
         }
     }
 
-    private suspend fun completeKex(serverHostKey: ByteArray, serverPublicKey: ByteArray, signature: ByteArray) {
+    private fun completeKex(serverHostKey: ByteArray, serverPublicKey: ByteArray, signature: ByteArray) {
         val kexAlg = kex ?: throw SshException(ERROR_NO_KEX_ALGORITHM_INITIALIZED)
         val sv = serverVersion ?: throw SshException("Server version not received")
         val cki = clientKexInit ?: throw SshException("Client KEX_INIT not sent")
@@ -1630,7 +1637,7 @@ class SshConnection(
         }
     }
 
-    private suspend fun receiveKexDhGexReply(msg: SshMsgKexDhGexReply) {
+    private fun receiveKexDhGexReply(msg: SshMsgKexDhGexReply) {
         logger.info("Received DH_GEX_REPLY from server")
         completeKex(
             serverHostKey = msg.serverPublicHostKey().data(),
@@ -1701,10 +1708,6 @@ class SshConnection(
     }
 
     private fun processServerExtInfo(extInfo: SshMsgExtInfo) {
-        if (!serverAdvertisesExtInfo) {
-            logger.warn("Ignoring SSH_MSG_EXT_INFO because server did not advertise ext-info-s")
-            return
-        }
         if (serverExtInfoReceivedCount >= 2) {
             logger.warn("Ignoring unexpected extra SSH_MSG_EXT_INFO from server")
             return
@@ -2010,9 +2013,8 @@ class SshConnection(
     /**
      * Enable SSH agent forwarding with the provided agent.
      *
-     * Must be called before the remote server opens agent channels.
-     * When agent forwarding is enabled, remote servers can request
-     * signatures from your agent provider.
+     * Call before opening session channels so they request forwarding.
+     * The provider also handles incoming agent channels on this connection.
      *
      * @param provider Agent implementation that handles signing requests
      */
@@ -2042,7 +2044,8 @@ class SshConnection(
 
             when (channelType) {
                 "auth-agent@openssh.com" -> {
-                    if (agentProvider == null) {
+                    val provider = agentProvider
+                    if (provider == null) {
                         rejectChannelOpen(senderChannel, channelType)
                         return
                     }
@@ -2062,7 +2065,7 @@ class SshConnection(
                         sessionId = verifiedSessionId.copyOf(),
                         serverHostKey = verifiedServerHostKey.copyOf(),
                     )
-                    val handler = AgentProtocolHandler(agentProvider!!, sessionInfo)
+                    val handler = AgentProtocolHandler(provider, sessionInfo)
                     val agentChannel = AgentChannel(
                         handler,
                         this,
@@ -2321,13 +2324,13 @@ class SshConnection(
                 setRecipientChannel(recipientChannel.toLong())
                 _check()
             }
-            writePacket(SshEnums.MessageType.SSH_MSG_CHANNEL_SUCCESS.id().toInt(), reply.toByteArray())
+            writePacket(SshEnums.MessageType.SSH_MSG_CHANNEL_SUCCESS.id().toInt(), reply.toByteArray(4))
         } else {
             val reply = SshMsgChannelFailure().apply {
                 setRecipientChannel(recipientChannel.toLong())
                 _check()
             }
-            writePacket(SshEnums.MessageType.SSH_MSG_CHANNEL_FAILURE.id().toInt(), reply.toByteArray())
+            writePacket(SshEnums.MessageType.SSH_MSG_CHANNEL_FAILURE.id().toInt(), reply.toByteArray(4))
         }
     }
 
@@ -2426,11 +2429,7 @@ class SshConnection(
 
     // Port forwarding support
 
-    internal suspend fun allocateChannelNumber(): Int {
-        channelNumberLock.withLock {
-            return nextLocalChannelNumber++
-        }
-    }
+    internal fun allocateChannelNumber(): Int = nextLocalChannelNumber.getAndIncrement()
 
     internal suspend fun openDirectTcpipChannel(
         host: String,
@@ -2882,7 +2881,7 @@ class SshConnection(
                     }
 
                     SshEnums.MessageType.SSH_MSG_SERVICE_ACCEPT -> {
-                        val msg = parseBody(packet, ::SshMsgServiceAccept)
+                        val msg = packet.body() as SshMsgServiceAccept
                         requireAccepted(stateMachine.receiveServiceAccept(msg.serviceName().value()), msgType)
                     }
 
@@ -2895,7 +2894,7 @@ class SshConnection(
                     }
 
                     SshEnums.MessageType.SSH_MSG_UNIMPLEMENTED -> {
-                        logger.debug("Peer reported packet ${parseBody(packet, ::SshMsgUnimplemented).packetSequence()} as unimplemented")
+                        logger.debug("Peer reported packet {} as unimplemented", (packet.body() as SshMsgUnimplemented).packetSequence())
                     }
 
                     SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST -> {
@@ -2993,14 +2992,14 @@ class SshConnection(
                     }
 
                     SshEnums.MessageType.SSH_MSG_DISCONNECT -> {
-                        val msg = parseBody(packet, ::SshMsgDisconnect)
+                        val msg = packet.body() as SshMsgDisconnect
                         logger.info("Received SSH_MSG_DISCONNECT from server: reason=${msg.reasonCode()}, description=${msg.description().value()}")
                         requireAccepted(stateMachine.disconnect(), msgType)
                     }
 
                     SshEnums.MessageType.SSH_MSG_EXT_INFO -> {
                         requireAccepted(stateMachine.authorizeExtInfo(), msgType)
-                        processServerExtInfo(parseBody(packet, ::SshMsgExtInfo))
+                        processServerExtInfo(packet.body() as SshMsgExtInfo)
                     }
 
                     SshEnums.MessageType.SSH_MSG_PING -> {
@@ -3010,7 +3009,7 @@ class SshConnection(
                             val pong = SshMsgPong()
                             pong.setData(createByteString(msg.data().data()))
                             pong._check()
-                            writePacket(SshEnums.MessageType.SSH_MSG_PONG.id().toInt(), pong.toByteArray())
+                            writePacket(SshEnums.MessageType.SSH_MSG_PONG.id().toInt(), pong.toByteArray(4L + pong.data().lenData()))
                         }
                         pongSend()
                     }
@@ -3163,7 +3162,7 @@ class SshConnection(
         val ping = SshMsgPing()
         ping.setData(createByteString(payload))
         ping._check()
-        writePacket(SshEnums.MessageType.SSH_MSG_PING.id().toInt(), ping.toByteArray())
+        writePacket(SshEnums.MessageType.SSH_MSG_PING.id().toInt(), ping.toByteArray(4L + ping.data().lenData()))
     }
 
     internal suspend fun sendWindowAdjust(recipientChannel: Int, bytesToAdd: Int) {
@@ -3175,7 +3174,7 @@ class SshConnection(
 
         writePacket(
             SshEnums.MessageType.SSH_MSG_CHANNEL_WINDOW_ADJUST.id().toInt(),
-            msg.toByteArray(),
+            msg.toByteArray(8),
         )
     }
 
@@ -3187,7 +3186,7 @@ class SshConnection(
 
         writePacket(
             SshEnums.MessageType.SSH_MSG_CHANNEL_EOF.id().toInt(),
-            msg.toByteArray(),
+            msg.toByteArray(4),
         )
     }
 
@@ -3265,7 +3264,7 @@ class SshConnection(
         }
         writePacket(
             SshEnums.MessageType.SSH_MSG_UNIMPLEMENTED.id().toInt(),
-            msg.toByteArray(),
+            msg.toByteArray(4),
         )
     }
 
@@ -3369,11 +3368,26 @@ class SshConnection(
     suspend fun openSessionChannel(
         initialWindowSize: Int = sessionWindowSize,
         maxPacketSize: Int = 32 * 1024,
-    ): SessionChannel? = openSessionChannel(initialWindowSize, maxPacketSize, bufferedStdout = false)
+    ): SessionChannel? = openSessionChannel(
+        initialWindowSize,
+        maxPacketSize,
+        bufferedStdout = false,
+        requestAgentForwarding = agentProvider != null,
+    )
 
-    internal suspend fun openBufferedSessionChannel(initialWindowSize: Int): SessionChannel? = openSessionChannel(initialWindowSize, 32 * 1024, bufferedStdout = true)
+    internal suspend fun openBufferedSessionChannel(initialWindowSize: Int): SessionChannel? = openSessionChannel(
+        initialWindowSize,
+        32 * 1024,
+        bufferedStdout = true,
+        requestAgentForwarding = false,
+    )
 
-    private suspend fun openSessionChannel(initialWindowSize: Int, maxPacketSize: Int, bufferedStdout: Boolean): SessionChannel? {
+    private suspend fun openSessionChannel(
+        initialWindowSize: Int,
+        maxPacketSize: Int,
+        bufferedStdout: Boolean,
+        requestAgentForwarding: Boolean,
+    ): SessionChannel? {
         val localChannelNumber = allocateChannelNumber()
 
         logger.info("Opening session channel (local=$localChannelNumber)")
@@ -3437,6 +3451,12 @@ class SshConnection(
 
         try {
             deferred.await()
+            val opened = channel ?: return null
+            if (requestAgentForwarding && !opened.requestAgentForwarding()) {
+                opened.close()
+                return null
+            }
+            return opened
         } catch (failure: Throwable) {
             if (admitted) {
                 deferred.cancel()
@@ -3446,8 +3466,6 @@ class SshConnection(
             }
             throw failure
         }
-
-        return channel
     }
 
     internal suspend fun beginChannelRequest(
@@ -3521,7 +3539,7 @@ class SshConnection(
 
         writePacket(
             SshEnums.MessageType.SSH_MSG_CHANNEL_CLOSE.id().toInt(),
-            msg.toByteArray(),
+            msg.toByteArray(4),
         )
     }
 
@@ -3541,7 +3559,7 @@ class SshConnection(
 
                 outboundPacketController.writePacket(
                     SshEnums.MessageType.SSH_MSG_PING.id().toInt(),
-                    ping.toByteArray(),
+                    ping.toByteArray(4L + ping.data().lenData()),
                     beforeWrite = {
                         pendingPings[seq] = current.copy(sentTimeNs = System.nanoTime())
                     },

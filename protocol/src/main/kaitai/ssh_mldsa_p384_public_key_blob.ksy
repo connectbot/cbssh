@@ -1,7 +1,7 @@
 meta:
   id: ssh_mldsa_p384_public_key_blob
   endian: be
-doc-ref: https://datatracker.ietf.org/doc/html/draft-ietf-sshm-composite-sigs-00
+doc-ref: https://datatracker.ietf.org/doc/html/draft-ietf-sshm-composite-sigs-01
 seq:
 - id: len_key
   type: u4
@@ -13,3 +13,5 @@ seq:
   valid: 97
 - id: q
   size: len_q
+  valid:
+    expr: _[0] == 4
