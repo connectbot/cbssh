@@ -17,11 +17,16 @@
 
 package org.connectbot.sshlib.crypto
 
+import io.kaitai.struct.ByteBufferKaitaiStream
 import org.connectbot.sshlib.SshException
+import org.connectbot.sshlib.protocol.OpensshMldsaEd25519PrivateKey
+import org.connectbot.sshlib.protocol.OpensshMldsaP384PrivateKey
+import org.connectbot.sshlib.protocol.toByteArray
 import java.math.BigInteger
+import java.nio.ByteBuffer
 import java.security.KeyPair
 
-/** Standard PKCS#8 / RFC 5958 encodings and OpenSSH's composite seed representation. */
+/** Standard PKCS#8 / RFC 5958 encodings and OpenSSH composite private keys. */
 internal object MldsaPrivateKeys {
     private data class Parts(val parameter: MldsaAlgorithm, val privateKey: ByteArray, val publicKey: ByteArray?)
 
@@ -97,20 +102,47 @@ internal object MldsaPrivateKeys {
         return encode(parameter, parts.privateKey, rawPublic)
     }
 
-    fun readOpenSsh(rawPublic: ByteArray, seeds: ByteArray): KeyPair {
-        if (seeds.size != 64) throw SshException("OpenSSH composite private key must contain two 32-byte seeds")
-        val parameter = MldsaAlgorithm.MLDSA44_ED25519
-        return parameter.importKeyPair(rawPublic, encode(parameter, seeds))
+    /** Read the fields after the key type, leaving the comment and padding to the container reader. */
+    fun importOpenSsh(parameter: MldsaAlgorithm, input: ByteBuffer): KeyPair {
+        val stream = ByteBufferKaitaiStream(input.slice())
+        val (rawPublic, secret) = when (parameter) {
+            MldsaAlgorithm.MLDSA44_ED25519 -> {
+                val fields = OpensshMldsaEd25519PrivateKey(stream).apply { _read() }
+                fields.publicKey() to fields.privateKey()
+            }
+
+            MldsaAlgorithm.MLDSA87_P384 -> MldsaP384Codec.decodePrivateKey(OpensshMldsaP384PrivateKey(stream).apply { _read() })
+
+            else -> throw SshException("Unsupported OpenSSH private key type: ${parameter.sshName}")
+        }
+        val pair = parameter.importKeyPair(rawPublic, encode(parameter, secret))
+        input.position(input.position() + stream.pos())
+        return pair
     }
 
-    fun openSshSeeds(keyPair: KeyPair): ByteArray {
+    /** Encode the fields between the OpenSSH key type and comment. */
+    fun exportOpenSsh(parameter: MldsaAlgorithm, keyPair: KeyPair): ByteArray {
         val parts = parse(exportableEncoding(keyPair)) ?: throw SshException("Not an ML-DSA private key")
-        if (parts.parameter != MldsaAlgorithm.MLDSA44_ED25519 || parts.privateKey.size != 64) {
-            throw SshException("OpenSSH requires an ML-DSA-44/Ed25519 composite key with exportable seeds")
+        val (publicParameter, rawPublic) = MldsaAlgorithm.decodePublicKey(keyPair.public)
+        if (parts.parameter != parameter || publicParameter != parameter) throw SshException("Expected ${parameter.sshName} key pair")
+        parameter.importKeyPair(rawPublic, encode(parameter, parts.privateKey))
+        return when (parameter) {
+            MldsaAlgorithm.MLDSA44_ED25519 -> {
+                val seeds = parts.privateKey
+                if (seeds.size != 64) throw SshException("Expected two 32-byte seeds")
+                OpensshMldsaEd25519PrivateKey().apply {
+                    setLenPublicKey(rawPublic.size.toLong())
+                    setPublicKey(rawPublic)
+                    setLenPrivateKey(seeds.size.toLong())
+                    setPrivateKey(seeds)
+                    _check()
+                }.toByteArray()
+            }
+
+            MldsaAlgorithm.MLDSA87_P384 -> MldsaP384Codec.encodePrivateKey(rawPublic, parts.privateKey)
+
+            else -> throw SshException("Unsupported OpenSSH private key type: ${parameter.sshName}")
         }
-        val rawPublic = MldsaAlgorithm.decodePublicKey(keyPair.public).second
-        readOpenSsh(rawPublic, parts.privateKey)
-        return parts.privateKey
     }
 
     private fun exportableEncoding(keyPair: KeyPair): ByteArray = try {

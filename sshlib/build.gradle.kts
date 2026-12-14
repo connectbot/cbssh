@@ -43,7 +43,10 @@ dependencies {
     implementation(libs.kstatemachine)
     implementation(libs.ktor.network)
     implementation(libs.slf4j.api)
-    implementation(libs.tink)
+    implementation(libs.tink) {
+        // X25519 and Ed25519Sign's seed-based key derivation do not use protobuf.
+        exclude(group = "com.google.protobuf", module = "protobuf-java")
+    }
     implementation(libs.kyber)
     // Override Kyber's transitive Keccak version to support Java 17.
     implementation(libs.keccak)
@@ -70,6 +73,7 @@ val testJdkVersion = providers.gradleProperty("jdkVersion").map(String::toInt).o
 
 tasks.test {
     useJUnitPlatform()
+    maxHeapSize = "1g"
     javaLauncher.set(
         javaToolchains.launcherFor {
             languageVersion.set(JavaLanguageVersion.of(testJdkVersion.get()))

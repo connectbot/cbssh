@@ -1,0 +1,174 @@
+/*
+ * ConnectBot SSH Library
+ * Copyright 2026 Kenny Root
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.connectbot.sshlib.client
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.connectbot.sshlib.AuthHandler
+import org.connectbot.sshlib.AuthPublicKey
+import org.connectbot.sshlib.AuthResult
+import org.connectbot.sshlib.ConnectResult
+import org.connectbot.sshlib.HostKeyVerifier
+import org.connectbot.sshlib.KeyboardInteractiveCallback
+import org.connectbot.sshlib.PublicKey
+import org.connectbot.sshlib.SshClient
+import org.connectbot.sshlib.SshClientConfig
+import org.connectbot.sshlib.SshKeys
+import org.connectbot.sshlib.SshSigning
+import org.connectbot.sshlib.crypto.MldsaAlgorithm
+import org.connectbot.sshlib.crypto.withMldsaTestProvider
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.wait.strategy.Wait
+import org.testcontainers.images.builder.ImageFromDockerfile
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.util.Base64
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+@Testcontainers
+@ResourceLock("JCA_PROVIDERS")
+internal class OpenSshP384IntegrationTest {
+    companion object {
+        private const val REVISION = "d1fbebca70af4d1dd990a7a72b11c5434e79d2ff"
+        private const val ALGORITHM = "ssh-mldsa87-p384"
+
+        @Container
+        @JvmStatic
+        val server: GenericContainer<*> = GenericContainer(
+            ImageFromDockerfile("cbssh-openssh-p384:$REVISION", false)
+                .withFileFromClasspath(".", "openssh-p384")
+                .withBuildArg("OPENSSH_REVISION", REVISION),
+        ).withExposedPorts(22).waitingFor(Wait.forLogMessage(".*Server listening.*", 1))
+    }
+
+    private fun shell(command: String): String {
+        val result = server.execInContainer("sh", "-ec", command)
+        assertEquals(0, result.exitCode, result.stderr)
+        return result.stdout.trim()
+    }
+
+    private fun publicLine(pair: KeyPair): String {
+        val key = SshSigning.encodePublicKey(pair)
+        assertEquals(ALGORITHM, key.algorithmName)
+        return "$ALGORITHM ${Base64.getEncoder().encodeToString(key.publicKeyBlob)}"
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "test-passphrase"])
+    fun `ssh-keygen reads cbssh keys and cbssh authenticates with ssh-keygen keys`(password: String) = withMldsaTestProvider { provider ->
+        val pair = KeyPairGenerator.getInstance(MldsaAlgorithm.MLDSA87_P384.jcaName, provider).generateKeyPair()
+        val passphrase = password.ifEmpty { null }
+        val encoded = SshKeys.encodeOpenSshPrivateKey(pair, passphrase)
+        val base64 = Base64.getEncoder().encodeToString(encoded.toByteArray())
+        val exported = shell("umask 077; echo '$base64' | base64 -d > /tmp/export; ssh-keygen -y -P '$password' -f /tmp/export")
+        assertEquals(publicLine(pair), exported)
+        val file = "/tmp/import-${password.length}"
+        val privateKey = shell("ssh-keygen -q -t mldsa87-p384 -N '$password' -f $file; cat $file")
+        val imported = SshKeys.decodePemPrivateKey(privateKey, passphrase)
+        assertEquals(publicLine(imported), shell("cut -d' ' -f1,2 $file.pub"))
+        authenticate(imported, SignatureChange.NONE)
+    }
+
+    enum class SignatureChange { NONE, MLDSA, ECDSA }
+
+    @ParameterizedTest
+    @EnumSource(SignatureChange::class)
+    fun `OpenSSH requires both signature components and verifies the host again on rekey`(change: SignatureChange) = withMldsaTestProvider { provider ->
+        val pair = KeyPairGenerator.getInstance(MldsaAlgorithm.MLDSA87_P384.jcaName, provider).generateKeyPair()
+        authenticate(pair, change)
+    }
+
+    private fun authenticate(pair: KeyPair, change: SignatureChange) = runBlocking {
+        val identity = SshSigning.encodePublicKey(pair)
+        shell("echo '${publicLine(pair)}' >> /home/testuser/.ssh/authorized_keys")
+        val pinned = Base64.getDecoder().decode(shell("cut -d' ' -f2 /etc/ssh/host.pub"))
+        var verified = 0
+        val client = SshClient(
+            SshClientConfig {
+                host = server.host
+                port = server.getMappedPort(22)
+                hostKeyAlgorithms = ALGORITHM
+                kexAlgorithms = "mlkem768x25519-sha256"
+                rekeyBytesLimit = 16_384L
+                hostKeyVerifier = object : HostKeyVerifier {
+                    override suspend fun verify(key: PublicKey): Boolean {
+                        verified++
+                        return key.type == ALGORITHM && key.encoded.contentEquals(pinned)
+                    }
+                }
+            },
+        )
+        try {
+            val connection = client.connect()
+            assertIs<ConnectResult.Success>(connection, connection.toString())
+            val info = assertNotNull(client.connectionInfo)
+            assertEquals(ALGORITHM, info.serverHostKeyAlgorithm)
+            assertTrue(info.isPostQuantumSecure)
+            assertTrue(info.isServerHostKeyPostQuantum)
+            var signed = false
+            val handler = object : AuthHandler {
+                override suspend fun onPublicKeysNeeded() = listOf(identity)
+                override suspend fun onPasswordNeeded() = null
+                override suspend fun onKeyboardInteractivePrompt(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                ) = null
+
+                override suspend fun onSignatureRequest(key: AuthPublicKey, dataToSign: ByteArray): ByteArray {
+                    assertEquals(ALGORITHM, key.algorithmName)
+                    signed = true
+                    val signature = SshSigning.signWithKeyPair(ALGORITHM, pair, dataToSign)
+                    // Change a byte in the ML-DSA payload or the low byte of ECDSA s, preserving framing.
+                    when (change) {
+                        SignatureChange.NONE -> Unit
+                        SignatureChange.MLDSA -> signature[8 + ALGORITHM.length]++
+                        SignatureChange.ECDSA -> signature[signature.lastIndex]++
+                    }
+                    return signature
+                }
+            }
+            val result = client.authenticate("testuser", handler)
+            assertTrue(signed)
+            if (change == SignatureChange.NONE) {
+                assertIs<AuthResult.Success>(result)
+                val session = assertNotNull(client.openSession())
+                assertTrue(session.requestExec("dd if=/dev/zero bs=1024 count=64 2>/dev/null"))
+                var received = 0
+                withTimeout(30_000) { while (true) received += (session.read() ?: break).size }
+                assertEquals(65_536, received)
+                assertTrue(verified > 1)
+                session.close()
+            } else {
+                assertIs<AuthResult.Failure>(result)
+            }
+            Unit
+        } finally {
+            client.disconnect()
+        }
+    }
+}

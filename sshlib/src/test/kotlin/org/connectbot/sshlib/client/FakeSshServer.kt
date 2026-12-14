@@ -47,6 +47,7 @@ import org.connectbot.sshlib.protocol.ChannelRequestExitStatus
 import org.connectbot.sshlib.protocol.InvalidMessage
 import org.connectbot.sshlib.protocol.SshEnums
 import org.connectbot.sshlib.protocol.SshMsgChannelData
+import org.connectbot.sshlib.protocol.SshMsgChannelEof
 import org.connectbot.sshlib.protocol.SshMsgChannelFailure
 import org.connectbot.sshlib.protocol.SshMsgChannelOpen
 import org.connectbot.sshlib.protocol.SshMsgChannelOpenConfirmation
@@ -116,6 +117,7 @@ class FakeSshServer(
 
     var advertisePing: Boolean = false
     var advertiseExtInfo: Boolean = false
+    var initialExtensions: Map<String, ByteArray> = emptyMap()
     var kexAlgorithms: String? = null
     var encryptionAlgorithm: String = "aes128-ctr"
 
@@ -142,6 +144,7 @@ class FakeSshServer(
     private val receivedChannelOpenConfirmations = Channel<SshMsgChannelOpenConfirmation>(Channel.UNLIMITED)
     private val receivedChannelOpenFailures = Channel<SshMsgChannelOpenFailure>(Channel.UNLIMITED)
     private val receivedChannelData = Channel<SshMsgChannelData>(Channel.UNLIMITED)
+    private val receivedChannelEofs = Channel<SshMsgChannelEof>(Channel.UNLIMITED)
     private val receivedChannelWindowAdjusts = Channel<SshMsgChannelWindowAdjust>(Channel.UNLIMITED)
     private val receivedUnimplemented = Channel<SshMsgUnimplemented>(Channel.UNLIMITED)
     private val receivedGlobalRequests = Channel<SshMsgGlobalRequest>(Channel.UNLIMITED)
@@ -192,7 +195,13 @@ class FakeSshServer(
 
         // Initial KEX: reads directly from serverIo (no reader coroutine yet)
         doFullKex(serverIo)
-        sendExtInfo(serverIo)
+        val extensions = buildMap {
+            putAll(initialExtensions)
+            if (advertiseExtInfo && advertisePing) {
+                put("ping@openssh.com", "0".toByteArray(Charsets.US_ASCII))
+            }
+        }
+        if (extensions.isNotEmpty()) sendCustomExtInfo(extensions)
 
         // After initial KEX, the client MAY send SSH_MSG_EXT_INFO,
         // followed by a SERVICE_REQUEST (ssh-userauth).
@@ -258,6 +267,12 @@ class FakeSshServer(
                         }
 
                         SshEnums.MessageType.SSH_MSG_CHANNEL_CLOSE -> receivedClosingPackets.trySend(msgType)
+
+                        SshEnums.MessageType.SSH_MSG_CHANNEL_EOF -> {
+                            val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
+                            val eof = SshMsgChannelEof(ByteBufferKaitaiStream(bodyBytes)).apply { _read() }
+                            receivedChannelEofs.trySend(eof)
+                        }
 
                         SshEnums.MessageType.SSH_MSG_EXT_INFO -> {
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
@@ -653,23 +668,6 @@ class FakeSshServer(
         msg._check()
         writeMutex.withLock {
             serverIo.writePacket(SshEnums.MessageType.SSH_MSG_EXT_INFO.id().toInt(), msg.toByteArray())
-        }
-    }
-
-    private suspend fun sendExtInfo(io: PacketIO) {
-        if (!advertiseExtInfo || !advertisePing) return
-        val msg = SshMsgExtInfo()
-        msg.setNumExtensions(1L)
-        val ext = SshMsgExtInfo.Extension()
-        ext.set_root(msg)
-        ext.set_parent(msg)
-        ext.setExtensionName(createAsciiString("ping@openssh.com"))
-        ext.setExtensionValue(createByteString("0".toByteArray(Charsets.US_ASCII)))
-        ext._check()
-        msg.setExtensions(arrayListOf(ext))
-        msg._check()
-        writeMutex.withLock {
-            io.writePacket(SshEnums.MessageType.SSH_MSG_EXT_INFO.id().toInt(), msg.toByteArray())
         }
     }
 
@@ -1074,6 +1072,8 @@ class FakeSshServer(
     suspend fun awaitChannelOpenFailure(): SshMsgChannelOpenFailure = receivedChannelOpenFailures.receive()
 
     suspend fun awaitChannelData(): SshMsgChannelData = receivedChannelData.receive()
+
+    suspend fun awaitChannelEof(): SshMsgChannelEof = receivedChannelEofs.receive()
 
     suspend fun awaitChannelWindowAdjust(): SshMsgChannelWindowAdjust = receivedChannelWindowAdjusts.receive()
 }

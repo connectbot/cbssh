@@ -17,9 +17,7 @@
 
 package org.connectbot.sshlib.crypto
 
-import io.kaitai.struct.ByteBufferKaitaiStream
 import org.connectbot.sshlib.SshException
-import org.connectbot.sshlib.protocol.OpensshMldsaEd25519PrivateKey
 import org.connectbot.sshlib.protocol.readByteString
 import org.connectbot.sshlib.protocol.readMpintUnsigned
 import org.connectbot.sshlib.protocol.readString
@@ -96,11 +94,10 @@ internal object OpenSshKeyReader {
         val keyPair: KeyPair
         val sigAlgorithm: String
 
+        val mldsa = MldsaAlgorithm.fromSshName(keyType)
         when {
-            keyType == "ssh-mldsa44-ed25519" -> {
-                val fields = OpensshMldsaEd25519PrivateKey(ByteBufferKaitaiStream(priv.slice())).apply { _read() }
-                priv.position(priv.position() + fields._io().pos().toInt())
-                keyPair = MldsaPrivateKeys.readOpenSsh(fields.publicKey(), fields.privateKey())
+            mldsa?.isComposite == true -> {
+                keyPair = MldsaPrivateKeys.importOpenSsh(mldsa, priv)
                 sigAlgorithm = keyType
                 if (!SshPublicKeyEncoder.encode(keyPair, keyType).contentEquals(publicKeyBlob)) {
                     throw SshException("OpenSSH outer public key does not match private section")
