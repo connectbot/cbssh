@@ -56,6 +56,7 @@ real SSH servers in Docker. All require Docker to be running.
 
 | Test class | Server | Docker resource dir | Port | Wait log pattern |
 |---|---|---|---|---|
+| `OpenSshP384IntegrationTest` | OpenSSH d1fbebca | `openssh-p384/` | 22 | `Server listening` |
 | `SshClientIntegrationTest` | OpenSSH 10.6p1 | `openssh-server/` | 22 | `Server listening` |
 | `PortForwardingIntegrationTest` | OpenSSH 10.6p1 | `openssh-server/` | 22 | `Server listening` |
 | `SftpClientIntegrationTest` | OpenSSH 10.6p1 | `openssh-server/` | 22 | `Server listening` |
@@ -96,7 +97,11 @@ are injected into the Docker build via `withFileFromClasspath`.
 - **ML-DSA-87/P-384**: Conscrypt provides the production-style composite service
   in tests. Its signatures are checked independently with BC ML-DSA-87 and JCA
   SHA384withECDSA over the draft's message representative. Schemas cover the
-  nested SSH EC point and scalar encodings; PEM round trips cover both keys.
+  nested SSH EC point and scalar encodings. The pinned development fixture
+  enables the algorithm explicitly for host and user authentication. It checks
+  ssh-keygen interoperability in both directions, rejects damaged signatures
+  and exercises rekey. Update the commit and tarball SHA-256 together until
+  the release fixture supports this algorithm.
 
 ## Test Keys
 

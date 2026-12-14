@@ -45,8 +45,8 @@ The library supports a wide range of post-quantum and other modern SSH algorithm
 
 Hybrid post-quantum SSH includes ML-KEM-768/X25519 and SNTRUP761/X25519
 key exchange (`mlkem768x25519-sha256` and `sntrup761x25519-sha512`)
-as well as ML-DSA-44/Ed25519 signatures
-(`ssh-mldsa44-ed25519`) with a compatible provider and peer.
+as well as ML-DSA-44/Ed25519 (`ssh-mldsa44-ed25519`) and ML-DSA-87/P-384
+(`ssh-mldsa87-p384`) signatures with a compatible provider and peer.
 See [checking negotiated algorithms](docs/ALGORITHMS.md#checking-negotiated-algorithms).
 
 For a complete list of supported algorithms and their respective RFCs, see [docs/ALGORITHMS.md](docs/ALGORITHMS.md).

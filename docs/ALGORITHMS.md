@@ -18,8 +18,9 @@ After connecting, inspect `SshClient.connectionInfo`. For example,
 `kexAlgorithm` can be `mlkem768x25519-sha256` while
 `serverHostKeyAlgorithm` is still `ssh-ed25519`. Both
 `sntrup761x25519-sha512` and `sntrup761x25519-sha512@openssh.com` also
-set `isPostQuantumSecure` to true. This flag covers key exchange only. Check the server
-host key separately for a composite signature such as `ssh-mldsa44-ed25519`.
+set `isPostQuantumSecure` to true. This flag covers key exchange only.
+`isServerHostKeyPostQuantum` reports whether the negotiated host key uses
+standalone ML-DSA or a composite signature such as `ssh-mldsa87-p384`.
 User authentication is independent of both fields.
 
 `CryptoPolicyPreset.FUTURE` requires hybrid key exchange and also raises
@@ -45,8 +46,8 @@ base-key algorithm is used.
 
 ## Host Keys
 
-- `ssh-mldsa87-p384` ([SSH composite signatures draft](https://datatracker.ietf.org/doc/html/draft-ietf-sshm-composite-sigs-00)) — requires platform support
-- `ssh-mldsa44-ed25519` ([SSH composite signatures draft](https://datatracker.ietf.org/doc/draft-ietf-sshm-composite-sigs/00/)) — requires platform support
+- `ssh-mldsa87-p384` ([SSH composite signatures draft](https://datatracker.ietf.org/doc/html/draft-ietf-sshm-composite-sigs-01)) — requires platform support
+- `ssh-mldsa44-ed25519` ([SSH composite signatures draft](https://datatracker.ietf.org/doc/draft-ietf-sshm-composite-sigs/01/)) — requires platform support
 - `ssh-mldsa-44` ([SSH ML-DSA draft](https://datatracker.ietf.org/doc/draft-sfluhrer-ssh-mldsa/08/)) — requires platform support, opt-in
 - `ssh-mldsa-65` ([SSH ML-DSA draft](https://datatracker.ietf.org/doc/draft-sfluhrer-ssh-mldsa/08/)) — requires platform support, opt-in
 - `ssh-mldsa-87` ([SSH ML-DSA draft](https://datatracker.ietf.org/doc/draft-sfluhrer-ssh-mldsa/08/)) — requires platform support, opt-in
@@ -64,8 +65,8 @@ Services' `ProviderInstaller.installIfNeeded` before creating `SshClientConfig`
 to use its updated security provider. Composite host keys are offered by default
 when available; pure ML-DSA host keys require an explicit `hostKeyAlgorithms` setting.
 
-For `ssh-mldsa87-p384` private keys, use PEM; OpenSSH private-key format is not
-supported.
+Both hybrid key types support OpenSSH and PKCS#8 PEM private keys, including
+passphrase-protected files. The server must support the same hybrid algorithm.
 
 Pure ML-DSA does not have a defined OpenSSH private-key layout; use PKCS#8 PEM.
 ML-DSA PEM imports require an embedded public key or an appended `PUBLIC KEY`

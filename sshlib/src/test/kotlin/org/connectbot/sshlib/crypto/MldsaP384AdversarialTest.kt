@@ -18,7 +18,10 @@
 package org.connectbot.sshlib.crypto
 
 import io.kaitai.struct.ByteBufferKaitaiStream
+import io.kaitai.struct.KaitaiStream
 import org.connectbot.sshlib.SshSigning
+import org.connectbot.sshlib.protocol.P384Scalar
+import org.connectbot.sshlib.protocol.SshMldsaP384PublicKeyBlob
 import org.connectbot.sshlib.protocol.SshMldsaP384SignatureBlob
 import org.connectbot.sshlib.protocol.SshSignature
 import org.junit.jupiter.api.Test
@@ -26,11 +29,39 @@ import org.junit.jupiter.api.parallel.ResourceLock
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.security.KeyPairGenerator
+import kotlin.test.assertContentEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @ResourceLock("JCA_PROVIDERS")
 internal class MldsaP384AdversarialTest {
+    @Test
+    fun `scalar schema enforces positive minimal mpints with at most 48 magnitude bytes`() {
+        fun parse(bytes: ByteArray) = P384Scalar(ByteBufferKaitaiStream(encodeSshString(bytes))).apply { _read() }
+        for (bytes in listOf(byteArrayOf(1), byteArrayOf(0, -128), ByteArray(48) { 127 }, byteArrayOf(0) + ByteArray(48) { -1 })) {
+            assertContentEquals(bytes, parse(bytes).body())
+        }
+        assertFailsWith<KaitaiStream.ValidationLessThanError> { parse(byteArrayOf()) }
+        assertFailsWith<KaitaiStream.ValidationGreaterThanError> { parse(ByteArray(50)) }
+        for (bytes in listOf(byteArrayOf(0), byteArrayOf(-1), byteArrayOf(0, 127), ByteArray(49) { 1 })) {
+            assertFailsWith<KaitaiStream.ValidationExprError> { parse(bytes) }
+        }
+    }
+
+    @Test
+    fun `schemas reject compressed point prefixes and trailing signature bytes`() {
+        val publicKey = encodeSshString(ByteArray(2592) + encodeSshString(byteArrayOf(2) + ByteArray(96)))
+        assertFailsWith<KaitaiStream.ValidationExprError> {
+            SshMldsaP384PublicKeyBlob(ByteBufferKaitaiStream(publicKey))._read()
+        }
+        val scalar = encodeSshString(byteArrayOf(1))
+        val signature = encodeSshString(ByteArray(4627) + scalar + scalar + 0)
+        assertFailsWith<KaitaiStream.ValidationExprError> {
+            SshMldsaP384SignatureBlob(ByteBufferKaitaiStream(signature))._read()
+        }
+    }
+
     @Test
     fun `truncations forged lengths invalid points and noncanonical scalars cannot authenticate`() = withMldsaTestProvider { provider ->
         val parameter = MldsaAlgorithm.MLDSA87_P384

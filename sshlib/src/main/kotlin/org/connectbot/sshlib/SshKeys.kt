@@ -38,7 +38,7 @@ object SshKeys {
      * - PEM/PKCS#1 RSA (`BEGIN RSA PRIVATE KEY`)
      * - PEM/SEC1 EC (`BEGIN EC PRIVATE KEY`)
      * - PKCS#8 (`BEGIN PRIVATE KEY`)
-     * - ML-DSA-44/Ed25519 composite keys in OpenSSH or PKCS#8 format
+     * - ML-DSA-44/Ed25519 and ML-DSA-87/P-384 composite keys in OpenSSH or PKCS#8 format
      * - Pure ML-DSA keys in PKCS#8 format
      *
      * ML-DSA requires a capable installed provider. PKCS#8 must include the public
@@ -69,7 +69,7 @@ object SshKeys {
 
     /**
      * Encode a [KeyPair] to OpenSSH format (`BEGIN OPENSSH PRIVATE KEY`).
-     * ML-DSA-44/Ed25519 composites require exportable seeds. Pure ML-DSA has no
+     * Composite keys require exportable private components. Pure ML-DSA has no
      * defined OpenSSH private-key layout; use [encodePemPrivateKey] instead.
      *
      * @param keyPair JCA key pair to encode

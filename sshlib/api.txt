@@ -276,10 +276,12 @@ package org.connectbot.sshlib {
     method @InaccessibleFromKotlin public java.lang.String getServerHostKeyAlgorithm();
     method public int hashCode();
     method @InaccessibleFromKotlin public boolean isPostQuantumSecure();
+    method @InaccessibleFromKotlin public boolean isServerHostKeyPostQuantum();
     method public java.lang.String toString();
     property public String encryptionAlgorithmC2S;
     property public String encryptionAlgorithmS2C;
     property public boolean isPostQuantumSecure;
+    property public boolean isServerHostKeyPostQuantum;
     property public String kexAlgorithm;
     property public String? macAlgorithmC2S;
     property public String? macAlgorithmS2C;
