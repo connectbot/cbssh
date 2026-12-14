@@ -28,8 +28,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import org.connectbot.sshlib.PortForwarder
 import org.connectbot.sshlib.Socks5Authenticator
 import org.slf4j.LoggerFactory
@@ -77,18 +75,7 @@ internal class DynamicPortForwarder(
     override val isActive: Boolean get() = _isActive
 
     private fun startAcceptLoop() {
-        acceptJob = scope.launch {
-            try {
-                while (isActive) {
-                    val socket = serverSocket.accept()
-                    launch { handleConnection(socket) }
-                }
-            } catch (_: kotlinx.coroutines.CancellationException) {
-                // Normal shutdown
-            } catch (e: Exception) {
-                logger.debug("Accept loop ended: ${e.message}")
-            }
-        }
+        acceptJob = scope.acceptForwardedConnections(serverSocket, logger, ::handleConnection)
     }
 
     private suspend fun handleConnection(socket: Socket) {
