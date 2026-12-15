@@ -18,14 +18,16 @@
 package org.connectbot.sshlib.crypto
 
 import org.connectbot.sshlib.SshException
+import org.connectbot.sshlib.crypto.ed25519.Ed25519PrivateKey
 import java.io.ByteArrayOutputStream
 import java.security.KeyPair
 import java.security.SecureRandom
 import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
-import java.security.interfaces.EdECPrivateKey
 import java.security.interfaces.RSAPrivateCrtKey
 import java.security.interfaces.RSAPublicKey
+import java.security.spec.InvalidKeySpecException
+import java.security.spec.PKCS8EncodedKeySpec
 
 internal object OpenSshKeyWriter {
 
@@ -153,28 +155,12 @@ internal object OpenSshKeyWriter {
     }
 
     private fun extractEd25519Seed(keyPair: KeyPair): ByteArray {
-        val privKey = keyPair.private
-        return when {
-            privKey is EdECPrivateKey -> {
-                privKey.bytes.orElseThrow { SshException("Cannot extract Ed25519 seed") }
-            }
-
-            else -> {
-                // Our Ed25519PrivateKey or similar — extract from PKCS#8 encoding
-                val encoded = privKey.encoded
-                runCatching {
-                    val reader = DerReader(encoded)
-                    reader.readSequence { seq ->
-                        seq.readInteger() // version
-                        seq.readSequence { algId -> while (algId.hasRemaining()) algId.skipTag() }
-                        val innerBytes = seq.readOctetString()
-                        val innerReader = DerReader(innerBytes)
-                        innerReader.readOctetString()
-                    }
-                }.getOrElse {
-                    throw SshException("Cannot extract Ed25519 seed from ${privKey.javaClass}", it)
-                }
-            }
+        // Older Android releases lack the JCA EdEC interfaces, even for software keys.
+        val encoded = keyPair.private.encoded ?: throw SshException("Ed25519 private key is not exportable")
+        return try {
+            Ed25519PrivateKey(PKCS8EncodedKeySpec(encoded)).getSeed()
+        } catch (e: InvalidKeySpecException) {
+            throw SshException("Cannot extract Ed25519 seed", e)
         }
     }
 

@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,7 +19,9 @@ package org.connectbot.sshlib.crypto
 
 import org.connectbot.sshlib.SshException
 import org.junit.jupiter.api.Test
+import java.net.URLClassLoader
 import java.nio.ByteBuffer
+import java.security.KeyPair
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.util.Base64
@@ -38,6 +40,27 @@ class OpenSshKeyWriterTest {
         assertTrue(encoded.contains("-----BEGIN OPENSSH PRIVATE KEY-----"))
         val decoded = PrivateKeyReader.read(encoded).jcaKeyPair
         assertEquals(original.public, decoded.public)
+    }
+
+    @Test
+    fun `export Ed25519 when the platform lacks EdECPrivateKey`() {
+        val original = PrivateKeyReader.read(readKey("ed25519_unencrypted")).jcaKeyPair
+        val writer = OpenSshKeyWriter::class.java
+        // Load a fresh writer with the same missing interface as Android 11.
+        val loader = object : URLClassLoader(arrayOf(writer.protectionDomain.codeSource.location), writer.classLoader) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> = when (name) {
+                "java.security.interfaces.EdECPrivateKey" -> throw ClassNotFoundException(name)
+                writer.name -> findClass(name)
+                else -> super.loadClass(name, resolve)
+            }
+        }
+        loader.use {
+            val type = it.loadClass(writer.name)
+            val instance = type.getField("INSTANCE").get(null)
+            val encoded = type.getMethod("write", KeyPair::class.java, String::class.java)
+                .invoke(instance, original, null) as String
+            assertEquals(original.public, PrivateKeyReader.read(encoded).jcaKeyPair.public)
+        }
     }
 
     @Test
