@@ -3398,6 +3398,11 @@ class SshConnection(
         val lifecycle = newChannelStateMachine(SshChannelState.OPENING)
         try {
             protocolExecutor.run(ready = ::localCommandsReady) {
+                // A queued open can run after disconnect but before the protocol executor stops.
+                if (stateMachine.isDisconnected() || !connectionScope.isActive) {
+                    throw TransportException("Connection closed")
+                }
+
                 channelRegistry.registerPendingSession(localChannelNumber, deferred, lifecycle) { confirmationMsg ->
                     val remoteChannelNumber = confirmationMsg.senderChannel().toInt()
                     val remoteWindow = confirmationMsg.initialWindowSize()
