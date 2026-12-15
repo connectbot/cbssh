@@ -3,14 +3,6 @@
 # ensureEd25519Support
 
 [jvm]\
-fun [~~ensureEd25519Support~~](ensure-ed25519-support.md)()
+fun [ensureEd25519Support](ensure-ed25519-support.md)()
 
----
-
-### Deprecated
-
-Ed25519 support is selected automatically
-
----
-
-Ed25519 support is now selected automatically without changing the global JCE provider list.
+Enable software Ed25519 key generation and decoding for callers using JCA directly. If the installed providers cannot round-trip exportable keys, this registers sshlib's provider at highest priority for the process. SSH operations do not require this opt-in. Call once after installing other providers, off the UI thread.

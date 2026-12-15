@@ -3,7 +3,7 @@
 # ConnectBot SSH Library
 
 [jvm]\
-[[Continuous Integration](https://img.shields.io/github/actions/workflow/status/connectbot/cbssh/ci.yml?branch=main&label=CI)](https://github.com/connectbot/cbssh/actions/workflows/ci.yml?query=branch%3Amain)[[Maven Central](https://img.shields.io/maven-central/v/org.connectbot.sshlib/sshlib?label=Maven%20Central&color=blue)](https://central.sonatype.com/artifact/org.connectbot.sshlib/sshlib)[[SLSA v1 Build Level 3](https://img.shields.io/badge/SLSA%20v1-Build%20Level%203-blue)](https://slsa.dev/spec/v1.0/levels#build-l3-hardened-builds)[[License](https://img.shields.io/github/license/connectbot/cbssh?label=License&color=blue)](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/LICENSE)[[Quality Gate Status](https://img.shields.io/sonar/quality_gate/connectbot_cbssh?server=https%3A%2F%2Fsonarcloud.io&label=Quality%20Gate)](https://sonarcloud.io/summary/overall?id=connectbot_cbssh)[[Coverage](https://img.shields.io/sonar/coverage/connectbot_cbssh?server=https%3A%2F%2Fsonarcloud.io&label=Coverage)](https://sonarcloud.io/summary/overall?id=connectbot_cbssh)
+[[Continuous Integration](https://img.shields.io/github/actions/workflow/status/connectbot/cbssh/ci.yml?branch=main&label=CI)](https://github.com/connectbot/cbssh/actions/workflows/ci.yml?query=branch%3Amain)[[Maven Central](https://img.shields.io/maven-central/v/org.connectbot.sshlib/sshlib?label=Maven%20Central&color=blue)](https://central.sonatype.com/artifact/org.connectbot.sshlib/sshlib)[[SLSA v1 Build Level 3](https://img.shields.io/badge/SLSA%20v1-Build%20Level%203-blue)](https://slsa.dev/spec/v1.0/levels#build-l3-hardened-builds)[[License](https://img.shields.io/github/license/connectbot/cbssh?label=License&color=blue)](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/LICENSE)[[Quality Gate Status](https://img.shields.io/sonar/quality_gate/connectbot_cbssh?server=https%3A%2F%2Fsonarcloud.io&label=Quality%20Gate)](https://sonarcloud.io/summary/overall?id=connectbot_cbssh)[[Coverage](https://img.shields.io/sonar/coverage/connectbot_cbssh?server=https%3A%2F%2Fsonarcloud.io&label=Coverage)](https://sonarcloud.io/summary/overall?id=connectbot_cbssh)
 
 ConnectBot SSH is a Kotlin client library for SSH connections, authentication, interactive shells, command execution, SFTP, and port forwarding. It uses coroutines, declarative protocol definitions, and explicit state machines.
 
@@ -43,9 +43,9 @@ The library supports a wide range of post-quantum and other modern SSH algorithm
 - 
    **MACs**: HMAC-SHA2 (including ETM variants)
 
-Hybrid post-quantum SSH includes ML-KEM-768/X25519 and SNTRUP761/X25519 key exchange (`mlkem768x25519-sha256` and `sntrup761x25519-sha512`) as well as ML-DSA-44/Ed25519 (`ssh-mldsa44-ed25519`) and ML-DSA-87/P-384 (`ssh-mldsa87-p384`) signatures with a compatible provider and peer. See [checking negotiated algorithms](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/ALGORITHMS.md#checking-negotiated-algorithms).
+Hybrid post-quantum SSH includes ML-KEM-768/X25519 and SNTRUP761/X25519 key exchange (`mlkem768x25519-sha256` and `sntrup761x25519-sha512`) as well as ML-DSA-44/Ed25519 (`ssh-mldsa44-ed25519`) and ML-DSA-87/P-384 (`ssh-mldsa87-p384`) signatures with a compatible provider and peer. See [checking negotiated algorithms](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/ALGORITHMS.md#checking-negotiated-algorithms).
 
-For a complete list of supported algorithms and their respective RFCs, see [docs/ALGORITHMS.md](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/ALGORITHMS.md).
+For a complete list of supported algorithms and their respective RFCs, see [docs/ALGORITHMS.md](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/ALGORITHMS.md).
 
 The defaults offer only encrypt-then-MAC (ETM) HMAC-SHA2 variants and exclude SHA-1 key exchange and MACs, CBC/3DES ciphers, and `ssh-rsa` host-key signatures. These legacy algorithms and non-ETM MACs remain available only through the explicit `kexAlgorithms`, `hostKeyAlgorithms`, `encryptionAlgorithms`, and `macAlgorithms` settings in `SshClientConfig`. RSA user authentication normally requires the server to advertise `rsa-sha2-256` or `rsa-sha2-512` through `server-sig-algs`. Explicitly including `ssh-rsa` in the configured host-key algorithm wishlist also permits the legacy RSA/SHA-1 signature when advertised, or as the base-key algorithm when that extension is absent.
 
@@ -67,7 +67,7 @@ dependencies {
 
 ### Build
 
-Published artifacts from the attested build pipeline include SLSA provenance and SBOM attestations. See [verifying build provenance](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/BUILD_PROVENANCE.md) for Maven/Gradle downloads, standard verification commands, and downstream build use.
+Published artifacts from the attested build pipeline include SLSA provenance and SBOM attestations. See [verifying build provenance](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/BUILD_PROVENANCE.md) for Maven/Gradle downloads, standard verification commands, and downstream build use.
 
 Building from source requires JDK 17 and a running Docker daemon for integration tests. The Gradle wrapper handles Gradle installation.
 
@@ -223,13 +223,13 @@ try {
 
 The library supports OpenSSH user and host certificates, CA trust, and KRL revocation checks.
 
-See [docs/SSH_CERTIFICATES.md](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/SSH_CERTIFICATES.md) for configuration and authentication examples.
+See [docs/SSH_CERTIFICATES.md](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/SSH_CERTIFICATES.md) for configuration and authentication examples.
 
 ### FIDO2 / Security Key Authentication
 
 The library supports authentication with `sk-ssh-ed25519@openssh.com` and `sk-ecdsa-sha2-nistp256@openssh.com` keys. Callers provide their own FIDO2 stack and surface the resulting assertion through the library's helpers.
 
-See [docs/SK_AUTH.md](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/SK_AUTH.md) for detailed implementation details and examples.
+See [docs/SK_AUTH.md](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/SK_AUTH.md) for detailed implementation details and examples.
 
 ### SSH Agent Forwarding
 
@@ -298,13 +298,13 @@ Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 ## Documentation
 
 - 
-   [Changelog](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/CHANGELOG.md)
+   [Changelog](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/CHANGELOG.md)
 - 
-   [Supported algorithms](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/ALGORITHMS.md)
+   [Supported algorithms](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/ALGORITHMS.md)
 - 
-   [Security Key authentication](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/SK_AUTH.md)
+   [Security Key authentication](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/SK_AUTH.md)
 - 
-   [Integration testing](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/agents/testing.md)
+   [Integration testing](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/agents/testing.md)
 
 ## License
 
@@ -316,7 +316,7 @@ Copyright 2019-2026, [Kenny Root](https://github.com/kruton/)
 
 ### Optional WebAuthn adapter
 
-Use `org.connectbot.sshlib:sshlib-webauthn` at the same version as `sshlib` for Android Credential Manager request/response JSON handling. The core library does not depend on JSON. See [WebAuthn integration](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/docs/SK_AUTH.md#webauthn--android-credential-manager).
+Use `org.connectbot.sshlib:sshlib-webauthn` at the same version as `sshlib` for Android Credential Manager request/response JSON handling. The core library does not depend on JSON. See [WebAuthn integration](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/docs/SK_AUTH.md#webauthn--android-credential-manager).
 
 ## Packages
 
@@ -333,13 +333,17 @@ Use `org.connectbot.sshlib:sshlib-webauthn` at the same version as `sshlib` for 
 
 Changes since v0.6.13.
 
-[Compare source versions](https://github.com/connectbot/cbssh/compare/v0.6.13...fce0dd3e7045fee187820eb7e266e0d142f967d9)
+[Compare source versions](https://github.com/connectbot/cbssh/compare/v0.6.13...d296b8b146638ee2ae2a10a4a5c5f0987ba387da)
 
 ### SSH
 
 #### org.connectbot.sshlib.ConnectionInfo
 
 - Added: [val isServerHostKeyPostQuantum: Boolean](-connect-bot%20-s-s-h%20-library/org.connectbot.sshlib/-connection-info/is-server-host-key-post-quantum.html)
+
+#### org.connectbot.sshlib.SshKeys
+
+- Changed: [fun ensureEd25519Support()](-connect-bot%20-s-s-h%20-library/org.connectbot.sshlib/-ssh-keys/ensure-ed25519-support.html)
 
 ### Release notes
 
@@ -368,5 +372,5 @@ Changes for library users since `0.6.13`.
 [0.3.1]: https://github.com/connectbot/cbssh/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/connectbot/cbssh/compare/v0.2.1...v0.3.0
 
-[View changelog](https://github.com/connectbot/cbssh/blob/fce0dd3e7045fee187820eb7e266e0d142f967d9/CHANGELOG.md)
+[View changelog](https://github.com/connectbot/cbssh/blob/d296b8b146638ee2ae2a10a4a5c5f0987ba387da/CHANGELOG.md)
 <!-- END DOCS API CHANGES -->
