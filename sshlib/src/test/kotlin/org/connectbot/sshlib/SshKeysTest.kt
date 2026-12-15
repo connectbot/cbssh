@@ -169,8 +169,8 @@ class SshKeysTest {
     }
 
     @Test
-    @Suppress("DEPRECATION")
-    fun `ensureEd25519Support does not throw`() {
+    @org.junit.jupiter.api.parallel.ResourceLock("JCA_PROVIDERS")
+    fun `ensureEd25519Support preserves working providers`() {
         val providersBefore = Security.getProviders().map { it.name }
         SshKeys.ensureEd25519Support()
         assertEquals(providersBefore, Security.getProviders().map { it.name })

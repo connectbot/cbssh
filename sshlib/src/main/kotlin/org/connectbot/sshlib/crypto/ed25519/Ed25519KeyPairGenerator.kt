@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,14 +24,18 @@ import java.security.KeyPairGeneratorSpi
 import java.security.SecureRandom
 
 internal class Ed25519KeyPairGenerator : KeyPairGeneratorSpi() {
+    private var random: SecureRandom? = null
+
     override fun initialize(keySize: Int, secureRandom: SecureRandom) {
-        // ignored
+        random = secureRandom
     }
 
     override fun generateKeyPair(): KeyPair {
         try {
-            val kp = Ed25519Sign.KeyPair.newKeyPair()
-            return KeyPair(Ed25519PublicKey(kp.publicKey), Ed25519PrivateKey(kp.privateKey))
+            val seed = ByteArray(Ed25519Sign.SECRET_KEY_LEN)
+            (random ?: SecureRandom()).nextBytes(seed)
+            val kp = Ed25519Sign.KeyPair.newKeyPairFromSeed(seed)
+            return KeyPair(Ed25519PublicKey(kp.publicKey), Ed25519PrivateKey(seed))
         } catch (e: GeneralSecurityException) {
             throw IllegalStateException(e)
         }
