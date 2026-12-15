@@ -124,11 +124,13 @@ class SshCryptoPolicy private constructor(
 
         private fun signatureAvailable(entry: SignatureEntry): Boolean = try {
             val mldsa = MldsaAlgorithm.fromSshName(entry.sshName)
-            if (mldsa != null) {
+            if (entry == SignatureEntry.SSH_ED25519 || entry == SignatureEntry.SK_ED25519) {
+                // Software signing and verification are bundled with sshlib.
+                true
+            } else if (mldsa != null) {
                 mldsa.isAvailable()
             } else {
                 val (signature, keyFactory) = when {
-                    entry.sshName in setOf("ssh-ed25519", "sk-ssh-ed25519@openssh.com") -> "Ed25519" to "Ed25519"
                     entry.sshName == "ssh-ed448" -> "Ed448" to "Ed448"
                     (entry.sshName.endsWith("nistp256") || entry.sshName == "sk-ecdsa-sha2-nistp256@openssh.com") -> "SHA256withECDSA" to "EC"
                     entry.sshName.endsWith("nistp384") -> "SHA384withECDSA" to "EC"

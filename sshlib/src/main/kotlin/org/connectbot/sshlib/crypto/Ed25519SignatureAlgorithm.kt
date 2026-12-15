@@ -17,12 +17,17 @@
 
 package org.connectbot.sshlib.crypto
 
+import com.google.crypto.tink.subtle.Ed25519Sign
+import com.google.crypto.tink.subtle.Ed25519Verify
+import org.connectbot.sshlib.crypto.ed25519.Ed25519PrivateKey
 import org.connectbot.sshlib.protocol.SshEd25519PublicKeyBlob
 import org.connectbot.sshlib.protocol.SshEd25519SignatureBlob
 import org.connectbot.sshlib.protocol.SshPublicKey
 import org.connectbot.sshlib.protocol.SshSignature
+import java.security.GeneralSecurityException
 import java.security.PrivateKey
 import java.security.Signature
+import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 
 internal object Ed25519SignatureAlgorithm : SshSignatureAlgorithm {
@@ -31,6 +36,9 @@ internal object Ed25519SignatureAlgorithm : SshSignatureAlgorithm {
     override fun verify(pubKey: SshPublicKey, sig: SshSignature, data: ByteArray): Boolean {
         val keyBlob = pubKey.keyBlob() as SshEd25519PublicKeyBlob
         val rawKey = keyBlob.key().data()
+
+        val signature = (sig.signatureBlob() as SshEd25519SignatureBlob).signature().data()
+        if (rawKey.size != 32 || signature.size != 64) return false
 
         val x509Key = encodeDer {
             sequence {
@@ -41,21 +49,43 @@ internal object Ed25519SignatureAlgorithm : SshSignatureAlgorithm {
             }
         }
         val keySpec = X509EncodedKeySpec(x509Key)
-        val jcaKey = RawKeyFactory.generatePublic("Ed25519", keySpec)
-
-        val sigBlob = sig.signatureBlob() as SshEd25519SignatureBlob
-        val verifier = Signature.getInstance("Ed25519")
-        verifier.initVerify(jcaKey)
+        // Only fall back during initialization. A verification failure is final.
+        val verifier = try {
+            Signature.getInstance("Ed25519").apply {
+                initVerify(RawKeyFactory.generatePublic("Ed25519", keySpec))
+            }
+        } catch (_: GeneralSecurityException) {
+            return try {
+                Ed25519Verify(rawKey).verify(signature, data)
+                true
+            } catch (_: GeneralSecurityException) {
+                false
+            }
+        }
         verifier.update(data)
-        return verifier.verify(sigBlob.signature().data())
+        return verifier.verify(signature)
     }
 
     override fun sign(algorithmName: String, privateKey: PrivateKey, data: ByteArray): ByteArray {
-        val signer = Signature.getInstance("Ed25519")
-        signer.initSign(privateKey)
-        signer.update(data)
-        val sigBytes = signer.sign()
+        val sigBytes = signRaw(privateKey, data)
         return encodeSshString("ssh-ed25519".toByteArray(Charsets.US_ASCII)) +
             encodeSshString(sigBytes)
+    }
+
+    private fun signRaw(privateKey: PrivateKey, data: ByteArray): ByteArray {
+        val signer = try {
+            Signature.getInstance("Ed25519").apply { initSign(privateKey) }
+        } catch (e: GeneralSecurityException) {
+            if (privateKey.format != "PKCS#8" || privateKey.isDestroyed) throw e
+            val encoded = privateKey.encoded ?: throw e
+            val key = Ed25519PrivateKey(PKCS8EncodedKeySpec(encoded))
+            return try {
+                Ed25519Sign(key.getSeed()).sign(data)
+            } finally {
+                key.destroy()
+            }
+        }
+        signer.update(data)
+        return signer.sign()
     }
 }

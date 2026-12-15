@@ -20,7 +20,15 @@ package org.connectbot.sshlib
 import org.connectbot.sshlib.crypto.OpenSshKeyWriter
 import org.connectbot.sshlib.crypto.PemKeyWriter
 import org.connectbot.sshlib.crypto.PrivateKeyReader
+import org.connectbot.sshlib.crypto.ed25519.Ed25519Provider
+import java.security.GeneralSecurityException
+import java.security.KeyFactory
 import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.ProviderException
+import java.security.Security
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 
 /**
  * Key management utilities for SSH private keys.
@@ -80,9 +88,33 @@ object SshKeys {
     fun encodeOpenSshPrivateKey(keyPair: KeyPair, password: String? = null): String = OpenSshKeyWriter.write(keyPair, password)
 
     /**
-     * Ed25519 support is now selected automatically without changing the global
-     * JCE provider list.
+     * Enable software Ed25519 key generation and decoding for callers using JCA directly.
+     * If the installed providers cannot round-trip exportable keys, this registers
+     * sshlib's provider at highest priority for the process. SSH operations do not
+     * require this opt-in. Call once after installing other providers, off the UI thread.
      */
-    @Deprecated("Ed25519 support is selected automatically")
-    fun ensureEd25519Support() = Unit
+    fun ensureEd25519Support() {
+        if (Security.getProvider(Ed25519Provider.NAME) != null || supportsSoftwareEd25519()) return
+        Security.insertProviderAt(Ed25519Provider(), 1)
+    }
+
+    // AndroidKeyStore may advertise both services but only accept keystore-backed keys.
+    private fun supportsSoftwareEd25519(): Boolean {
+        val algorithm = Ed25519Provider.KEY_ALGORITHM
+        return try {
+            val generator = KeyPairGenerator.getInstance(algorithm)
+            generator.initialize(255)
+            val pair = generator.generateKeyPair()
+            val factory = KeyFactory.getInstance(algorithm)
+            factory.generatePublic(X509EncodedKeySpec(pair.public.encoded ?: return false))
+            factory.generatePrivate(PKCS8EncodedKeySpec(pair.private.encoded ?: return false))
+            true
+        } catch (_: GeneralSecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: ProviderException) {
+            false
+        }
+    }
 }
