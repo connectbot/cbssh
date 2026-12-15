@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -949,6 +950,32 @@ class SshConnectionFlowTest {
             assertNull(withTimeout(5_000) { rejected.await() })
 
             connection.sendCancelTcpipForward("127.0.0.1", 2022)
+        }
+    }
+
+    @Test
+    fun `session open queued behind server disconnect is declined`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            authenticate(connection, server, dispatcher)
+            server.sendDisconnect("finished")
+            withTimeout(5_000) { connection.disconnectedFlow.first() }
+
+            assertFailsWith<TransportException> { withTimeout(5_000) { connection.openSessionChannel() } }
+        }
+    }
+
+    @Test
+    fun `session open queued behind packet loop cleanup is declined`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            authenticate(connection, server, dispatcher)
+            server.sendDisconnect("finished")
+            withTimeout(5_000) { connection.disconnectedFlow.first() }
+            runCurrent()
+
+            // Let the packet loop queue registry cleanup before submitting the open.
+            connection.connectionScope.cancel()
+            yield()
+            assertFailsWith<TransportException> { withTimeout(5_000) { connection.openSessionChannel() } }
         }
     }
 
