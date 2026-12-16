@@ -1,8 +1,34 @@
 # Changelog
 
-## [Unreleased][Unreleased]
+## [0.6.15][0.6.15]
+
+Changes for library users since `0.6.14`.
+
+### Fixed
+
+- Fixed a crash when exporting Ed25519 private keys in OpenSSH format on
+  Android versions that lack `EdECPrivateKey` (connectbot/connectbot#2780).
+- Fixed a race when opening an SSH session during shutdown. A pending open
+  now reports a transport failure instead of throwing `IllegalStateException`
+  (connectbot/connectbot#2781).
+
+## [0.6.14][0.6.14]
 
 Changes for library users since `0.6.13`.
+
+### Added
+
+- Added support for OpenSSH ML-DSA-87/P-384 composite keys.
+- Added `ConnectionInfo.isServerHostKeyPostQuantum` to report whether the
+  server uses a post-quantum host key independently of the key exchange.
+
+### Fixed
+
+- Restored software Ed25519 key generation and decoding through
+  `SshKeys.ensureEd25519Support()` on Android devices whose providers
+  require Android Keystore keys (connectbot/connectbot#2777).
+- Fixed local and SOCKS5 forwarding so a failed channel open closes only
+  the affected socket and leaves the listener available for new connections.
 
 ## [0.6.13][0.6.13]
 
@@ -397,7 +423,8 @@ Changes for library users since `0.2.1`.
 - Limited zlib decompression output per packet to reduce decompression-bomb
   denial-of-service risk.
 
-[Unreleased]: https://github.com/connectbot/cbssh/compare/v0.6.13...main
+[0.6.15]: https://github.com/connectbot/cbssh/compare/v0.6.14...v0.6.15
+[0.6.14]: https://github.com/connectbot/cbssh/compare/v0.6.13...v0.6.14
 [0.6.13]: https://github.com/connectbot/cbssh/compare/v0.6.12...v0.6.13
 [0.6.12]: https://github.com/connectbot/cbssh/compare/v0.6.11...v0.6.12
 [0.6.11]: https://github.com/connectbot/cbssh/compare/v0.6.10...v0.6.11
