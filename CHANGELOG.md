@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased][Unreleased]
+
+Changes for library users since `0.6.15`.
+
 ## [0.6.15][0.6.15]
 
 Changes for library users since `0.6.14`.
@@ -423,6 +427,7 @@ Changes for library users since `0.2.1`.
 - Limited zlib decompression output per packet to reduce decompression-bomb
   denial-of-service risk.
 
+[Unreleased]: https://github.com/connectbot/cbssh/compare/v0.6.15...main
 [0.6.15]: https://github.com/connectbot/cbssh/compare/v0.6.14...v0.6.15
 [0.6.14]: https://github.com/connectbot/cbssh/compare/v0.6.13...v0.6.14
 [0.6.13]: https://github.com/connectbot/cbssh/compare/v0.6.12...v0.6.13
