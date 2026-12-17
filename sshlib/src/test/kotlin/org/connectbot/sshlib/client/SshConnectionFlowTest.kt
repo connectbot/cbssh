@@ -23,7 +23,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -59,6 +61,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -349,6 +352,111 @@ class SshConnectionFlowTest {
             server.sendUserauthSuccess()
 
             assertEquals(AuthResult.Success, withTimeout(5_000) { auth.await() })
+        }
+    }
+
+    @Test
+    fun `direct keyboard interactive authentication contains reply write failure`() = runTest {
+        var fail = false
+        connectedFixture(wrapTransport = { delegate ->
+            object : Transport by delegate {
+                override suspend fun write(data: ByteArray) {
+                    if (fail) throw IOException("reply write failed")
+                    delegate.write(data)
+                }
+            }
+        }) { connection, server, dispatcher ->
+            val callback = object : KeyboardInteractiveCallback {
+                override suspend fun onInfoRequest(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                    respond: suspend (responses: List<String>) -> Unit,
+                ) {
+                    assertEquals("login", name)
+                    assertEquals("challenge", prompts.single().text)
+                    fail = true
+                    respond(listOf("answer"))
+                }
+            }
+
+            val auth = backgroundScope.async(dispatcher) { connection.authenticateKeyboardInteractive("user", callback) }
+            val request = withTimeout(5_000) { server.awaitUserauthRequest() }
+            assertEquals("keyboard-interactive", request.methodName().value())
+
+            server.sendUserauthInfoRequest("login", "instruction", listOf("challenge" to false))
+
+            val result = assertIs<AuthResult.Error>(withTimeout(5_000) { auth.await() })
+            assertEquals("reply write failed", result.cause?.message)
+            runCurrent()
+            assertFalse(connection.connectionScope.isActive)
+        }
+    }
+
+    @Test
+    fun `direct keyboard interactive authentication contains callback failure`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val callback = object : KeyboardInteractiveCallback {
+                override suspend fun onInfoRequest(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                    respond: suspend (responses: List<String>) -> Unit,
+                ) {
+                    assertEquals("login", name)
+                    assertEquals("challenge", prompts.single().text)
+                    error("prompt callback failed")
+                }
+            }
+
+            val auth = backgroundScope.async(dispatcher) { connection.authenticateKeyboardInteractive("user", callback) }
+            val request = withTimeout(5_000) { server.awaitUserauthRequest() }
+            assertEquals("keyboard-interactive", request.methodName().value())
+
+            server.sendUserauthInfoRequest("login", "instruction", listOf("challenge" to false))
+
+            val result = assertIs<AuthResult.Error>(withTimeout(5_000) { auth.await() })
+            assertEquals("prompt callback failed", result.cause?.message)
+            runCurrent()
+            assertFalse(connection.connectionScope.isActive)
+        }
+    }
+
+    @Test
+    fun `cancelling direct keyboard interactive authentication releases a suspended prompt`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val started = CompletableDeferred<Unit>()
+            var released = false
+            val callback = object : KeyboardInteractiveCallback {
+                override suspend fun onInfoRequest(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                    respond: suspend (responses: List<String>) -> Unit,
+                ) {
+                    started.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        released = true
+                    }
+                }
+            }
+
+            val auth = backgroundScope.async(dispatcher) { connection.authenticateKeyboardInteractive("user", callback) }
+            withTimeout(5_000) { server.awaitUserauthRequest() }
+            server.sendUserauthInfoRequest("login", "instruction", listOf("challenge" to false))
+            withTimeout(5_000) { started.await() }
+
+            withTimeout(5_000) { auth.cancelAndJoin() }
+            assertTrue(released)
+            // The outstanding wire reply still belongs to the cancelled attempt.
+            server.sendUserauthFailure(setOf("password"), partialSuccess = false)
+            runCurrent()
+            val retry = async(dispatcher) { connection.authenticatePassword("user", "password") }
+            assertEquals("password", withTimeout(5_000) { server.awaitUserauthRequest() }.methodName().value())
+            server.sendUserauthSuccess()
+            assertEquals(AuthResult.Success, withTimeout(5_000) { retry.await() })
         }
     }
 
