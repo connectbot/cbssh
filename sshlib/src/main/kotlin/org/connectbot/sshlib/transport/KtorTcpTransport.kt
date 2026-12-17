@@ -26,11 +26,9 @@ import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import java.net.Inet4Address
@@ -143,7 +141,6 @@ class KtorTcpTransport internal constructor(
             }
 
             val winner = connectHappyEyeballs(factory, addresses)
-            socket = winner.first
             remoteAddress = InetSocketAddress(winner.second, port)
 
             readChannel = socket!!.openReadChannel()
@@ -164,9 +161,15 @@ class KtorTcpTransport internal constructor(
         factory: TcpSocketFactory,
         addresses: List<InetAddress>,
     ): Pair<TransportSocket, InetAddress> = supervisorScope {
-        val resultChannel = Channel<Pair<TransportSocket, InetAddress>>(capacity = 1)
+        val resultChannel = Channel<Pair<TransportSocket, InetAddress>>(
+            capacity = 1,
+            onUndeliveredElement = { (socket, _) ->
+                try {
+                    socket.close()
+                } catch (_: Exception) {}
+            },
+        )
         val failures = Collections.synchronizedList(mutableListOf<Throwable>())
-        val attempts = Collections.synchronizedList(mutableListOf<Job>())
 
         val launcherJob = launch {
             for ((index, address) in addresses.withIndex()) {
@@ -178,36 +181,29 @@ class KtorTcpTransport internal constructor(
                     if (!resultChannel.isEmpty) break
                 }
 
-                val job = launch {
+                launch {
                     try {
                         val s = factory.connect(address, port)
 
-                        if (resultChannel.trySend(s to address).isSuccess) {
-                            // Winner
-                        } else {
-                            // Lost the race
-                            s.close()
-                        }
+                        if (resultChannel.trySend(s to address).isFailure) s.close()
                     } catch (e: Throwable) {
                         failures.add(e)
                     }
                 }
-                attempts.add(job)
             }
         }
 
         // Watcher to close channel if all fail
         launch {
             launcherJob.join()
-            // Wait for all initiated attempts to finish
-            attempts.toList().joinAll()
             resultChannel.close()
         }
 
         try {
             val winner = resultChannel.receive()
-            launcherJob.cancel()
-            attempts.forEach { it.cancel() }
+            // Own the winner before waiting for child attempts to stop. If connect
+            // is cancelled during that wait its cleanup can still close this socket.
+            socket = winner.first
             return@supervisorScope winner
         } catch (e: ClosedReceiveChannelException) {
             val failureMsg = if (failures.isNotEmpty()) {
@@ -216,6 +212,9 @@ class KtorTcpTransport internal constructor(
                 "Unknown error"
             }
             throw TransportException("Failed to connect to $host:$port. Tried ${addresses.size} addresses. Errors: $failureMsg")
+        } finally {
+            resultChannel.cancel()
+            launcherJob.cancel()
         }
     }
 
