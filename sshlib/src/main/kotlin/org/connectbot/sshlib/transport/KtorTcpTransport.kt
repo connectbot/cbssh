@@ -23,6 +23,7 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -147,13 +148,13 @@ class KtorTcpTransport internal constructor(
 
             readChannel = socket!!.openReadChannel()
             writeChannel = socket!!.openWriteChannel(autoFlush = false)
-        } catch (e: TransportException) {
-            selectorManager?.close()
-            selectorManager = null
-            throw e
         } catch (e: Exception) {
-            selectorManager?.close()
-            selectorManager = null
+            try {
+                close()
+            } catch (cleanup: Exception) {
+                e.addSuppressed(cleanup)
+            }
+            if (e is CancellationException || e is TransportException) throw e
             throw TransportException("Failed to connect to $host:$port", e)
         }
     }
@@ -244,17 +245,29 @@ class KtorTcpTransport internal constructor(
     }
 
     override suspend fun close() {
+        val output = writeChannel
+        val input = readChannel
+        val connected = socket
+        val selector = selectorManager
+        writeChannel = null
+        readChannel = null
+        socket = null
+        remoteAddress = null
+        selectorManager = null
+
+        // A broken pipe can fail the final flush. Still release every owned resource.
         try {
-            writeChannel?.flushAndClose()
-            readChannel?.cancel()
-            socket?.close()
-            selectorManager?.close()
+            output?.flushAndClose()
         } finally {
-            writeChannel = null
-            readChannel = null
-            socket = null
-            remoteAddress = null
-            selectorManager = null
+            try {
+                input?.cancel()
+            } finally {
+                try {
+                    connected?.close()
+                } finally {
+                    selector?.close()
+                }
+            }
         }
     }
 }
