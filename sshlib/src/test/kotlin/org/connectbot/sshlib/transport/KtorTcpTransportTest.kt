@@ -21,14 +21,17 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -40,10 +43,9 @@ class KtorTcpTransportTest {
         val addr = InetAddress.getByName("127.0.0.1")
         val socket = MockSocket()
         val broken = object : TransportSocket by socket {
-            override fun openWriteChannel(autoFlush: Boolean): ByteWriteChannel =
-                object : ByteWriteChannel by ByteChannel(autoFlush = true) {
-                    override suspend fun flushAndClose() { throw java.io.IOException("simulated broken pipe") }
-                }
+            override fun openWriteChannel(autoFlush: Boolean): ByteWriteChannel = object : ByteWriteChannel by ByteChannel(autoFlush = true) {
+                override suspend fun flushAndClose(): Unit = throw java.io.IOException("simulated broken pipe")
+            }
         }
         val resolver = MockAddressResolver(mapOf("example.com" to listOf(addr)))
         val factory = MockTcpSocketFactory(mapOf(addr to { broken }))
@@ -158,7 +160,7 @@ class KtorTcpTransportTest {
     }
 
     @Test
-    fun `happy eyeballs wins race`() = runTest {
+    fun `happy eyeballs closes a late socket even if the attempt ignores cancellation`() = runTest {
         val ipv6 = InetAddress.getByName("::1")
         val ipv4 = InetAddress.getByName("127.0.0.1")
 
@@ -170,7 +172,7 @@ class KtorTcpTransportTest {
         val factory = MockTcpSocketFactory(
             mapOf(
                 ipv6 to {
-                    delay(1000)
+                    withContext(NonCancellable) { delay(1000) }
                     socket6
                 },
                 ipv4 to {
@@ -185,6 +187,10 @@ class KtorTcpTransportTest {
 
         assertEquals(2, factory.connectionAttempts.size)
         assertTrue(transport.isConnected)
+        assertTrue(socket6.isClosed)
+        assertFalse(socket4.isClosed)
+        transport.close()
+        assertTrue(socket4.isClosed)
     }
 
     @Test
