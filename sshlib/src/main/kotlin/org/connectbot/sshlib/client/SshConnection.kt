@@ -2144,8 +2144,10 @@ class SshConnection(
                     handler.handler(connectedAddr, connectedPort, originAddr, originPort, senderChannel, initialWindow, maxPacketSize)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
-                    protocolExecutor.run { rejectChannelOpen(senderChannel, CHANNEL_FORWARDED_TCPIP) }
+                } catch (failure: Exception) {
+                    // The handler owns the open reply. A failed confirmation or rejection
+                    // must not trigger a second reply from this background coroutine.
+                    transportFailed(failure)
                 }
             }
         } catch (e: Exception) {
@@ -2583,7 +2585,13 @@ class SshConnection(
     }
 
     internal fun registerForwardingChannel(channel: ForwardingChannel) {
-        channelRegistry.register(channel)
+        try {
+            channelRegistry.register(channel)
+        } catch (failure: Exception) {
+            // Delivery starts at construction, before the registry can own cleanup.
+            channel.delivery.abort()
+            throw failure
+        }
     }
 
     internal fun unregisterForwardingChannel(channel: ForwardingChannel) {
