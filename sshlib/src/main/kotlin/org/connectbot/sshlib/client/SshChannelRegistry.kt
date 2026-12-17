@@ -20,6 +20,7 @@ package org.connectbot.sshlib.client
 import kotlinx.coroutines.CompletableDeferred
 import org.connectbot.sshlib.protocol.SshChannelStateMachine
 import org.connectbot.sshlib.protocol.SshMsgChannelOpenConfirmation
+import org.connectbot.sshlib.transport.TransportException
 
 /**
  * Authoritative owner of allocated SSH channel IDs and channel lifecycle objects.
@@ -241,6 +242,11 @@ internal class SshChannelRegistry {
 
     private fun register(entry: Entry) = synchronized(lock) {
         check(!disconnected) { "Channel registry is disconnected" }
+        // Cancelled opens must keep their reply slot until the peer answers. Bound
+        // those slots even if a peer stops replying while new sockets arrive.
+        if (entry is Entry.Pending.Forwarding && entriesByLocalRecipient.values.count { it is Entry.Pending.Forwarding } >= 128) {
+            throw TransportException("Too many pending forwarding requests")
+        }
         check(entriesByLocalRecipient[entry.localChannelNumber] == null) {
             "Local channel ${entry.localChannelNumber} is already registered"
         }

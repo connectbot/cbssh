@@ -22,7 +22,9 @@ import io.ktor.network.sockets.openWriteChannel
 import io.ktor.network.sockets.toJavaAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.withTimeout
 import org.connectbot.sshlib.Socks5Authenticator
+import org.connectbot.sshlib.Timeouts
 import java.net.InetSocketAddress
 
 internal object DynamicPortForwarder {
@@ -35,7 +37,9 @@ internal object DynamicPortForwarder {
         val readChannel = socket.openReadChannel()
         val writeChannel = socket.openWriteChannel(autoFlush = false)
         val handler = Socks5Handler(authenticator)
-        val request = handler.handleHandshake(readChannel, writeChannel) ?: return@bind null
+        val request = withTimeout(Timeouts.FORWARD_SETUP_TIMEOUT_MS) {
+            handler.handleHandshake(readChannel, writeChannel)
+        } ?: return@bind null
         val origin = socket.remoteAddress.toJavaAddress() as? InetSocketAddress
         val channel = try {
             connection.openDirectTcpipChannel(

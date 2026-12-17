@@ -30,6 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import org.connectbot.sshlib.PortForwarder
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -63,7 +64,7 @@ internal class ForwardingListener private constructor(
                 throw failure
             }
             val actual = server.localAddress.toJavaAddress() as InetSocketAddress
-            val job = scope.acceptForwardedConnections(server, logger, open)
+            val job = scope.acceptForwardedConnections(server, logger, open = open)
             job.invokeOnCompletion {
                 closeResource { server.close() }
                 closeResource { selector.close() }
@@ -74,9 +75,13 @@ internal class ForwardingListener private constructor(
         internal fun CoroutineScope.acceptForwardedConnections(
             server: ServerSocket,
             logger: Logger,
+            maxPending: Int = 64,
             open: suspend (Socket) -> DataForwarder?,
         ): Job = launch {
+            // Backpressure only the handshake. Established tunnels do not consume permits.
+            val pending = Semaphore(maxPending)
             while (isActive) {
+                pending.acquire()
                 val socket = try {
                     server.accept()
                 } catch (cancelled: CancellationException) {
@@ -89,7 +94,12 @@ internal class ForwardingListener private constructor(
                 // Install cleanup even if stop races with dispatch of this child.
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
-                        open(socket)?.run()
+                        val relay = try {
+                            open(socket)
+                        } finally {
+                            pending.release()
+                        }
+                        relay?.run()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {

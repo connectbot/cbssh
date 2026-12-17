@@ -27,6 +27,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.connectbot.sshlib.client.ForwardingListener.Companion.acceptForwardedConnections
 import org.slf4j.Logger
 import java.io.IOException
@@ -48,6 +50,28 @@ class ForwardingListenerTest {
         assertFalse(listener.isCancelled)
         coVerify(exactly = 1) { server.accept() }
         verify { logger.debug("Accept loop ended", failure) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `listener stops accepting until a setup slot is free`() = runTest {
+        val server = mockk<ServerSocket>()
+        val first = mockk<Socket>(relaxUnitFun = true)
+        val second = mockk<Socket>(relaxUnitFun = true)
+        coEvery { server.accept() } returns first andThen second coAndThen { awaitCancellation() }
+        val release = CompletableDeferred<Unit>()
+        val listener = acceptForwardedConnections(server, mockk(), maxPending = 1) {
+            if (it === first) release.await() else awaitCancellation()
+            null
+        }
+        runCurrent()
+        coVerify(exactly = 1) { server.accept() }
+        release.complete(Unit)
+        runCurrent()
+        coVerify(exactly = 2) { server.accept() }
+        listener.cancelAndJoin()
+        verify { first.close() }
+        verify { second.close() }
     }
 
     @Test

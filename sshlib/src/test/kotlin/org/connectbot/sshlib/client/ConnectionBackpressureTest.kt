@@ -19,6 +19,7 @@ package org.connectbot.sshlib.client
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -40,6 +41,7 @@ import org.connectbot.sshlib.AuthResult
 import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.PublicKey
+import org.connectbot.sshlib.Timeouts
 import org.connectbot.sshlib.protocol.SshEnums
 import org.connectbot.sshlib.transport.PipedTransport
 import org.connectbot.sshlib.transport.Transport
@@ -140,6 +142,24 @@ class ConnectionBackpressureTest {
                 assertTrue(request.await().isFailure)
                 assertTrue(opening.await().isFailure)
             }
+        }
+    }
+
+    @Test
+    fun `timed out forwarding open still closes a late confirmation`() = runTest {
+        fixture { connection, server, _ ->
+            connection.autoDisconnectOnLastChannelClose = false
+            val opening = backgroundScope.async {
+                assertFailsWith<TimeoutCancellationException> {
+                    connection.openDirectTcpipChannel("localhost", 22, "127.0.0.1", 12345)
+                }
+            }
+            val request = server.awaitChannelOpen()
+            advanceTimeBy(Timeouts.FORWARD_SETUP_TIMEOUT_MS + 1)
+            opening.await()
+            server.sendChannelOpenConfirmation(request.senderChannel().toInt(), senderChannel = 100)
+            assertEquals(SshEnums.MessageType.SSH_MSG_CHANNEL_CLOSE, withTimeout(1_000) { server.awaitClosingPacket() })
+            server.sendChannelClose(request.senderChannel().toInt())
         }
     }
 
