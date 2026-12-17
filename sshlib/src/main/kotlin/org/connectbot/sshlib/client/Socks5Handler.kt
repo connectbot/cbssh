@@ -194,11 +194,10 @@ internal class Socks5Handler(
         val portLo = read.readByte().toInt() and 0xFF
         val port = (portHi shl 8) or portLo
 
-        sendReply(write, REPLY_SUCCESS)
         return ConnectRequest(host, port)
     }
 
-    private suspend fun sendReply(write: ByteWriteChannel, reply: Byte) {
+    suspend fun sendReply(write: ByteWriteChannel, reply: Byte) {
         write.writeByte(SOCKS5_VERSION)
         write.writeByte(reply)
         write.writeByte(0x00) // RSV
