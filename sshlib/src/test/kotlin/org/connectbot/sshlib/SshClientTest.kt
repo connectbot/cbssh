@@ -535,6 +535,7 @@ class SshClientTest {
     @Test
     fun `forwardStream maps direct channel failure and success`() = runTest {
         val connection = mockk<SshConnection>(relaxed = true)
+        every { connection.connectionScope } returns backgroundScope
         val client = connectedClient(connection, authenticated = true)
         coEvery { connection.openDirectTcpipChannel("remote", 22, "127.0.0.1", 0) } returns null
 

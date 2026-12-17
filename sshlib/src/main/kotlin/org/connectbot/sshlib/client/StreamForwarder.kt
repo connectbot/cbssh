@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,8 +19,7 @@ package org.connectbot.sshlib.client
 
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -53,17 +52,13 @@ internal class StreamForwarder private constructor(
             }
 
             val forwarder = DataForwarder(sshChannel, readChannel, writeChannel)
-            return StreamForwarder(CoroutineScope(Dispatchers.IO).launch { forwarder.run() })
+            return StreamForwarder(connection.connectionScope.launch(start = CoroutineStart.UNDISPATCHED) { forwarder.run() })
         }
     }
 
-    private var _isActive = true
-
-    override val isActive: Boolean get() = _isActive
+    override val isActive: Boolean get() = job.isActive
 
     override suspend fun stop() {
-        if (!_isActive) return
-        _isActive = false
         job.cancelAndJoin()
     }
 }
