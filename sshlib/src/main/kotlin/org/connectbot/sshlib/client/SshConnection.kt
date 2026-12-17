@@ -557,22 +557,22 @@ class SshConnection(
         outboundPacketController.writePacket(messageType, payload)
     }
 
-    /** Background channel delivery has no caller to receive failed window-update writes. */
+    /** The writer and a background worker may observe the same failed write. */
     internal suspend fun transportFailed(failure: Throwable) {
         if (transportClosing || !connectionScope.isActive) return
         protocolScope.launch {
-            _disconnectedFlow.tryEmit(failure)
-            closeTransport()
+            closeTransport(failure)
             packetLoopJob?.cancel()
         }
     }
 
     /** Prevent new writes before closing the underlying transport exactly once. */
-    private suspend fun closeTransport() {
+    private suspend fun closeTransport(failure: Throwable? = null) {
         withContext(NonCancellable) {
             closeMutex.withLock {
                 if (transportClosing) return@withLock
                 transportClosing = true
+                if (failure != null) _disconnectedFlow.tryEmit(failure)
                 keepAliveJob?.cancel()
                 try {
                     transport.close()
@@ -1499,7 +1499,13 @@ class SshConnection(
             delay(rekeyIntervalMs)
             if (!isRekeying && stateMachine.isPostAuthenticated()) {
                 connectionScope.launch {
-                    dispatchCommand("TimerRekey") { requestRekey() }
+                    try {
+                        dispatchCommand("TimerRekey") { requestRekey() }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        transportFailed(failure)
+                    }
                 }
             }
         }
