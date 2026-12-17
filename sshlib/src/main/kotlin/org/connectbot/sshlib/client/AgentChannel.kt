@@ -17,6 +17,7 @@
 
 package org.connectbot.sshlib.client
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -47,12 +48,18 @@ internal class AgentChannel(
     private val windowAvailable = Channel<Unit>(Channel.CONFLATED)
     private val requests = Channel<ByteArray>(Channel.UNLIMITED)
     private val requestWorker: Job = scope.launch {
-        for (data in requests) {
-            val response = handler.handleRequest(data)
-            connection.sendWindowAdjust(remoteChannelNumber, window.releaseLocal(data.size))
+        try {
+            for (data in requests) {
+                val response = handler.handleRequest(data)
+                connection.sendWindowAdjust(remoteChannelNumber, window.releaseLocal(data.size))
 
-            logger.debug("Sending agent response (${response.size} bytes)")
-            sendData(response)
+                logger.debug("Sending agent response (${response.size} bytes)")
+                sendData(response)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            connection.transportFailed(failure)
         }
     }
 

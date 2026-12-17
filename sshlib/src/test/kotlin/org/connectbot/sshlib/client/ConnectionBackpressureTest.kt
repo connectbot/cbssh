@@ -32,6 +32,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.connectbot.sshlib.AgentIdentity
+import org.connectbot.sshlib.AgentProvider
+import org.connectbot.sshlib.AgentResult
+import org.connectbot.sshlib.AgentSigningContext
 import org.connectbot.sshlib.AuthResult
 import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
@@ -42,6 +46,7 @@ import org.connectbot.sshlib.transport.Transport
 import org.connectbot.sshlib.transport.TransportException
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.nio.ByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -424,6 +429,26 @@ class ConnectionBackpressureTest {
         val request = server.awaitChannelOpen()
         server.sendChannelOpenConfirmation(request.senderChannel().toInt(), senderChannel = 100)
         return assertNotNull(opening.await())
+    }
+
+    @Test
+    fun `agent reply write failure disconnects without escaping the worker`() = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            connection.enableAgentForwarding(object : AgentProvider {
+                override suspend fun getIdentities() = AgentResult.Success(emptyList<AgentIdentity>())
+                override suspend fun signData(context: AgentSigningContext) = AgentResult.Success(null)
+            })
+            server.sendChannelOpen("auth-agent@openssh.com", senderChannel = 78)
+            val confirmation = withTimeout(5_000) { server.awaitChannelOpenConfirmation() }
+            runCurrent()
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            runCurrent()
+            transport.failWrite = true
+            server.sendChannelData(confirmation.senderChannel().toInt(), ByteBuffer.allocate(5).putInt(1).put(11).array())
+            runCurrent()
+            assertIs<TransportException>(withTimeout(1_000) { disconnected.await() })
+            assertTrue(transport.closed.isCompleted)
+        }
     }
 
     @Test
