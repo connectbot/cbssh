@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.connectbot.sshlib.AgentProvider
 import org.connectbot.sshlib.AlgorithmCategory
@@ -2473,25 +2474,27 @@ class SshConnection(
 
         var admitted = false
         return try {
-            protocolExecutor.run(ready = ::localCommandsReady) {
-                if (stateMachine.isDisconnected() || !connectionScope.isActive) {
-                    throw TransportException("Connection closed")
+            withTimeout(Timeouts.FORWARD_SETUP_TIMEOUT_MS) {
+                protocolExecutor.run(ready = ::localCommandsReady) {
+                    if (stateMachine.isDisconnected() || !connectionScope.isActive) {
+                        throw TransportException("Connection closed")
+                    }
+                    channelRegistry.registerPendingForwarding(
+                        localChannelNumber,
+                        deferred,
+                        maxPacketSize,
+                        initialWindowSize,
+                        lifecycle,
+                    )
+                    check(
+                        stateMachine.openChannel("direct-tcpip", localChannelNumber, initialWindowSize, maxPacketSize) {
+                            writePacket(SshEnums.MessageType.SSH_MSG_CHANNEL_OPEN.id().toInt(), msg.toByteArray())
+                        },
+                    )
+                    admitted = true
                 }
-                channelRegistry.registerPendingForwarding(
-                    localChannelNumber,
-                    deferred,
-                    maxPacketSize,
-                    initialWindowSize,
-                    lifecycle,
-                )
-                check(
-                    stateMachine.openChannel("direct-tcpip", localChannelNumber, initialWindowSize, maxPacketSize) {
-                        writePacket(SshEnums.MessageType.SSH_MSG_CHANNEL_OPEN.id().toInt(), msg.toByteArray())
-                    },
-                )
-                admitted = true
+                deferred.await()
             }
-            deferred.await()
         } catch (failure: Throwable) {
             if (!protocolExecutor.isClosed) {
                 withContext(NonCancellable) {

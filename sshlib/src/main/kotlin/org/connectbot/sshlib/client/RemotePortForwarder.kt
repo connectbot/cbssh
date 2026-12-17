@@ -28,7 +28,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.connectbot.sshlib.PortForwarder
+import org.connectbot.sshlib.Timeouts
 import org.connectbot.sshlib.protocol.SshChannelState
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
@@ -99,8 +101,9 @@ internal class RemotePortForwarder(
         try {
             val localChannelNumber = connection.allocateChannelNumber()
 
-            val connectedSocket = aSocket(selectorManager).tcp().connect(localHost, localPort)
-            socket = connectedSocket
+            val connectedSocket = withTimeoutOrNull(Timeouts.FORWARD_SETUP_TIMEOUT_MS) {
+                aSocket(selectorManager).tcp().connect(localHost, localPort).also { socket = it }
+            } ?: error("Timed out connecting to local target")
 
             val fwdChannel = connection.protocolExecutor.run {
                 val channel = ForwardingChannel(

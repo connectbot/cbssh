@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import org.connectbot.sshlib.protocol.SshChannelState
 import org.connectbot.sshlib.protocol.SshChannelStateMachine
 import org.connectbot.sshlib.protocol.SshMsgChannelOpenConfirmation
+import org.connectbot.sshlib.transport.TransportException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -35,6 +36,23 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class SshChannelRegistryTest {
+    @Test
+    fun `pending forwarding capacity recovers when a reply slot is released`() {
+        val registry = SshChannelRegistry()
+        fun register(id: Int): CompletableDeferred<ForwardingChannel?> {
+            val reply = CompletableDeferred<ForwardingChannel?>()
+            registry.registerPendingForwarding(id, reply, 32768, 65536, SshChannelStateMachine(SshChannelState.OPENING))
+            return reply
+        }
+
+        val first = register(0)
+        repeat(127) { register(it + 1) }
+        assertFailsWith<TransportException> { register(128) }
+        assertNull(registry.findPendingForwarding(128))
+        registry.removePendingForwardingIf(0, first)
+        register(128)
+    }
+
     @Test
     fun `local and remote recipients resolve one established channel`() {
         val registry = SshChannelRegistry()
