@@ -28,7 +28,10 @@ import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.connectbot.sshlib.Timeouts
 import org.slf4j.LoggerFactory
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.minutes
@@ -125,7 +128,10 @@ internal class DataForwarder(
             tcpRead.cancel()
         } catch (_: Exception) {}
         try {
-            sshChannel.close()
+            // Listener shutdown cancels the relay while its SSH connection may stay open.
+            withContext(NonCancellable) {
+                withTimeoutOrNull(Timeouts.DEFAULT_DISCONNECT_TIMEOUT_MS) { sshChannel.close() }
+            }
         } catch (_: Exception) {}
     }
 }
