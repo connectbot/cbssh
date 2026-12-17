@@ -755,49 +755,31 @@ class SshConnection(
             }
 
             val deferred = CompletableDeferred<Boolean>()
-            val channel = Channel<SshMsgUserauthInfoRequest>(Channel.UNLIMITED)
-            protocolExecutor.run(ready = ::localCommandsReady) {
-                check(stateMachine.beginAuthentication())
-                pendingAuth.setDirect(deferred)
-                infoRequestChannel = channel
-                writePacket(
-                    SshEnums.MessageType.SSH_MSG_USERAUTH_REQUEST.id().toInt(),
-                    req.toByteArray(),
-                )
-            }
+            // The server must wait for a response before sending another challenge.
+            val channel = Channel<SshMsgUserauthInfoRequest>(1)
+            var consumerJob: Job? = null
+            try {
+                protocolExecutor.run(ready = ::localCommandsReady) {
+                    check(stateMachine.beginAuthentication())
+                    pendingAuth.setDirect(deferred)
+                    infoRequestChannel = channel
+                    writePacket(
+                        SshEnums.MessageType.SSH_MSG_USERAUTH_REQUEST.id().toInt(),
+                        req.toByteArray(),
+                    )
+                }
 
-            val consumerJob = connectionScope.launch {
-                for (infoRequest in channel) {
-                    val name = String(infoRequest.name().data(), Charsets.UTF_8)
-                    val instruction = String(infoRequest.instruction().data(), Charsets.UTF_8)
-                    val prompts = infoRequest.prompts().map { prompt ->
-                        KeyboardInteractiveCallback.Prompt(
-                            text = String(prompt.prompt().data(), Charsets.UTF_8),
-                            echo = prompt.echo() != 0,
-                        )
-                    }
-
-                    callback.onInfoRequest(name, instruction, prompts) { responses ->
-                        val responseMsg = SshMsgUserauthInfoResponse().apply {
-                            setNumResponses(responses.size.toLong())
-                            setResponses(
-                                responses.map { response ->
-                                    val bytes = response.toByteArray(Charsets.UTF_8)
-                                    createByteString(bytes)
-                                },
-                            )
-                            _check()
+                consumerJob = connectionScope.launch {
+                    try {
+                        consumeInfoRequests(channel, callback)
+                    } catch (failure: Exception) {
+                        // A failed challenge leaves the peer waiting for a reply. Fail the
+                        // caller before teardown can replace the cause with a disconnect.
+                        if (isActive && deferred.completeExceptionally(failure)) {
+                            transportFailed(failure)
                         }
-
-                        writePacket(
-                            SshEnums.MessageType.SSH_MSG_USERAUTH_METHOD_SPECIFIC_61.id().toInt(),
-                            responseMsg.toByteArray(),
-                        )
                     }
                 }
-            }
-
-            try {
                 val success = deferred.await()
                 return if (success) {
                     PublicAuthResult.Success
@@ -805,18 +787,46 @@ class SshConnection(
                     PublicAuthResult.Failure(allowedAuthentications ?: emptySet())
                 }
             } finally {
-                channel.close()
-                consumerJob.cancel()
-                pendingAuth.clearIfSame(deferred)
-                protocolExecutor.run {
-                    if (infoRequestChannel === channel) {
-                        infoRequestChannel = null
-                    }
-                }
+                withContext(NonCancellable) { consumerJob?.cancelAndJoin() }
+                channel.cancel()
             }
         } catch (e: Exception) {
             logger.error("Keyboard-interactive authentication error", e)
             return PublicAuthResult.Error(e.message ?: "Keyboard-interactive error", e)
+        }
+    }
+
+    private suspend fun consumeInfoRequests(
+        channel: Channel<SshMsgUserauthInfoRequest>,
+        callback: KeyboardInteractiveCallback,
+    ) {
+        for (infoRequest in channel) {
+            val name = String(infoRequest.name().data(), Charsets.UTF_8)
+            val instruction = String(infoRequest.instruction().data(), Charsets.UTF_8)
+            val prompts = infoRequest.prompts().map { prompt ->
+                KeyboardInteractiveCallback.Prompt(
+                    text = String(prompt.prompt().data(), Charsets.UTF_8),
+                    echo = prompt.echo() != 0,
+                )
+            }
+
+            callback.onInfoRequest(name, instruction, prompts) { responses ->
+                val responseMsg = SshMsgUserauthInfoResponse().apply {
+                    setNumResponses(responses.size.toLong())
+                    setResponses(
+                        responses.map { response ->
+                            val bytes = response.toByteArray(Charsets.UTF_8)
+                            createByteString(bytes)
+                        },
+                    )
+                    _check()
+                }
+
+                writePacket(
+                    SshEnums.MessageType.SSH_MSG_USERAUTH_METHOD_SPECIFIC_61.id().toInt(),
+                    responseMsg.toByteArray(),
+                )
+            }
         }
     }
 
@@ -1968,12 +1978,14 @@ class SshConnection(
         authRequestPending = false
         packetIO.activateCompression()
         startKeepAlive()
+        infoRequestChannel = null
         pendingAuth.complete(true)
     }
 
     private fun authenticationFailure() {
         logger.warn("Authentication failed")
         authRequestPending = false
+        infoRequestChannel = null
         pendingAuth.complete(false)
     }
 
@@ -1982,7 +1994,7 @@ class SshConnection(
         if (channel != null) {
             val sent = channel.trySend(msg)
             if (sent.isFailure) {
-                logger.warn("Failed to deliver info request to consumer")
+                throw TransportException("Cannot deliver keyboard-interactive challenge")
             }
         } else {
             logger.warn("Received info request but no consumer is registered")
@@ -3352,6 +3364,7 @@ class SshConnection(
                         channelRegistry.disconnectAll(loopError)
                         pendingConnect?.completeExceptionally(loopError)
                         pendingConnect = null
+                        infoRequestChannel = null
                         pendingAuth.completeExceptionally(loopError)
                         pendingChannelRequests.values.forEach { it.completeExceptionally(loopError) }
                         pendingChannelRequests.clear()
