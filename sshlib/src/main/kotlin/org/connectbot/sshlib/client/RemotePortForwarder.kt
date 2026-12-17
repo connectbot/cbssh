@@ -169,6 +169,12 @@ internal class RemotePortForwarder(
     override suspend fun stop() {
         if (!active.compareAndSet(true, false)) return
         connection.unregisterRemoteForwarder("$remoteBindAddress:$remoteBindPort")
-        connection.sendCancelTcpipForward(remoteBindAddress, remoteBindPort)
+        try {
+            connection.sendCancelTcpipForward(remoteBindAddress, remoteBindPort)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            connection.transportFailed(failure)
+        }
     }
 }

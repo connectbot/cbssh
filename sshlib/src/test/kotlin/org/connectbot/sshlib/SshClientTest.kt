@@ -468,6 +468,22 @@ class SshClientTest {
     }
 
     @Test
+    fun `remote stop releases handlers even when cancellation write fails`() = runTest {
+        val connection = mockk<SshConnection>(relaxed = true)
+        every { connection.connectionScope } returns backgroundScope
+        coEvery { connection.sendTcpipForwardRequest("localhost", 0) } returns 8022
+        val failure = TransportException("broken pipe")
+        coEvery { connection.sendCancelTcpipForward("localhost", 8022) } throws failure
+        val forwarder = connectedClient(connection, authenticated = true)
+            .remotePortForward("localhost", 0, "localhost", 22)!!
+        forwarder.stop()
+        forwarder.stop()
+        assertFalse(forwarder.isActive)
+        coVerify(exactly = 1) { connection.unregisterRemoteForwarder("localhost:8022") }
+        coVerify(exactly = 1) { connection.transportFailed(failure) }
+    }
+
+    @Test
     fun `remotePortForward maps server rejection and creates forwarder`() = runTest {
         val connection = mockk<SshConnection>(relaxed = true)
         every { connection.connectionScope } returns backgroundScope
