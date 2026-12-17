@@ -19,11 +19,13 @@ package org.connectbot.sshlib.client
 
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.readByte
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -33,6 +35,22 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DataForwarderTest {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `cancelling a relay allows a suspending SSH close to complete`() = runTest {
+        val connection = mockk<SshConnection>(relaxed = true)
+        val channel = ForwardingChannel(connection, backgroundScope, 1, 2, 32768, 32768)
+        var closed = false
+        coEvery { connection.sendChannelClose(2) } coAnswers {
+            yield()
+            closed = true
+        }
+        val relay = backgroundScope.launch { DataForwarder(channel, ByteChannel(), ByteChannel()).run() }
+        runCurrent()
+        relay.cancelAndJoin()
+        assertTrue(closed)
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `reply read timeout starts after TCP EOF and resets when SSH data arrives`() = runTest {
