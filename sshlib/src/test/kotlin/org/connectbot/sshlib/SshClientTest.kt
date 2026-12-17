@@ -450,6 +450,7 @@ class SshClientTest {
     @Test
     fun `localPortForward creates and stops loopback listener when authenticated`() = runTest {
         val connection = mockk<SshConnection>(relaxed = true)
+        every { connection.connectionScope } returns backgroundScope
         val forwarder = connectedClient(connection, authenticated = true)
             .localPortForward(InetSocketAddress("127.0.0.1", 0), "remote", 22)
 
@@ -469,6 +470,7 @@ class SshClientTest {
     @Test
     fun `remotePortForward maps server rejection and creates forwarder`() = runTest {
         val connection = mockk<SshConnection>(relaxed = true)
+        every { connection.connectionScope } returns backgroundScope
         coEvery { connection.sendTcpipForwardRequest("127.0.0.1", 0) } returns null
         assertNull(connectedClient(connection, authenticated = true).remotePortForward("127.0.0.1", 0, "localhost", 22))
 
@@ -495,6 +497,7 @@ class SshClientTest {
     @Test
     fun `dynamicPortForward creates and stops loopback listener when authenticated`() = runTest {
         val connection = mockk<SshConnection>(relaxed = true)
+        every { connection.connectionScope } returns backgroundScope
         val forwarder = connectedClient(connection, authenticated = true)
             .dynamicPortForward(InetSocketAddress("127.0.0.1", 0))
 

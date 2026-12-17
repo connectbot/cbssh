@@ -21,11 +21,13 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 
 internal class StreamForwarder private constructor(
-    private val dataForwarder: DataForwarder,
+    private val job: Job,
 ) : org.connectbot.sshlib.StreamForwarder {
     companion object {
         private val logger = LoggerFactory.getLogger(StreamForwarder::class.java)
@@ -50,11 +52,8 @@ internal class StreamForwarder private constructor(
                 return null
             }
 
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val forwarder = DataForwarder(scope, sshChannel, readChannel, writeChannel)
-            val streamForwarder = StreamForwarder(forwarder)
-            forwarder.start()
-            return streamForwarder
+            val forwarder = DataForwarder(sshChannel, readChannel, writeChannel)
+            return StreamForwarder(CoroutineScope(Dispatchers.IO).launch { forwarder.run() })
         }
     }
 
@@ -65,6 +64,6 @@ internal class StreamForwarder private constructor(
     override suspend fun stop() {
         if (!_isActive) return
         _isActive = false
-        dataForwarder.stop()
+        job.cancelAndJoin()
     }
 }

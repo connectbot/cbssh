@@ -87,7 +87,7 @@ class ConnectionBackpressureTest {
             server.sendForwardedTcpipChannelOpen(100, "127.0.0.1", 8080, "127.0.0.1", 12345)
             withTimeout(1_000) { entered.await() }
             connection.unregisterRemoteForwarder("127.0.0.1:8080")
-            withTimeout(1_000) { released.await() }
+            assertTrue(released.isCompleted)
             server.sendForwardedTcpipChannelOpen(101, "127.0.0.1", 8080, "127.0.0.1", 12345)
             assertEquals(101L, withTimeout(1_000) { server.awaitChannelOpenFailure() }.recipientChannel())
         }

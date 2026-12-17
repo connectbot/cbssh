@@ -27,6 +27,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
+import org.connectbot.sshlib.client.ForwardingListener.Companion.acceptForwardedConnections
 import org.slf4j.Logger
 import java.io.IOException
 import kotlin.test.Test

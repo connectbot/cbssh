@@ -22,6 +22,8 @@ import io.ktor.utils.io.readByte
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -38,8 +40,7 @@ class DataForwarderTest {
         val channel = ForwardingChannel(connection, backgroundScope, 1, 2, 32768, 32768)
         val tcpRead = ByteChannel()
         val tcpWrite = ByteChannel()
-        val forwarder = DataForwarder(backgroundScope, channel, tcpRead, tcpWrite)
-        forwarder.start()
+        val forwarder = backgroundScope.launch { DataForwarder(channel, tcpRead, tcpWrite).run() }
 
         try {
             advanceTimeBy(180_000)
@@ -63,7 +64,7 @@ class DataForwarderTest {
             assertTrue(tcpWrite.isClosedForWrite)
             coVerify(exactly = 1) { connection.sendChannelClose(2) }
         } finally {
-            forwarder.stop()
+            forwarder.cancelAndJoin()
         }
     }
 }

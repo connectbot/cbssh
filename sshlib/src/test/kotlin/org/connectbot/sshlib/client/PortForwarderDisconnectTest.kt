@@ -19,9 +19,13 @@ package org.connectbot.sshlib.client
 
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -61,6 +65,47 @@ class PortForwarderDisconnectTest {
                     }
                 }
                 coVerify(exactly = 2) { connection.openDirectTcpipChannel(any(), any(), any(), any()) }
+            } finally {
+                forwarder.stop()
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `completed connections are released while the listener stays open`(dynamic: Boolean) = runTest {
+        withContext(Dispatchers.IO) {
+            val connection = mockk<SshConnection>()
+            val channel = mockk<ForwardingChannel>(relaxed = true)
+            every { channel.incomingData } returns Channel<ByteArray>().apply { close() }
+            coEvery { connection.openDirectTcpipChannel(any(), any(), any(), any()) } returns channel
+            val address = InetSocketAddress("127.0.0.1", 0)
+            val forwarder = if (dynamic) {
+                DynamicPortForwarder.create(this, connection, address)
+            } else {
+                LocalPortForwarder.create(this, connection, address, "localhost", 80)
+            }
+            try {
+                repeat(24) {
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress(forwarder.boundHost, forwarder.boundPort), 5_000)
+                        socket.soTimeout = 5_000
+                        val input = socket.getInputStream()
+                        if (dynamic) {
+                            val output = socket.getOutputStream()
+                            output.write(byteArrayOf(5, 1, 0))
+                            assertContentEquals(byteArrayOf(5, 0), input.readNBytes(2))
+                            output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 0, 80))
+                            assertEquals(10, input.readNBytes(10).size)
+                        }
+                        assertEquals(-1, input.read())
+                    }
+                }
+                withTimeout(5_000) {
+                    while (forwarder.activeConnections != 0) delay(10)
+                }
+                coVerify(exactly = 24) { channel.close() }
+                assertEquals(true, forwarder.isActive)
             } finally {
                 forwarder.stop()
             }
