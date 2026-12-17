@@ -26,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.connectbot.sshlib.PortForwarder
 import org.connectbot.sshlib.protocol.SshChannelState
@@ -78,7 +79,7 @@ internal class RemotePortForwarder(
 
     private val active = AtomicBoolean(true)
 
-    override val isActive: Boolean get() = active.get()
+    override val isActive: Boolean get() = active.get() && scope.isActive
 
     private suspend fun handleIncomingChannel(
         connectedAddr: String,
@@ -101,20 +102,19 @@ internal class RemotePortForwarder(
             val connectedSocket = aSocket(selectorManager).tcp().connect(localHost, localPort)
             socket = connectedSocket
 
-            val fwdChannel = ForwardingChannel(
-                connection,
-                scope,
-                localChannelNumber,
-                senderChannel,
-                maxPacketSize,
-                remoteWindowSizeInitial = initialWindow,
-                initialWindowSize = 256 * 1024,
-                lifecycle = connection.newChannelStateMachine(SshChannelState.OPEN),
-            )
-            connection.registerForwardingChannel(fwdChannel)
-            registeredChannel = fwdChannel
-
-            connection.protocolExecutor.run {
+            val fwdChannel = connection.protocolExecutor.run {
+                val channel = ForwardingChannel(
+                    connection,
+                    scope,
+                    localChannelNumber,
+                    senderChannel,
+                    maxPacketSize,
+                    remoteWindowSizeInitial = initialWindow,
+                    initialWindowSize = 256 * 1024,
+                    lifecycle = connection.newChannelStateMachine(SshChannelState.OPEN),
+                )
+                connection.registerForwardingChannel(channel)
+                registeredChannel = channel
                 connection.sendChannelOpenConfirmationPublic(
                     recipientChannel = senderChannel,
                     senderChannel = localChannelNumber,
@@ -122,6 +122,7 @@ internal class RemotePortForwarder(
                     maximumPacketSize = 32 * 1024,
                 )
                 confirmationSent = true
+                channel
             }
 
             val readChannel = connectedSocket.openReadChannel()

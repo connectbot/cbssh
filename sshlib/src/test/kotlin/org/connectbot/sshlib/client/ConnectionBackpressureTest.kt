@@ -50,6 +50,7 @@ import java.nio.ByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -90,6 +91,35 @@ class ConnectionBackpressureTest {
             assertTrue(released.isCompleted)
             server.sendForwardedTcpipChannelOpen(101, "127.0.0.1", 8080, "127.0.0.1", 12345)
             assertEquals(101L, withTimeout(1_000) { server.awaitChannelOpenFailure() }.recipientChannel())
+        }
+    }
+
+    @Test
+    fun `failed remote forward rejection disconnects without an uncaught retry`() = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            connection.registerRemoteForwarder("127.0.0.1:8080") { _, _, _, _, sender, _, _ ->
+                transport.failWrite = true
+                connection.sendChannelOpenFailurePublic(sender, 2, "local connect failed", "")
+            }
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            runCurrent()
+            server.sendForwardedTcpipChannelOpen(100, "127.0.0.1", 8080, "127.0.0.1", 12345)
+            assertIs<TransportException>(withTimeout(1_000) { disconnected.await() })
+            runCurrent()
+            assertTrue(transport.closed.isCompleted)
+        }
+    }
+
+    @Test
+    fun `failed forwarding registration retires its delivery worker`() = runTest {
+        fixture { connection, _, _ ->
+            val first = ForwardingChannel(connection, backgroundScope, 1, 2, 32768, 32768)
+            connection.registerForwardingChannel(first)
+            val duplicate = ForwardingChannel(connection, backgroundScope, 1, 3, 32768, 32768)
+            assertFailsWith<IllegalStateException> { connection.registerForwardingChannel(duplicate) }
+            runCurrent()
+            assertEquals(1, connection.deliveryResources.size)
+            assertTrue(duplicate.delivery.isAborted)
         }
     }
 
