@@ -2472,6 +2472,9 @@ class SshConnection(
         var admitted = false
         return try {
             protocolExecutor.run(ready = ::localCommandsReady) {
+                if (stateMachine.isDisconnected() || !connectionScope.isActive) {
+                    throw TransportException("Connection closed")
+                }
                 channelRegistry.registerPendingForwarding(
                     localChannelNumber,
                     deferred,

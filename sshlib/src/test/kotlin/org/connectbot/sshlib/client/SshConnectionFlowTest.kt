@@ -965,6 +965,21 @@ class SshConnectionFlowTest {
     }
 
     @Test
+    fun `direct TCP open queued behind packet loop cleanup reports transport failure`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            authenticate(connection, server, dispatcher)
+            server.sendDisconnect("finished")
+            withTimeout(5_000) { connection.disconnectedFlow.first() }
+            runCurrent()
+
+            // Let the packet loop queue registry cleanup before submitting the open.
+            connection.connectionScope.cancel()
+            yield()
+            assertFailsWith<TransportException> { withTimeout(5_000) { connection.openDirectTcpipChannel("localhost", 80, "127.0.0.1", 1234) } }
+        }
+    }
+
+    @Test
     fun `session open queued behind packet loop cleanup is declined`() = runTest {
         connectedFixture { connection, server, dispatcher ->
             authenticate(connection, server, dispatcher)
