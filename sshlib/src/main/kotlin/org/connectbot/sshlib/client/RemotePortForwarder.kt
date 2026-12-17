@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import org.connectbot.sshlib.PortForwarder
 import org.connectbot.sshlib.protocol.SshChannelState
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class RemotePortForwarder(
     private val scope: CoroutineScope,
@@ -75,10 +76,9 @@ internal class RemotePortForwarder(
         }
     }
 
-    private val dataForwarders = mutableListOf<DataForwarder>()
-    private var _isActive = true
+    private val active = AtomicBoolean(true)
 
-    override val isActive: Boolean get() = _isActive
+    override val isActive: Boolean get() = active.get()
 
     private suspend fun handleIncomingChannel(
         connectedAddr: String,
@@ -127,18 +127,8 @@ internal class RemotePortForwarder(
             val readChannel = connectedSocket.openReadChannel()
             val writeChannel = connectedSocket.openWriteChannel(autoFlush = false)
 
-            val forwarder = DataForwarder(scope, fwdChannel, readChannel, writeChannel) {
-                connectedSocket.close()
-                selectorManager.close()
-            }
-            synchronized(dataForwarders) {
-                check(_isActive) { "Remote forwarder stopped" }
-                dataForwarders.add(forwarder)
-                forwarder.start()
-            }
+            DataForwarder(fwdChannel, readChannel, writeChannel).run()
         } catch (e: Exception) {
-            socket?.close()
-            selectorManager.close()
             logger.warn("Failed to handle incoming forwarded-tcpip: ${e.message}")
             withContext(NonCancellable) {
                 if (!connection.protocolExecutor.isClosed) {
@@ -163,20 +153,18 @@ internal class RemotePortForwarder(
                 }
             }
             if (e is CancellationException) throw e
+        } finally {
+            try {
+                socket?.close()
+            } finally {
+                selectorManager.close()
+            }
         }
     }
 
     override suspend fun stop() {
-        val forwarders = synchronized(dataForwarders) {
-            if (!_isActive) return
-            _isActive = false
-            dataForwarders.toList()
-        }
-
-        val key = "$remoteBindAddress:$remoteBindPort"
-        connection.unregisterRemoteForwarder(key)
+        if (!active.compareAndSet(true, false)) return
+        connection.unregisterRemoteForwarder("$remoteBindAddress:$remoteBindPort")
         connection.sendCancelTcpipForward(remoteBindAddress, remoteBindPort)
-
-        forwarders.forEach { it.stop() }
     }
 }

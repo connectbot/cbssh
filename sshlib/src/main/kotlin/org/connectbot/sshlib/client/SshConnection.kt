@@ -2578,8 +2578,8 @@ class SshConnection(
         remoteForwarders.put(key, RemoteForwarderRegistration(scope, handler))?.scope?.cancel()
     }
 
-    internal fun unregisterRemoteForwarder(key: String) {
-        remoteForwarders.remove(key)?.scope?.cancel()
+    internal suspend fun unregisterRemoteForwarder(key: String) {
+        remoteForwarders.remove(key)?.scope?.coroutineContext?.get(Job)?.cancelAndJoin()
     }
 
     internal fun registerForwardingChannel(channel: ForwardingChannel) {
@@ -3334,6 +3334,7 @@ class SshConnection(
                 val loopError = loopException ?: Exception("Packet loop terminated")
                 withContext(NonCancellable) {
                     connectionScope.cancel()
+                    remoteForwarders.clear()
                     closeTransport()
                     protocolExecutor.run(awaitWrites = false) {
                         runCatching { stateMachine.disconnect() }

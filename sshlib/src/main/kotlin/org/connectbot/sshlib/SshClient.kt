@@ -560,7 +560,7 @@ class SshClient private constructor(
         }
 
         return try {
-            LocalPortForwarder.create(forwardingScope, conn, bindAddress, remoteHost, remotePort)
+            LocalPortForwarder.create(conn.connectionScope, conn, bindAddress, remoteHost, remotePort)
         } catch (e: Exception) {
             logger.error("Failed to start local port forwarding", e)
             null
@@ -606,7 +606,7 @@ class SshClient private constructor(
         }
 
         return try {
-            RemotePortForwarder.create(forwardingScope, conn, remoteBindAddress, remoteBindPort, localHost, localPort)
+            RemotePortForwarder.create(conn.connectionScope, conn, remoteBindAddress, remoteBindPort, localHost, localPort)
         } catch (e: Exception) {
             logger.error("Failed to start remote port forwarding", e)
             null
@@ -634,7 +634,7 @@ class SshClient private constructor(
         }
 
         return try {
-            DynamicPortForwarder.create(forwardingScope, conn, bindAddress, authenticator)
+            DynamicPortForwarder.create(conn.connectionScope, conn, bindAddress, authenticator)
         } catch (e: Exception) {
             logger.error("Failed to start dynamic port forwarding", e)
             null

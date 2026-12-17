@@ -17,107 +17,29 @@
 
 package org.connectbot.sshlib.client
 
-import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.ServerSocket
-import io.ktor.network.sockets.Socket
-import io.ktor.network.sockets.aSocket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.network.sockets.toJavaAddress
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
-import org.connectbot.sshlib.PortForwarder
-import org.slf4j.LoggerFactory
 import java.net.InetSocketAddress
 
-internal class LocalPortForwarder(
-    private val scope: CoroutineScope,
-    private val connection: SshConnection,
-    private val remoteHost: String,
-    private val remotePort: Int,
-    private val serverSocket: ServerSocket,
-    override val boundHost: String,
-    override val boundPort: Int,
-) : PortForwarder {
-    companion object {
-        private val logger = LoggerFactory.getLogger(LocalPortForwarder::class.java)
-
-        suspend fun create(
-            scope: CoroutineScope,
-            connection: SshConnection,
-            bindAddress: InetSocketAddress,
-            remoteHost: String,
-            remotePort: Int,
-        ): LocalPortForwarder {
-            val selectorManager = SelectorManager(Dispatchers.IO)
-            val serverSocket = aSocket(selectorManager).tcp().bind(bindAddress.hostString, bindAddress.port)
-            val actualAddress = serverSocket.localAddress.toJavaAddress() as InetSocketAddress
-
-            val forwarder = LocalPortForwarder(
-                scope,
-                connection,
-                remoteHost,
-                remotePort,
-                serverSocket,
-                actualAddress.hostString,
-                actualAddress.port,
-            )
-            forwarder.startAcceptLoop()
-            return forwarder
-        }
-    }
-
-    private var acceptJob: Job? = null
-    private val dataForwarders = mutableListOf<DataForwarder>()
-    private var _isActive = true
-
-    override val isActive: Boolean get() = _isActive
-
-    private fun startAcceptLoop() {
-        acceptJob = scope.acceptForwardedConnections(serverSocket, logger, ::handleConnection)
-    }
-
-    private suspend fun handleConnection(socket: Socket) {
-        val remoteAddr = socket.remoteAddress.toJavaAddress() as? InetSocketAddress
-        val originAddr = remoteAddr?.hostString ?: "127.0.0.1"
-        val originPort = remoteAddr?.port ?: 0
-
-        logger.debug("Accepted connection from $originAddr:$originPort, forwarding to $remoteHost:$remotePort")
-
-        val sshChannel = connection.openDirectTcpipChannel(
-            remoteHost,
-            remotePort,
-            originAddr,
-            originPort,
-        )
-
-        if (sshChannel == null) {
-            logger.warn("Failed to open direct-tcpip channel for $remoteHost:$remotePort")
-            socket.close()
-            return
-        }
-
+internal object LocalPortForwarder {
+    suspend fun create(
+        scope: CoroutineScope,
+        connection: SshConnection,
+        bindAddress: InetSocketAddress,
+        remoteHost: String,
+        remotePort: Int,
+    ): ForwardingListener = ForwardingListener.bind(scope, bindAddress) { socket ->
         val readChannel = socket.openReadChannel()
         val writeChannel = socket.openWriteChannel(autoFlush = false)
-
-        val forwarder = DataForwarder(scope, sshChannel, readChannel, writeChannel)
-        synchronized(dataForwarders) { dataForwarders.add(forwarder) }
-        forwarder.start()
-    }
-
-    override suspend fun stop() {
-        if (!_isActive) return
-        _isActive = false
-
-        acceptJob?.cancelAndJoin()
-        synchronized(dataForwarders) {
-            dataForwarders.toList()
-        }.forEach { it.stop() }
-
-        try {
-            serverSocket.close()
-        } catch (_: Exception) {}
+        val origin = socket.remoteAddress.toJavaAddress() as? InetSocketAddress
+        val channel = connection.openDirectTcpipChannel(
+            remoteHost,
+            remotePort,
+            origin?.hostString ?: "127.0.0.1",
+            origin?.port ?: 0,
+        ) ?: return@bind null
+        DataForwarder(channel, readChannel, writeChannel)
     }
 }

@@ -17,41 +17,95 @@
 
 package org.connectbot.sshlib.client
 
+import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
+import io.ktor.network.sockets.aSocket
+import io.ktor.network.sockets.toJavaAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.connectbot.sshlib.PortForwarder
 import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+import java.net.InetSocketAddress
 
-internal fun CoroutineScope.acceptForwardedConnections(
-    serverSocket: ServerSocket,
-    logger: Logger,
-    handleConnection: suspend (Socket) -> Unit,
-): Job = launch {
-    while (isActive) {
-        val socket = try {
-            serverSocket.accept()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.debug("Accept loop ended", failure)
-            break
+/** Each accepted socket and its relay live in one child of the listener job. */
+internal class ForwardingListener private constructor(
+    private val acceptJob: Job,
+    address: InetSocketAddress,
+) : PortForwarder {
+    override val boundHost = address.hostString
+    override val boundPort = address.port
+    override val isActive get() = acceptJob.isActive
+    internal val activeConnections get() = acceptJob.children.count()
+
+    override suspend fun stop() = acceptJob.cancelAndJoin()
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(ForwardingListener::class.java)
+
+        suspend fun bind(
+            scope: CoroutineScope,
+            address: InetSocketAddress,
+            open: suspend (Socket) -> DataForwarder?,
+        ): ForwardingListener {
+            val selector = SelectorManager(Dispatchers.IO)
+            val server = try {
+                aSocket(selector).tcp().bind(address.hostString, address.port)
+            } catch (failure: Throwable) {
+                selector.close()
+                throw failure
+            }
+            val actual = server.localAddress.toJavaAddress() as InetSocketAddress
+            val job = scope.acceptForwardedConnections(server, logger, open)
+            job.invokeOnCompletion {
+                closeResource { server.close() }
+                closeResource { selector.close() }
+            }
+            return ForwardingListener(job, actual)
         }
 
-        // SSH may disconnect between accept and channel open. Contain failures
-        // in the child so one socket cannot cancel the listener and its siblings.
-        launch {
+        internal fun CoroutineScope.acceptForwardedConnections(
+            server: ServerSocket,
+            logger: Logger,
+            open: suspend (Socket) -> DataForwarder?,
+        ): Job = launch {
+            while (isActive) {
+                val socket = try {
+                    server.accept()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    logger.debug("Accept loop ended", failure)
+                    break
+                }
+
+                // Install cleanup even if stop races with dispatch of this child.
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        open(socket)?.run()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        logger.debug("Failed to set up forwarded connection", failure)
+                    } finally {
+                        closeResource { socket.close() }
+                    }
+                }
+            }
+        }
+
+        private inline fun closeResource(close: () -> Unit) {
             try {
-                handleConnection(socket)
-            } catch (cancelled: CancellationException) {
-                socket.close()
-                throw cancelled
+                close()
             } catch (failure: Exception) {
-                socket.close()
-                logger.debug("Failed to set up forwarded connection", failure)
+                logger.debug("Failed to close forwarding resource", failure)
             }
         }
     }

@@ -22,11 +22,8 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -43,11 +40,9 @@ import kotlin.time.Duration.Companion.minutes
  * After TCP input EOF, SSH replies continue until the peer ends its stream or a reply read times out.
  */
 internal class DataForwarder(
-    private val scope: CoroutineScope,
     private val sshChannel: ForwardingChannel,
     private val tcpRead: ByteReadChannel,
     private val tcpWrite: ByteWriteChannel,
-    private val closeTransport: () -> Unit = {},
 ) {
     companion object {
         private val logger = LoggerFactory.getLogger(DataForwarder::class.java)
@@ -55,32 +50,24 @@ internal class DataForwarder(
         private val replyReadTimeout = 3.minutes
     }
 
-    private var job: Job? = null
+    suspend fun run() {
+        try {
+            coroutineScope {
+                val tcpToSsh = async { forwardTcpToSsh() }
+                val sshToTcp = launch { forwardSshToTcp(tcpToSsh) }
 
-    fun start() {
-        job = scope.launch {
-            try {
-                coroutineScope {
-                    val tcpToSsh = async { forwardTcpToSsh() }
-                    val sshToTcp = launch { forwardSshToTcp(tcpToSsh) }
-
-                    select<Unit> {
-                        sshToTcp.onJoin { tcpToSsh.cancel() }
-                        // Successful completion means SSH EOF was sent. Keep relaying the reply.
-                        tcpToSsh.onAwait { sshToTcp.join() }
-                    }
-                }
-            } catch (_: CancellationException) {
-                // Normal shutdown
-            } catch (e: Exception) {
-                logger.debug("DataForwarder ended: ${e.message}")
-            } finally {
-                try {
-                    cleanup()
-                } finally {
-                    closeTransport()
+                select<Unit> {
+                    sshToTcp.onJoin { tcpToSsh.cancel() }
+                    // Successful completion means SSH EOF was sent. Keep relaying the reply.
+                    tcpToSsh.onAwait { sshToTcp.join() }
                 }
             }
+        } catch (_: CancellationException) {
+            // Normal shutdown
+        } catch (e: Exception) {
+            logger.debug("DataForwarder ended: ${e.message}")
+        } finally {
+            cleanup()
         }
     }
 
@@ -140,9 +127,5 @@ internal class DataForwarder(
         try {
             sshChannel.close()
         } catch (_: Exception) {}
-    }
-
-    suspend fun stop() {
-        job?.cancelAndJoin()
     }
 }
