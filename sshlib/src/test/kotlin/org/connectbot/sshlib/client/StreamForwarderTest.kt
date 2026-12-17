@@ -22,6 +22,9 @@ import io.ktor.utils.io.writeFully
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -32,15 +35,25 @@ import org.junit.jupiter.api.Test
 
 class StreamForwarderTest {
 
-    private fun createMockChannel(): ForwardingChannel {
-        val channel = mockk<ForwardingChannel>(relaxed = true)
-        every { channel.isOpen } returns true
-        return channel
+    @Test
+    fun `connection shutdown closes active stream even without explicit stop`() = runTest {
+        val owner = Job()
+        val connection = mockk<SshConnection>(relaxed = true)
+        every { connection.connectionScope } returns CoroutineScope(coroutineContext + owner)
+        coEvery { connection.openDirectTcpipChannel(any(), any(), any(), any()) } returns
+            ForwardingChannel(connection, backgroundScope, 0, 1, 32768, 32768)
+        val output = ByteChannel()
+        val stream = StreamForwarder.create(connection, ByteChannel(), output, "example.com", 80)!!
+        assertTrue(stream.isActive)
+        owner.cancelAndJoin()
+        assertFalse(stream.isActive)
+        assertTrue(output.isClosedForWrite)
     }
 
     @Test
     fun `start forwards data from read channel to ssh`() = runTest {
         val connection = mockk<SshConnection>(relaxed = true)
+        every { connection.connectionScope } returns backgroundScope
         coEvery { connection.openDirectTcpipChannel("example.com", 80, "127.0.0.1", 0) } returns
             ForwardingChannel(connection, backgroundScope, 0, 1, 32 * 1024, 256L * 1024)
 
@@ -86,6 +99,7 @@ class StreamForwarderTest {
     @Test
     fun `stop is idempotent`() = runTest {
         val connection = mockk<SshConnection>(relaxed = true)
+        every { connection.connectionScope } returns backgroundScope
         coEvery { connection.openDirectTcpipChannel("example.com", 80, "127.0.0.1", 0) } returns
             ForwardingChannel(connection, backgroundScope, 0, 1, 32 * 1024, 256L * 1024)
 
