@@ -36,6 +36,41 @@ import kotlin.test.assertTrue
 class KtorTcpTransportTest {
 
     @Test
+    fun `failed final flush still closes the socket`() = runTest {
+        val addr = InetAddress.getByName("127.0.0.1")
+        val socket = MockSocket()
+        val broken = object : TransportSocket by socket {
+            override fun openWriteChannel(autoFlush: Boolean): ByteWriteChannel =
+                object : ByteWriteChannel by ByteChannel(autoFlush = true) {
+                    override suspend fun flushAndClose() { throw java.io.IOException("simulated broken pipe") }
+                }
+        }
+        val resolver = MockAddressResolver(mapOf("example.com" to listOf(addr)))
+        val factory = MockTcpSocketFactory(mapOf(addr to { broken }))
+        val transport = KtorTcpTransport("example.com", 22, resolver, factory)
+        transport.connect()
+        assertFailsWith<java.io.IOException> { transport.close() }
+        transport.close()
+        assertTrue(socket.isClosed, "transport cleared its socket without closing it")
+    }
+
+    @Test
+    fun `failed channel setup closes the connected socket`() = runTest {
+        val address = InetAddress.getByName("127.0.0.1")
+        val socket = MockSocket()
+        val broken = object : TransportSocket by socket {
+            override fun openWriteChannel(autoFlush: Boolean): ByteWriteChannel = error("channel setup failed")
+        }
+        val resolver = MockAddressResolver(mapOf("example.com" to listOf(address)))
+        val factory = MockTcpSocketFactory(mapOf(address to { broken }))
+        val transport = KtorTcpTransport("example.com", 22, resolver, factory)
+
+        assertFailsWith<TransportException> { transport.connect() }
+        assertTrue(socket.isClosed)
+        assertNull(transport.remoteAddress)
+    }
+
+    @Test
     fun `connects successfully with single address`() = runTest {
         val addr = InetAddress.getByName("127.0.0.1")
         val socket = MockSocket()
