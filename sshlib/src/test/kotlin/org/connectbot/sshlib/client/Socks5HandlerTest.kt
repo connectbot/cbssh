@@ -329,7 +329,7 @@ class Socks5HandlerTest {
     }
 
     @Test
-    fun `reply contains success byte for valid connect`() = runTest {
+    fun `parsing a valid connect does not acknowledge it before the channel opens`() = runTest {
         val handler = Socks5Handler()
         val input = buildSocks5Connect("example.com", 80)
         val readChannel = ByteReadChannel(input)
@@ -343,11 +343,8 @@ class Socks5HandlerTest {
         assertEquals(0x05.toByte(), methodResponse[0])
         assertEquals(0x00.toByte(), methodResponse[1]) // NO_AUTH selected
 
-        // Read connect reply
-        val reply = ByteArray(10) // ver + rep + rsv + atyp + 4 addr + 2 port
-        writeChannel.readFully(reply, 0, 10)
-        assertEquals(0x05.toByte(), reply[0]) // version
-        assertEquals(0x00.toByte(), reply[1]) // success
+        writeChannel.flushAndClose()
+        assertEquals(true, writeChannel.isClosedForRead)
     }
 
     @Test

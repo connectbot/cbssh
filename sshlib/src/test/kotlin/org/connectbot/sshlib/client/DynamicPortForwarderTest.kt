@@ -77,7 +77,6 @@ class DynamicPortForwarderTest {
                             output.write(byteArrayOf(5, 1, 0))
                             assertContentEquals(byteArrayOf(5, 0), input.readNBytes(2))
                             output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 0, 53))
-                            assertContentEquals(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10))
 
                             val open = server.awaitChannelOpen()
                             assertEquals("direct-tcpip", open.channelType().value())
@@ -85,6 +84,7 @@ class DynamicPortForwarderTest {
                             val peerChannel = 200
                             server.sendChannelOpenConfirmation(localChannel, senderChannel = peerChannel)
 
+                            assertContentEquals(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10))
                             output.write(42)
                             socket.shutdownOutput()
                             assertContentEquals(byteArrayOf(42), server.awaitChannelData().data().data())

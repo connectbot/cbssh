@@ -20,6 +20,7 @@ package org.connectbot.sshlib.client
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.network.sockets.toJavaAddress
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import org.connectbot.sshlib.Socks5Authenticator
 import java.net.InetSocketAddress
@@ -33,14 +34,32 @@ internal object DynamicPortForwarder {
     ): ForwardingListener = ForwardingListener.bind(scope, bindAddress) { socket ->
         val readChannel = socket.openReadChannel()
         val writeChannel = socket.openWriteChannel(autoFlush = false)
-        val request = Socks5Handler(authenticator).handleHandshake(readChannel, writeChannel) ?: return@bind null
+        val handler = Socks5Handler(authenticator)
+        val request = handler.handleHandshake(readChannel, writeChannel) ?: return@bind null
         val origin = socket.remoteAddress.toJavaAddress() as? InetSocketAddress
-        val channel = connection.openDirectTcpipChannel(
-            request.host,
-            request.port,
-            origin?.hostString ?: "127.0.0.1",
-            origin?.port ?: 0,
-        ) ?: return@bind null
+        val channel = try {
+            connection.openDirectTcpipChannel(
+                request.host,
+                request.port,
+                origin?.hostString ?: "127.0.0.1",
+                origin?.port ?: 0,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            handler.sendReply(writeChannel, Socks5Handler.REPLY_GENERAL_FAILURE)
+            throw failure
+        }
+        if (channel == null) {
+            handler.sendReply(writeChannel, Socks5Handler.REPLY_GENERAL_FAILURE)
+            return@bind null
+        }
+        try {
+            handler.sendReply(writeChannel, Socks5Handler.REPLY_SUCCESS)
+        } catch (failure: Exception) {
+            channel.close()
+            throw failure
+        }
         DataForwarder(channel, readChannel, writeChannel)
     }
 }

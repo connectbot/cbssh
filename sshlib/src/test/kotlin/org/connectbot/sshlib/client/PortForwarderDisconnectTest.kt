@@ -59,7 +59,7 @@ class PortForwarderDisconnectTest {
                             output.write(byteArrayOf(5, 1, 0))
                             assertContentEquals(byteArrayOf(5, 0), input.readNBytes(2))
                             output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 0, 80))
-                            assertEquals(10, input.readNBytes(10).size)
+                            assertContentEquals(byteArrayOf(5, 1, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10))
                         }
                         assertEquals(-1, input.read())
                     }
@@ -96,7 +96,7 @@ class PortForwarderDisconnectTest {
                             output.write(byteArrayOf(5, 1, 0))
                             assertContentEquals(byteArrayOf(5, 0), input.readNBytes(2))
                             output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 0, 80))
-                            assertEquals(10, input.readNBytes(10).size)
+                            assertContentEquals(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10))
                         }
                         assertEquals(-1, input.read())
                     }
