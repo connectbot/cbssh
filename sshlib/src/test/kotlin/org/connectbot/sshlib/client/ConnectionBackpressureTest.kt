@@ -39,6 +39,7 @@ import org.connectbot.sshlib.PublicKey
 import org.connectbot.sshlib.protocol.SshEnums
 import org.connectbot.sshlib.transport.PipedTransport
 import org.connectbot.sshlib.transport.Transport
+import org.connectbot.sshlib.transport.TransportException
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import kotlin.test.Test
@@ -425,7 +426,21 @@ class ConnectionBackpressureTest {
         return assertNotNull(opening.await())
     }
 
-    private suspend fun TestScope.fixture(ignoreTransportErrors: Boolean = false, rekeyBytesLimit: Long = Long.MAX_VALUE, block: suspend TestScope.(SshConnection, FakeSshServer, PausedTransport) -> Unit) {
+    @Test
+    fun `timer rekey write failure disconnects once without escaping the worker`() = runTest {
+        fixture(ignoreTransportErrors = true, interval = 60_000) { connection, _, transport ->
+            val failures = mutableListOf<Throwable?>()
+            backgroundScope.launch { connection.disconnectedFlow.collect { failures.add(it) } }
+            runCurrent()
+            transport.failWrite = true
+            advanceTimeBy(60_001)
+            runCurrent()
+            assertIs<TransportException>(failures.single())
+            assertTrue(transport.closed.isCompleted)
+        }
+    }
+
+    private suspend fun TestScope.fixture(ignoreTransportErrors: Boolean = false, interval: Long = Long.MAX_VALUE, rekeyBytesLimit: Long = Long.MAX_VALUE, block: suspend TestScope.(SshConnection, FakeSshServer, PausedTransport) -> Unit) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (client, peer) = PipedTransport.create()
         val transport = PausedTransport(client)
@@ -437,7 +452,7 @@ class ConnectionBackpressureTest {
                 override suspend fun verify(key: PublicKey): Boolean = true
             },
             coroutineDispatcher = dispatcher,
-            rekeyIntervalMs = Long.MAX_VALUE,
+            rekeyIntervalMs = interval,
             rekeyBytesLimit = rekeyBytesLimit,
         )
         try {
@@ -478,7 +493,10 @@ class ConnectionBackpressureTest {
 
         fun releaseAll() = gates.forEach { it.release.complete(Unit) }
 
+        var failWrite = false
+
         override suspend fun write(data: ByteArray) {
+            if (failWrite) throw TransportException("simulated socket write failure")
             if (skip > 0) {
                 skip--
                 delegate.write(data)
