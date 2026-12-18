@@ -21,12 +21,14 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.net.InetSocketAddress
@@ -35,13 +37,47 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 class PortForwarderDisconnectTest {
+    @Test
+    fun `SOCKS negotiation failure and cancelled open leave the listener available`() = runTest {
+        withContext(Dispatchers.IO) {
+            val connection = mockk<SshConnection>()
+            coEvery { connection.openDirectTcpipChannel(any(), any(), any(), any()) } throws CancellationException("open cancelled")
+            val forwarder = DynamicPortForwarder.create(this, connection, InetSocketAddress("127.0.0.1", 0))
+            val address = InetSocketAddress(forwarder.boundHost, forwarder.boundPort)
+            try {
+                Socket().use { socket ->
+                    socket.connect(address, 5_000)
+                    socket.soTimeout = 5_000
+                    socket.getOutputStream().write(byteArrayOf(5, 1, 2))
+                    val input = socket.getInputStream()
+                    assertContentEquals(byteArrayOf(5, -1), input.readNBytes(2))
+                    assertEquals(-1, input.read())
+                }
+                Socket().use { socket ->
+                    socket.connect(address, 5_000)
+                    socket.soTimeout = 5_000
+                    val output = socket.getOutputStream()
+                    val input = socket.getInputStream()
+                    output.write(byteArrayOf(5, 1, 0))
+                    assertContentEquals(byteArrayOf(5, 0), input.readNBytes(2))
+                    output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 0, 80))
+                    assertEquals(-1, input.read(), "Cancellation must not send a SOCKS reply")
+                }
+                coVerify(exactly = 1) { connection.openDirectTcpipChannel(any(), any(), any(), any()) }
+                assertEquals(true, forwarder.isActive)
+            } finally {
+                forwarder.stop()
+            }
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
-    fun `disconnect during channel open closes only the accepted socket`(dynamic: Boolean) = runTest {
+    fun `failed and rejected channel opens close only the accepted socket`(dynamic: Boolean) = runTest {
         withContext(Dispatchers.IO) {
             val connection = mockk<SshConnection>()
             coEvery { connection.openDirectTcpipChannel(any(), any(), any(), any()) } throws
-                IllegalStateException("Channel registry is disconnected")
+                IllegalStateException("Channel registry is disconnected") andThen null
             val address = InetSocketAddress("127.0.0.1", 0)
             val forwarder = if (dynamic) {
                 DynamicPortForwarder.create(this, connection, address)
