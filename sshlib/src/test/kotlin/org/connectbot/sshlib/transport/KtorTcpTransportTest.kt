@@ -20,12 +20,16 @@ package org.connectbot.sshlib.transport
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -44,14 +48,14 @@ class KtorTcpTransportTest {
         val socket = MockSocket()
         val broken = object : TransportSocket by socket {
             override fun openWriteChannel(autoFlush: Boolean): ByteWriteChannel = object : ByteWriteChannel by ByteChannel(autoFlush = true) {
-                override suspend fun flushAndClose(): Unit = throw java.io.IOException("simulated broken pipe")
+                override suspend fun flushAndClose(): Unit = throw IOException("simulated broken pipe")
             }
         }
         val resolver = MockAddressResolver(mapOf("example.com" to listOf(addr)))
         val factory = MockTcpSocketFactory(mapOf(addr to { broken }))
         val transport = KtorTcpTransport("example.com", 22, resolver, factory)
         transport.connect()
-        assertFailsWith<java.io.IOException> { transport.close() }
+        assertFailsWith<IOException> { transport.close() }
         transport.close()
         assertTrue(socket.isClosed, "transport cleared its socket without closing it")
     }
@@ -70,6 +74,50 @@ class KtorTcpTransportTest {
         assertFailsWith<TransportException> { transport.connect() }
         assertTrue(socket.isClosed)
         assertNull(transport.remoteAddress)
+    }
+
+    @Test
+    fun `failed input cancellation still closes the socket exactly once`() = runTest {
+        val address = InetAddress.getLoopbackAddress()
+        var closes = 0
+        val socket = object : TransportSocket by MockSocket() {
+            override fun openReadChannel(): ByteReadChannel = object : ByteReadChannel by ByteChannel() {
+                override fun cancel(cause: Throwable?) = throw IOException("input cancellation failed")
+            }
+
+            override fun close() {
+                closes++
+            }
+        }
+        val resolver = MockAddressResolver(mapOf("example.com" to listOf(address)))
+        val factory = MockTcpSocketFactory(mapOf(address to { socket }))
+        val transport = KtorTcpTransport("example.com", 22, resolver, factory)
+        transport.connect()
+
+        assertFailsWith<IOException> { transport.close() }
+        assertFalse(transport.isConnected)
+        assertNull(transport.remoteAddress)
+        transport.close()
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun `socket close failure does not mask channel setup failure`() = runTest {
+        val address = InetAddress.getLoopbackAddress()
+        val socket = object : TransportSocket by MockSocket() {
+            override fun openReadChannel(): ByteReadChannel = throw IOException("setup failed")
+            override fun close() = throw IOException("close failed")
+        }
+        val resolver = MockAddressResolver(mapOf("example.com" to listOf(address)))
+        val factory = MockTcpSocketFactory(mapOf(address to { socket }))
+        val transport = KtorTcpTransport("example.com", 22, resolver, factory)
+
+        val failure = assertFailsWith<TransportException> { transport.connect() }
+        assertEquals("setup failed", failure.cause?.message)
+        assertEquals("close failed", failure.cause?.suppressed?.single()?.message)
+        assertFalse(transport.isConnected)
+        assertNull(transport.remoteAddress)
+        transport.close()
     }
 
     @Test
@@ -191,6 +239,37 @@ class KtorTcpTransportTest {
         assertFalse(socket4.isClosed)
         transport.close()
         assertTrue(socket4.isClosed)
+    }
+
+    @Test
+    fun `cancelling connect while a losing attempt finishes closes both sockets`() = runTest {
+        val ipv6 = InetAddress.getByName("::1")
+        val ipv4 = InetAddress.getByName("127.0.0.1")
+        val resolver = MockAddressResolver(mapOf("example.com" to listOf(ipv6, ipv4)))
+        val late = MockSocket()
+        val winner = MockSocket()
+        val factory = MockTcpSocketFactory(
+            mapOf(
+                ipv6 to {
+                    withContext(NonCancellable) { delay(1000) }
+                    late
+                },
+                ipv4 to { winner },
+            ),
+        )
+        val transport = KtorTcpTransport("example.com", 22, resolver, factory)
+        val connecting = async { transport.connect() }
+        // The IPv4 socket has won, but connect still awaits the IPv6 attempt.
+        advanceTimeBy(500)
+        assertTrue(transport.isConnected)
+        assertFalse(connecting.isCompleted)
+        connecting.cancel()
+        assertFailsWith<CancellationException> { connecting.await() }
+
+        assertTrue(winner.isClosed)
+        assertTrue(late.isClosed)
+        assertFalse(transport.isConnected)
+        assertNull(transport.remoteAddress)
     }
 
     @Test

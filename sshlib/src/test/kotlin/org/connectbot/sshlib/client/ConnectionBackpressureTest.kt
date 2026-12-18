@@ -91,6 +91,8 @@ class ConnectionBackpressureTest {
             withTimeout(1_000) { entered.await() }
             connection.unregisterRemoteForwarder("127.0.0.1:8080")
             assertTrue(released.isCompleted)
+            // Repeated removal must remain safe once the handler scope is gone.
+            connection.unregisterRemoteForwarder("127.0.0.1:8080")
             server.sendForwardedTcpipChannelOpen(101, "127.0.0.1", 8080, "127.0.0.1", 12345)
             assertEquals(101L, withTimeout(1_000) { server.awaitChannelOpenFailure() }.recipientChannel())
         }
