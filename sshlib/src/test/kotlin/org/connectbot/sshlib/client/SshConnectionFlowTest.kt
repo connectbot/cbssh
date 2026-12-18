@@ -293,7 +293,7 @@ class SshConnectionFlowTest {
             assertEquals("password", failureRequest.methodName().value())
             server.sendUserauthFailure(setOf("publickey", "keyboard-interactive"), partialSuccess = false)
 
-            assertIs<AuthResult.Failure>(withTimeout(5_000) { failure.await() })
+            assertEquals(AuthResult.Failure(setOf("publickey", "keyboard-interactive")), withTimeout(5_000) { failure.await() })
         }
     }
 
@@ -323,7 +323,7 @@ class SshConnectionFlowTest {
             assertEquals("publickey", request.methodName().value())
             server.sendUserauthFailure(setOf("password"), partialSuccess = false)
 
-            assertIs<AuthResult.Failure>(withTimeout(5_000) { auth.await() })
+            assertEquals(AuthResult.Failure(setOf("password")), withTimeout(5_000) { auth.await() })
         }
     }
 
@@ -352,6 +352,60 @@ class SshConnectionFlowTest {
             server.sendUserauthSuccess()
 
             assertEquals(AuthResult.Success, withTimeout(5_000) { auth.await() })
+        }
+    }
+
+    @Test
+    fun `overlapping keyboard interactive attempt does not disturb the pending reply`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val callback = object : KeyboardInteractiveCallback {
+                override suspend fun onInfoRequest(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                    respond: suspend (responses: List<String>) -> Unit,
+                ) = error("No challenge expected")
+            }
+            val first = async(dispatcher) { connection.authenticateKeyboardInteractive("user", callback) }
+            withTimeout(5_000) { server.awaitUserauthRequest() }
+            val overlapping = withTimeout(5_000) { connection.authenticateKeyboardInteractive("user", callback) }
+            assertIs<AuthResult.Error>(overlapping)
+
+            server.sendUserauthFailure(setOf("password"), partialSuccess = false)
+            assertEquals(AuthResult.Failure(setOf("password")), withTimeout(5_000) { first.await() })
+        }
+    }
+
+    @Test
+    fun `excess keyboard interactive challenges stop a suspended prompt and disconnect`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val started = CompletableDeferred<Unit>()
+            var promptsHandled = 0
+            val callback = object : KeyboardInteractiveCallback {
+                override suspend fun onInfoRequest(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                    respond: suspend (responses: List<String>) -> Unit,
+                ) {
+                    promptsHandled++
+                    started.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            val auth = backgroundScope.async(dispatcher) { connection.authenticateKeyboardInteractive("user", callback) }
+            withTimeout(5_000) { server.awaitUserauthRequest() }
+            server.sendUserauthInfoRequest("login", "instruction", listOf("first" to false))
+            withTimeout(5_000) { started.await() }
+
+            // The peer has not received a response. Only one additional request can queue.
+            server.sendUserauthInfoRequest("login", "instruction", listOf("queued" to false))
+            runCurrent()
+            assertFalse(auth.isCompleted)
+            server.sendUserauthInfoRequest("login", "instruction", listOf("excess" to false))
+            assertIs<AuthResult.Error>(withTimeout(5_000) { auth.await() })
+            assertEquals(1, promptsHandled)
+            assertFalse(connection.connectionScope.isActive)
         }
     }
 

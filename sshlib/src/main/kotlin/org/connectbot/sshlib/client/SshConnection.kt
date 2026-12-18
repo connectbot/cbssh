@@ -497,7 +497,7 @@ class SshConnection(
     }
 
     // Pending async operations - completed by callbacks
-    private val pendingAuth = PendingValue<Boolean>()
+    private val pendingAuth = PendingValue<PublicAuthResult>()
     private val pendingChannelRequests = HashMap<Int, CompletableDeferred<Boolean>>()
     private val pendingGlobalRequests = ArrayDeque<CompletableDeferred<ByteArray?>>()
     private val hostKeyUpdates = HostKeyUpdateStateMachine()
@@ -703,7 +703,7 @@ class SshConnection(
                 _check()
             }
 
-            val deferred = CompletableDeferred<Boolean>()
+            val deferred = CompletableDeferred<PublicAuthResult>()
             protocolExecutor.run(ready = ::localCommandsReady) {
                 check(stateMachine.beginAuthentication())
                 pendingAuth.setDirect(deferred)
@@ -714,12 +714,7 @@ class SshConnection(
             }
 
             try {
-                val success = deferred.await()
-                return if (success) {
-                    PublicAuthResult.Success
-                } else {
-                    PublicAuthResult.Failure(allowedAuthentications ?: emptySet())
-                }
+                return deferred.await()
             } finally {
                 pendingAuth.clearIfSame(deferred)
             }
@@ -754,7 +749,7 @@ class SshConnection(
                 _check()
             }
 
-            val deferred = CompletableDeferred<Boolean>()
+            val deferred = CompletableDeferred<PublicAuthResult>()
             // The server must wait for a response before sending another challenge.
             val channel = Channel<SshMsgUserauthInfoRequest>(1)
             var consumerJob: Job? = null
@@ -780,12 +775,7 @@ class SshConnection(
                         }
                     }
                 }
-                val success = deferred.await()
-                return if (success) {
-                    PublicAuthResult.Success
-                } else {
-                    PublicAuthResult.Failure(allowedAuthentications ?: emptySet())
-                }
+                return deferred.await()
             } finally {
                 withContext(NonCancellable) { consumerJob?.cancelAndJoin() }
                 channel.cancel()
@@ -903,7 +893,7 @@ class SshConnection(
                 _check()
             }
 
-            val deferred = CompletableDeferred<Boolean>()
+            val deferred = CompletableDeferred<PublicAuthResult>()
             protocolExecutor.run(ready = ::localCommandsReady) {
                 check(stateMachine.beginAuthentication())
                 pendingAuth.setDirect(deferred)
@@ -914,12 +904,7 @@ class SshConnection(
             }
 
             try {
-                val success = deferred.await()
-                return if (success) {
-                    PublicAuthResult.Success
-                } else {
-                    PublicAuthResult.Failure(allowedAuthentications ?: emptySet())
-                }
+                return deferred.await()
             } finally {
                 pendingAuth.clearIfSame(deferred)
             }
@@ -1979,14 +1964,12 @@ class SshConnection(
         packetIO.activateCompression()
         startKeepAlive()
         infoRequestChannel = null
-        pendingAuth.complete(true)
     }
 
     private fun authenticationFailure() {
         logger.warn("Authentication failed")
         authRequestPending = false
         infoRequestChannel = null
-        pendingAuth.complete(false)
     }
 
     private fun receiveUserauthInfoRequest(msg: SshMsgUserauthInfoRequest) {
@@ -2957,8 +2940,9 @@ class SshConnection(
                     -> processChannelPacket(checkNotNull(msgType), packet)
 
                     SshEnums.MessageType.SSH_MSG_USERAUTH_SUCCESS -> {
-                        requireAccepted(stateMachine.authenticationSuccess(), msgType)
                         val ch = authResultChannel
+                        requireAccepted(stateMachine.authenticationSuccess(), msgType)
+                        pendingAuth.complete(PublicAuthResult.Success)
                         if (ch != null) {
                             ch.trySend(InternalAuthResult.Success)
                         }
@@ -2967,9 +2951,10 @@ class SshConnection(
                     SshEnums.MessageType.SSH_MSG_USERAUTH_FAILURE -> {
                         val ch = authResultChannel
                         val msg = parseBody(packet, ::SshMsgUserauthFailure)
+                        val methods = msg.validAuthentications().entries().data().toSet()
                         requireAccepted(stateMachine.authenticationFailure(), msgType)
+                        pendingAuth.complete(PublicAuthResult.Failure(methods))
                         if (ch != null) {
-                            val methods = msg.validAuthentications().entries().data().toSet()
                             val partial = msg.partialSuccess() != 0
                             ch.trySend(InternalAuthResult.Failure(methods, partial))
                         }
