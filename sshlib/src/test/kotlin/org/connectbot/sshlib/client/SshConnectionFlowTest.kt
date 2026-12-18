@@ -588,6 +588,118 @@ class SshConnectionFlowTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `strategy falls back to password after keyboard interactive rejection without a challenge`(sendBanner: Boolean) = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val methods = setOf("publickey", "password", "keyboard-interactive")
+            val banners = mutableListOf<String>()
+            var passwordRequests = 0
+            val handler = object : EmptyAuthHandler() {
+                override suspend fun onBanner(message: String) {
+                    banners.add(message)
+                }
+
+                override suspend fun onPasswordNeeded(): String {
+                    passwordRequests++
+                    return "secret"
+                }
+            }
+
+            val auth = async(dispatcher) { connection.authenticate("user", handler) }
+            withTimeout(5_000) {
+                assertEquals("none", server.awaitUserauthRequest().methodName().value())
+                server.sendUserauthFailure(methods, partialSuccess = false)
+                assertEquals("keyboard-interactive", server.awaitUserauthRequest().methodName().value())
+                if (sendBanner) server.sendUserauthBanner("welcome")
+                server.sendUserauthFailure(methods, partialSuccess = false)
+                runCurrent()
+                assertEquals(1, passwordRequests)
+                assertEquals("password", server.awaitUserauthRequest().methodName().value())
+                server.sendUserauthSuccess()
+                assertEquals(AuthResult.Success, auth.await())
+                assertEquals(if (sendBanner) listOf("welcome") else emptyList(), banners)
+            }
+        }
+    }
+
+    @Test
+    fun `strategy respects password withdrawal after immediate interactive rejection`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val handler = object : EmptyAuthHandler() {
+                override suspend fun onPasswordNeeded(): String = error("Password no longer offered")
+            }
+            val auth = async(dispatcher) { connection.authenticate("user", handler) }
+            withTimeout(5_000) {
+                assertEquals("none", server.awaitUserauthRequest().methodName().value())
+                server.sendUserauthFailure(setOf("keyboard-interactive", "password"), partialSuccess = false)
+                assertEquals("keyboard-interactive", server.awaitUserauthRequest().methodName().value())
+                val remaining = setOf("keyboard-interactive")
+                server.sendUserauthFailure(remaining, partialSuccess = false)
+                assertEquals(AuthResult.Failure(remaining), auth.await())
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `strategy does not request a second password after a rejected or cancelled challenge`(cancel: Boolean) = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val methods = setOf("keyboard-interactive", "password")
+            val challenged = CompletableDeferred<Unit>()
+            val handler = object : EmptyAuthHandler() {
+                override suspend fun onKeyboardInteractivePrompt(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                ): List<String>? {
+                    challenged.complete(Unit)
+                    return if (cancel) null else listOf("incorrect")
+                }
+
+                override suspend fun onPasswordNeeded(): String = error("Duplicate password prompt")
+            }
+
+            val auth = async(dispatcher) { connection.authenticate("user", handler) }
+            withTimeout(5_000) {
+                assertEquals("none", server.awaitUserauthRequest().methodName().value())
+                server.sendUserauthFailure(methods, partialSuccess = false)
+                assertEquals("keyboard-interactive", server.awaitUserauthRequest().methodName().value())
+                server.sendUserauthInfoRequest("login", "", listOf("Password" to false))
+                challenged.await()
+                if (!cancel) server.sendUserauthFailure(methods, partialSuccess = false)
+                assertEquals(AuthResult.Failure(methods), auth.await())
+            }
+        }
+    }
+
+    @Test
+    fun `strategy permits password as a separate factor after an interactive challenge`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val handler = object : EmptyAuthHandler() {
+                override suspend fun onKeyboardInteractivePrompt(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                ) = listOf("123456")
+
+                override suspend fun onPasswordNeeded() = "secret"
+            }
+            val auth = async(dispatcher) { connection.authenticate("user", handler) }
+            withTimeout(5_000) {
+                assertEquals("none", server.awaitUserauthRequest().methodName().value())
+                server.sendUserauthFailure(setOf("keyboard-interactive"), partialSuccess = false)
+                assertEquals("keyboard-interactive", server.awaitUserauthRequest().methodName().value())
+                server.sendUserauthInfoRequest("login", "", listOf("OTP" to false))
+                runCurrent()
+                server.sendUserauthFailure(setOf("password"), partialSuccess = true)
+                assertEquals("password", server.awaitUserauthRequest().methodName().value())
+                server.sendUserauthSuccess()
+                assertEquals(AuthResult.Success, auth.await())
+            }
+        }
+    }
+
     @Test
     fun `strategy authentication handles keyboard interactive prompt`() = runTest {
         connectedFixture { connection, server, dispatcher ->

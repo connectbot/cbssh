@@ -1011,7 +1011,7 @@ class SshConnection(
         }
 
         var keys: List<AuthPublicKey>? = null
-        val attemptedMethods = mutableSetOf<AuthMethod>()
+        val excludedMethods = mutableSetOf<AuthMethod>()
         while (true) {
             val allowedMethods = allowedAuthentications.orEmpty()
             handler.onAuthMethodsAvailable(allowedMethods)
@@ -1037,11 +1037,15 @@ class SshConnection(
                 }
             } else {
                 val method = selectPasswordMethods(allowedMethods, preferPasswordAuth)
-                    .firstOrNull { it !in attemptedMethods }
+                    .firstOrNull { it !in excludedMethods }
                     ?: return PublicAuthResult.Failure(allowedMethods)
-                attemptedMethods.add(method)
+                excludedMethods.add(method)
                 when (method) {
-                    is AuthMethod.KeyboardInteractive -> doKeyboardInteractive(username, handler, channel)
+                    is AuthMethod.KeyboardInteractive -> doKeyboardInteractive(username, handler, channel) {
+                        // A server without an interactive backend can reject the method before
+                        // any challenge. Once challenged, avoid prompting twice for this factor.
+                        excludedMethods.add(AuthMethod.Password)
+                    } ?: return PublicAuthResult.Failure(allowedMethods)
 
                     is AuthMethod.Password -> {
                         val password = handler.onPasswordNeeded() ?: continue
@@ -1063,7 +1067,7 @@ class SshConnection(
                         // but a successful key must never be used twice.
                         candidate?.let { completedPublicKeys.add(it) }
                         triedPublicKeys.clear()
-                        attemptedMethods.clear()
+                        excludedMethods.clear()
                     }
                 }
 
@@ -1159,6 +1163,7 @@ class SshConnection(
         username: String,
         handler: AuthHandler,
         channel: Channel<InternalAuthResult>,
+        onChallenge: () -> Unit,
     ): InternalAuthResult? {
         sendAuthRequest(username, AuthMethod.KEYBOARD_INTERACTIVE) {
             val kbdInteractive = UserauthRequestKeyboardInteractive().apply {
@@ -1182,6 +1187,7 @@ class SshConnection(
                 }
 
                 is InternalAuthResult.InfoRequest -> {
+                    onChallenge()
                     val responses = handler.onKeyboardInteractivePrompt(
                         result.name,
                         result.instruction,
@@ -3639,7 +3645,7 @@ class SshConnection(
 /**
  * Returns the list of password-based auth methods to attempt, in the order they should be tried.
  *
- * By default, `keyboard-interactive` is preferred when both methods are available.
+ * By default, try `keyboard-interactive` first. The caller excludes `password` after a challenge.
  * When [preferPasswordAuth] is true and `password` is available, `password` is tried first;
  * `keyboard-interactive` is not tried when `password` is available and [preferPasswordAuth] is set.
  */
@@ -3653,7 +3659,7 @@ internal fun selectPasswordMethods(
 
     return when {
         hasKbd && hasPassword && preferPasswordAuth -> listOf(AuthMethod.Password)
-        hasKbd && hasPassword -> listOf(AuthMethod.KeyboardInteractive)
+        hasKbd && hasPassword -> listOf(AuthMethod.KeyboardInteractive, AuthMethod.Password)
         hasKbd -> listOf(AuthMethod.KeyboardInteractive)
         hasPassword -> listOf(AuthMethod.Password)
         else -> emptyList()

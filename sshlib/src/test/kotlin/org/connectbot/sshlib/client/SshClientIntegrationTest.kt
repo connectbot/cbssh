@@ -798,6 +798,47 @@ class SshClientIntegrationTest {
     }
 
     @Test
+    fun `auth handler falls back to password when OpenSSH has no interactive backend`(): Unit = runBlocking {
+        val server: GenericContainer<*> = GenericContainer(opensshContainer.dockerImageName)
+            .withExposedPorts(22)
+            .withCommand("/usr/sbin/sshd", "-D", "-e", "-o", "UsePAM=no")
+            .waitingFor(Wait.forLogMessage(".*Server listening.*", 1))
+        server.use {
+            it.start()
+            val client = SshClient(
+                SshClientConfig {
+                    host = it.host
+                    port = it.getMappedPort(22)
+                    hostKeyVerifier = acceptAllVerifier
+                },
+            )
+            val offers = mutableListOf<Set<String>>()
+            val handler = object : AuthHandler {
+                override suspend fun onAuthMethodsAvailable(methods: Set<String>) {
+                    offers.add(methods)
+                }
+
+                override suspend fun onPublicKeysNeeded(): List<AuthPublicKey> = emptyList()
+                override suspend fun onSignatureRequest(key: AuthPublicKey, dataToSign: ByteArray): ByteArray? = null
+                override suspend fun onKeyboardInteractivePrompt(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                ): List<String> = error("Unexpected keyboard-interactive challenge")
+                override suspend fun onPasswordNeeded() = PASSWORD
+            }
+            try {
+                assertIs<ConnectResult.Success>(client.connect())
+                assertIs<AuthResult.Success>(withTimeout(15_000) { client.authenticate(USERNAME, handler) })
+                assertEquals(2, offers.size)
+                assertTrue(offers.all { it.containsAll(listOf("keyboard-interactive", "password")) })
+            } finally {
+                client.disconnect()
+            }
+        }
+    }
+
+    @Test
     fun `auth handler should authenticate with password when preferPasswordAuth is set`() {
         val host = opensshContainer.host
         val port = opensshContainer.getMappedPort(22)
@@ -828,7 +869,7 @@ class SshClientIntegrationTest {
                     name: String,
                     instruction: String,
                     prompts: List<KeyboardInteractiveCallback.Prompt>,
-                ): List<String>? = null
+                ): List<String> = error("Expected password authentication first")
 
                 override suspend fun onPasswordNeeded(): String = PASSWORD
             }

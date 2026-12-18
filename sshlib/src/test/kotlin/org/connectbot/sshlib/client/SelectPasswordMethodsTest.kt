@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -47,9 +47,9 @@ class SelectPasswordMethodsTest {
     }
 
     @Test
-    fun `both offered - preferPasswordAuth false - keyboard-interactive is preferred`() {
+    fun `both offered - preferPasswordAuth false - password follows keyboard-interactive`() {
         val result = selectPasswordMethods(setOf("keyboard-interactive", "password"), preferPasswordAuth = false)
-        assertEquals(listOf(AuthMethod.KeyboardInteractive), result)
+        assertEquals(listOf(AuthMethod.KeyboardInteractive, AuthMethod.Password), result)
     }
 
     @Test
