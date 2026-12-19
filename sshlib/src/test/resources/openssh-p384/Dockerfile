@@ -1,5 +1,5 @@
 # Development snapshot until a portable release ships ssh-mldsa87-p384.
-FROM alpine:edge
+FROM alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83
 ARG OPENSSH_REVISION
 RUN apk add --no-cache autoconf automake build-base openssl-dev zlib-dev linux-headers curl
 RUN curl -fsSL "https://codeload.github.com/openssh/openssh-portable/tar.gz/${OPENSSH_REVISION}" -o /tmp/src.tar.gz && \
