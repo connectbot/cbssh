@@ -3,17 +3,18 @@
   "versions": {
     "main": {
       "published": {
-        "commit": "205963a64e5e41819e9ec1016e0f1fff75d1b3c4",
+        "commit": "e1d36b5bfe6762398d13b6959541c2612f253e60",
         "config": "017ac55d73c2c614bc302b4082547922cf9ccbd3f68372ee3f3b3ebdf0d1a2b6",
         "policy": 1
       },
       "attempt": {
-        "commit": "205963a64e5e41819e9ec1016e0f1fff75d1b3c4",
+        "commit": "e1d36b5bfe6762398d13b6959541c2612f253e60",
         "config": "017ac55d73c2c614bc302b4082547922cf9ccbd3f68372ee3f3b3ebdf0d1a2b6",
         "policy": 1,
         "status": "success"
       }
     },
+    "v0.6.16": {},
     "v0.6.15": {
       "published": {
         "commit": "39be8019eb87db04e8ddff8bb482c7d13ba1529f",
