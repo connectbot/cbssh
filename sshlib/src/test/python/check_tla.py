@@ -29,10 +29,15 @@ def check(name, module, config, *, expected=None, files=None):
                          stderr=subprocess.STDOUT, text=True, timeout=1500)
     out = run.stdout
     (work / "result.log").write_text(out)
-    if expected:
-        reason = ("Temporal properties were violated" if expected == "Progress"
-                  else f"Invariant {expected} is violated")
-        ok = run.returncode == (13 if expected == "Progress" else 12) and reason in out and "State 1:" in out
+    if expected == "Progress":
+        # TLC 1.8 names the failed property. These profiles declare only Progress.
+        messages = {
+            "Error: Temporal properties were violated.",
+            "Error: Temporal property Progress was violated.",
+        }
+        ok = run.returncode == 13 and "State 1:" in out and not messages.isdisjoint(out.splitlines())
+    elif expected:
+        ok = run.returncode == 12 and f"Invariant {expected} is violated" in out and "State 1:" in out
     else:
         ok = run.returncode == 0 and "No error has been found" in out
     if not ok:

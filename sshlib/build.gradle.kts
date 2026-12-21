@@ -101,6 +101,12 @@ listOf(
     }
 }
 
+// TLC 1.8 writes trace exploration modules beside the checked specification.
+val prepareTlaModels = tasks.register<Sync>("prepareTlaModels") {
+    from(tlaModelDirectory)
+    into(layout.buildDirectory.dir("tla/models"))
+}
+
 fun TaskContainer.registerTlcCheck(
     name: String,
     description: String,
@@ -112,7 +118,8 @@ fun TaskContainer.registerTlcCheck(
     group = "verification"
     this.description = description
     mainClass.set("tlc2.TLC")
-    workingDir(tlaModelDirectory)
+    dependsOn(prepareTlaModels)
+    workingDir(prepareTlaModels.map { it.destinationDir })
 
     val metaDir = if (stateSubdir != null) {
         tlaStateDirectory.get().dir(stateSubdir).asFile.absolutePath
