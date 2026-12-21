@@ -65,7 +65,7 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v6.5.0
       - name: Set up TLA+ tools
-        uses: jdx/mise-action@v5.6.1
+        uses: jdx/mise-action@v5.6.2
         with: &tla-mise
           install: true
           install_args: github:tlaplus/tlaplus
@@ -130,7 +130,7 @@ jobs:
 
       - name: Set up TLA+ tools
         if: matrix.java == '17'
-        uses: jdx/mise-action@v5.6.1
+        uses: jdx/mise-action@v5.6.2
         with: *tla-mise
 
       - name: Locate TLA+ tools
