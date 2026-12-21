@@ -52,10 +52,13 @@ internal class PacketIO(
     private val secureRandom: SecureRandom = SecureRandom(),
     private val decodeChannelData: Boolean = false,
 ) {
+    internal var trace: SshProtocolTraceSink? = null
+
     internal data class ReceivedPacket(
         val payload: UnencryptedPacket.UnencryptedPayload,
         val sequenceNumber: Long,
         val messageNumber: Int,
+        val traceId: Int = 0,
     )
     companion object {
         private val logger = LoggerFactory.getLogger(PacketIO::class.java)
@@ -255,12 +258,17 @@ internal class PacketIO(
         } else {
             rawPayload
         }
+        val id = trace?.nextId() ?: 0
+        trace?.record("Ingress", id)
         val payload = parsePayloadStream(payloadStream)
+        val number = payload.messageType()?.id()?.toInt() ?: payload.messageNumber()
+        trace?.record("Parsed", id, number)
         return ReceivedPacket(
             payload = payload,
             sequenceNumber = sequenceNumber,
             // Unknown message numbers have no enum entry. Only those need the raw Kaitai instance.
-            messageNumber = payload.messageType()?.id()?.toInt() ?: payload.messageNumber(),
+            messageNumber = number,
+            traceId = id,
         )
     }
 
@@ -782,4 +790,11 @@ internal class PacketIO(
         val banner = "$version\r\n"
         transport.write(banner.toByteArray(Charsets.US_ASCII))
     }
+}
+
+/** Test observation only. Callbacks must not block, suspend or throw. */
+internal interface SshProtocolTraceSink {
+    fun nextId(): Int
+    fun requestId(token: Any): Int
+    fun record(kind: String, id: Int = 0, value: Int = 0)
 }

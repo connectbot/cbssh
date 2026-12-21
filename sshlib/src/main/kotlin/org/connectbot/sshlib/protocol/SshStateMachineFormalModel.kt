@@ -438,7 +438,6 @@ internal data class SshStateMachineFormalModel(
                 "origin' \\in ${renderSet(meta.origins.mapTo(sortedSetOf()) { it.tlaName })}"
             }
         },
-        variable("packetWasParsed", "FALSE") { "(origin' = ${quote(SshEventOrigin.PARSED_PACKET.tlaName)})" },
         variable("effects", "{}", ::renderEffectsUpdate),
         variable("rekeying", "FALSE", ::renderRekeyingUpdate),
         FormalVariable("strictKex", "FALSE") { meta ->
@@ -591,9 +590,18 @@ internal data class SshStateMachineFormalModel(
         appendLine(
             "          /\\ channelEffects' = ${renderSet(channelModel.rejectedOperationEffects.map { it.name })}",
         )
+        // A channel-only step must not replay a previous connection observation.
+        val cleared = mapOf(
+            "previousState" to "state",
+            "event" to quote("None"),
+            "origin" to quote("Internal"),
+            "effects" to "{}",
+            "lastPacketDisposition" to quote("None"),
+        )
+        cleared.forEach { (name, value) -> appendLine("    /\\ $name' = $value") }
         val globalVariableNames = formalVariables()
             .map(FormalVariable::name)
-            .filterNot { it in CHANNEL_VARIABLE_NAMES }
+            .filterNot { it in CHANNEL_VARIABLE_NAMES || it in cleared }
         appendLine("    /\\ UNCHANGED <<${globalVariableNames.joinToString()}>>")
     }
 
@@ -793,7 +801,6 @@ internal data class SshStateMachineFormalModel(
         "previousState" -> "previousState' = state"
         "event" -> "event' = \"HostilePacketRejected\""
         "origin" -> "origin' = \"ParsedPacket\""
-        "packetWasParsed" -> "packetWasParsed' = TRUE"
         "effects" -> "effects' = IF HostilePacketFatal THEN {\"Disconnect\", \"SendProtocolError\"} ELSE {\"SendUnimplemented\"}"
         "rekeying" -> "rekeying' = IF HostilePacketFatal THEN FALSE ELSE rekeying"
         "authenticationEstablished" -> "authenticationEstablished' = authenticationEstablished"

@@ -409,3 +409,39 @@ tasks.named("check") {
     dependsOn("dokkaGenerate")
 }
 // END SITE DOCUMENTATION
+
+val verificationJava = javaToolchains.launcherFor {
+    languageVersion.set(JavaLanguageVersion.of(17))
+}
+listOf("Reference", "Extended", "Progress", "Mutations", "Traces").forEach { profile ->
+    val task = tasks.register<Exec>("checkTla$profile") {
+        group = "verification"
+        description = "Runs isolated SSH TLC $profile checks"
+        doFirst {
+            commandLine(
+                "python3",
+                "src/test/python/check_tla.py",
+                profile,
+                verificationJava.get().executablePath.asFile.absolutePath,
+                file(requireNotNull(tla2toolsJar.orNull) { "Set TLA2TOOLS_JAR" }).absolutePath,
+            )
+        }
+    }
+    if (profile != "Extended") tasks.named("checkTla") { dependsOn(task) }
+}
+
+val recordSshTraces = tasks.register<Test>("recordSshTraces") {
+    val dir = layout.buildDirectory.dir("tla/recordings")
+    outputs.dir(dir)
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    javaLauncher.set(verificationJava)
+    systemProperty("ssh.trace.dir", dir.get().asFile.absolutePath)
+    filter {
+        includeTestsMatching("*ConnectionBackpressureTest")
+        includeTestsMatching("*PacketWriterTest")
+    }
+}
+tasks.named("checkTlaTraces") { dependsOn(recordSshTraces) }
+tasks.named("checkTlaExtended") { dependsOn(recordSshTraces) }

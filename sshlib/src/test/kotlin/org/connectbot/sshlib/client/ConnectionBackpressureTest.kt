@@ -56,6 +56,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -129,7 +130,7 @@ class ConnectionBackpressureTest {
 
     @Test
     fun `protocol output exhaustion closes connection and resolves outstanding operations`() = runTest {
-        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+        fixture(traceName = "exhausted", ignoreTransportErrors = true) { connection, server, transport ->
             val session = openSession(connection, server)
             val gate = transport.pauseNextWrite(afterDelivery = false)
             val resize = backgroundScope.async { runCatching { session.resizeTerminal(80, 24, 0, 0) } }
@@ -229,7 +230,7 @@ class ConnectionBackpressureTest {
 
     @Test
     fun `buffered channel data drains before another byte rekey`() = runTest {
-        fixture(rekeyBytesLimit = 8_192L) { connection, server, transport ->
+        fixture(traceName = "buffered", rekeyBytesLimit = 8_192L) { connection, server, transport ->
             val session = openSession(connection, server)
             val gate = transport.pauseNextWrite(afterDelivery = false)
             val resize = backgroundScope.async { session.resizeTerminal(80, 24, 0, 0) }
@@ -298,7 +299,7 @@ class ConnectionBackpressureTest {
 
     @Test
     fun `second rekey can start before first outbound NEWKEYS returns`() = runTest {
-        fixture { connection, server, transport ->
+        fixture(traceName = "overlap") { connection, server, transport ->
             val session = openSession(connection, server)
             val gate = transport.pauseNextWrite(afterDelivery = true, skip = 2)
             server.initiateRekey()
@@ -349,11 +350,12 @@ class ConnectionBackpressureTest {
 
     @Test
     fun `cancelled request still consumes its own reply`() = runTest {
-        fixture { connection, server, _ ->
+        fixture(traceName = "cancel") { connection, server, _ ->
             val session = openSession(connection, server)
             val request = backgroundScope.async { session.requestShell() }
             server.awaitChannelRequest()
             request.cancelAndJoin()
+            connection.protocolTrace?.record("Cancelled", session.localChannelNumber)
             server.sendChannelSuccess(session.localChannelNumber)
             runCurrent()
             val payload = byteArrayOf(8, 9)
@@ -461,7 +463,7 @@ class ConnectionBackpressureTest {
 
     @Test
     fun `close interrupts a transport write without waiting for its lock`() = runTest {
-        fixture { connection, server, transport ->
+        fixture(traceName = "shutdown") { connection, server, transport ->
             val session = openSession(connection, server)
             val gate = transport.pauseNextWrite(afterDelivery = false)
             val resize = backgroundScope.async { runCatching { session.resizeTerminal(100, 40, 0, 0) } }
@@ -473,6 +475,30 @@ class ConnectionBackpressureTest {
             }
             withTimeout(5_000) { connection.close() }
             assertTrue(withTimeout(5_000) { resize.await() }.isFailure)
+        }
+    }
+
+    @Test
+    fun `trace lifecycle with independent channels and late EOF`() = runTest {
+        fixture(traceName = "lifecycle") { connection, server, _ ->
+            connection.autoDisconnectOnLastChannelClose = false
+            val first = openSession(connection, server)
+            val opening = backgroundScope.async { connection.openSessionChannel() }
+            server.sendChannelOpenConfirmation(server.awaitChannelOpen().senderChannel().toInt(), senderChannel = 101)
+            val second = assertNotNull(opening.await())
+            first.close()
+            runCurrent()
+            server.sendChannelEof(first.localChannelNumber)
+            server.sendChannelClose(first.localChannelNumber)
+            server.sendChannelData(second.localChannelNumber, byteArrayOf(1))
+            assertContentEquals(byteArrayOf(1), second.stdout.receive())
+            val request = backgroundScope.async { connection.sendTcpipForwardRequest("localhost", 2222) }
+            server.awaitGlobalRequest()
+            server.sendRequestFailure()
+            assertNull(request.await())
+            server.sendChannelEof(second.localChannelNumber)
+            server.sendChannelClose(second.localChannelNumber)
+            runCurrent()
         }
     }
 
@@ -517,7 +543,7 @@ class ConnectionBackpressureTest {
         }
     }
 
-    private suspend fun TestScope.fixture(ignoreTransportErrors: Boolean = false, interval: Long = Long.MAX_VALUE, rekeyBytesLimit: Long = Long.MAX_VALUE, block: suspend TestScope.(SshConnection, FakeSshServer, PausedTransport) -> Unit) {
+    private suspend fun TestScope.fixture(traceName: String? = null, ignoreTransportErrors: Boolean = false, interval: Long = Long.MAX_VALUE, rekeyBytesLimit: Long = Long.MAX_VALUE, block: suspend TestScope.(SshConnection, FakeSshServer, PausedTransport) -> Unit) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (client, peer) = PipedTransport.create()
         val transport = PausedTransport(client)
@@ -532,8 +558,16 @@ class ConnectionBackpressureTest {
             rekeyIntervalMs = interval,
             rekeyBytesLimit = rekeyBytesLimit,
         )
+        val recording = ProtocolRecording.start(traceName)
+        connection.protocolTrace = recording
         try {
             assertIs<ConnectResult.Success>(connection.connect())
+            if (traceName == "lifecycle") {
+                val denied = backgroundScope.async { connection.authenticatePassword("user", "bad") }
+                server.awaitUserauthRequest()
+                server.sendUserauthFailure(setOf("password"), false)
+                assertIs<AuthResult.Failure>(denied.await())
+            }
             val auth = backgroundScope.async { connection.authenticatePassword("user", "pass") }
             server.awaitUserauthRequest()
             server.sendUserauthSuccess()
@@ -542,6 +576,7 @@ class ConnectionBackpressureTest {
         } finally {
             transport.releaseAll()
             connection.close()
+            recording?.finish()
         }
     }
 

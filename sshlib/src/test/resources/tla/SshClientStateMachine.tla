@@ -1,5 +1,5 @@
 ---- MODULE SshClientStateMachine ----
-EXTENDS SshClientStateMachineGenerated
+EXTENDS SshClientStateMachineGenerated, SshProtocolRequirements
 
 AuthenticatedOnlyEffects == {
     "ReceiveChannelFailure",
@@ -41,7 +41,6 @@ TypeOK ==
     /\ history \in PostAuthenticatedStates
     /\ event \in Events \cup {"None"}
     /\ origin \in Origins
-    /\ packetWasParsed \in BOOLEAN
     /\ effects \subseteq Effects
     /\ rekeying \in BOOLEAN
     /\ strictKex \in BOOLEAN
@@ -100,17 +99,26 @@ ChannelRequestsWithoutReplyAreSilent ==
         "SEND_REQUEST_REPLY" \notin channelEffects
 
 InboundTerminationClosesStreams ==
-    activeChannel \in ChannelIDs /\
-        ChannelOperationAllowed(
-            authenticationEstablished,
-            state,
-            previousChannels[activeChannel],
-            channelEvent
-        ) /\
-        (\/ channelEvent \in {"ReceiveEof", "SendClose"}
-         \/ /\ channelEvent = "ReceiveClose"
-            /\ previousChannels[activeChannel] # "CLOSE_SENT") =>
-            "CLOSE_INBOUND_STREAMS" \in channelEffects
+    IF activeChannel \in ChannelIDs THEN
+        LET prior == previousChannels[activeChannel] IN
+        /\ ((prior \in Live /\ channelEvent \in {"SendClose", "ReceiveClose"}) \/
+            (prior \in Receiving /\ channelEvent = "ReceiveEof"))
+           => "CLOSE_INBOUND_STREAMS" \in channelEffects
+        /\ (prior = "CLOSE_SENT" /\ channelEvent = "ReceiveEof")
+           => channels[activeChannel] = prior /\ channelEffects = {}
+    ELSE TRUE
+
+IndependentChannelRules ==
+    IF activeChannel \in ChannelIDs THEN
+        LET prior == previousChannels[activeChannel] IN
+        /\ (channelEffects # {} => authenticationEstablished)
+        /\ ("SEND_DATA" \in channelEffects => prior \in Sending)
+        /\ ("DELIVER_DATA" \in channelEffects => prior \in Receiving)
+        /\ (InboundClosed(prior) => InboundClosed(channels[activeChannel]))
+        /\ (prior \in Receiving /\ channelEvent = "ReceiveEof" => InboundClosed(channels[activeChannel]))
+        /\ (prior \in Live /\ channelEvent = "SendClose" => channels[activeChannel] = "CLOSE_SENT")
+        /\ (prior \in Live \cup {"CLOSE_SENT"} /\ channelEvent = "ReceiveClose" => channels[activeChannel] = "CLOSED")
+    ELSE (channels = previousChannels /\ channelEffects = {}) \/ "Disconnect" \in effects
 
 ChannelIsolation ==
     activeChannel \in ChannelIDs =>
@@ -155,36 +163,6 @@ AuthenticatedRekeyChannelGuardsRemainEnabled ==
                         operation
                     )
 
-ModelView ==
-    <<state,
-      previousState,
-      history,
-      event,
-      origin,
-      packetWasParsed,
-      effects,
-      rekeying,
-      strictKex,
-      nonKexBeforeInitialKexInit,
-      authenticationEstablished,
-      initialNewKeysActive,
-      authRequestPending,
-      previousAuthRequestPending,
-      inboundPacket,
-      lastInboundPacket,
-      inboundTranscriptMatches,
-      inboundHostSignatureValid,
-      inboundTransportValid,
-      hostKeyPossessionVerified,
-      transcriptVerified,
-      transportKeysVerified,
-      lastPacketDisposition,
-      channels,
-      ChannelRequestsWithReplyAreAnswered,
-      ChannelRequestsWithoutReplyAreSilent,
-      NoInvalidChannelSideEffects,
-      ChannelIsolation>>
-
 AuthenticationStateIsMonotonic ==
     authenticationEstablished => state \in AuthenticationEstablishedStates
 
@@ -199,12 +177,6 @@ NoAuthenticatedEffectsBeforeAuthentication ==
 
 AuthenticatedEventsAreGuarded ==
     event \in AuthenticatedOnlyEvents => previousState = "Authenticated"
-
-ParsedPacketProvenance ==
-    origin = "ParsedPacket" => packetWasParsed
-
-NoForgedPacketProvenance ==
-    packetWasParsed => origin = "ParsedPacket"
 
 AuthenticationSuccessIsGuarded ==
     event = "AuthenticationSuccess" =>
@@ -371,5 +343,43 @@ RejectedHostilePacketsDoNotEstablishSecurity ==
 \* Hostile profiles focus on connection-level packet ordering. The baseline
 \* configuration separately explores the full two-channel product state.
 HostileSecurityActionConstraint == channelEvent' = "None"
+
+ModelView ==
+    <<state,
+      previousState,
+      history,
+      event,
+      origin,
+      effects,
+      rekeying,
+      strictKex,
+      nonKexBeforeInitialKexInit,
+      authenticationEstablished,
+      initialNewKeysActive,
+      authRequestPending,
+      previousAuthRequestPending,
+      inboundPacket,
+      lastInboundPacket,
+      inboundTranscriptMatches,
+      inboundHostSignatureValid,
+      inboundTransportValid,
+      hostKeyPossessionVerified,
+      transcriptVerified,
+      transportKeysVerified,
+      lastPacketDisposition,
+      channels,
+      ChannelRequestsWithReplyAreAnswered,
+      ChannelRequestsWithoutReplyAreSilent,
+      NoInvalidChannelSideEffects,
+      ChannelIsolation,
+      TypeOK,
+      activeChannel = 0,
+      channelEvent = "None",
+      InboundTerminationClosesStreams,
+      InboundStreamsCloseOnlyOnTermination,
+      IndependentChannelRules,
+      GlobalOperationsPreserveChannels,
+      GlobalChannelMutationIsDisconnectCascade,
+      RekeyTransitionsPreserveChannels>>
 
 ====

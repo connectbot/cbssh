@@ -164,6 +164,7 @@ import org.connectbot.sshlib.protocol.createUtf8String
 import org.connectbot.sshlib.protocol.serializeChannelData
 import org.connectbot.sshlib.protocol.toByteArray
 import org.connectbot.sshlib.transport.PacketIO
+import org.connectbot.sshlib.transport.SshProtocolTraceSink
 import org.connectbot.sshlib.transport.Transport
 import org.connectbot.sshlib.transport.TransportException
 import org.connectbot.sshlib.withOptionalTimeout
@@ -338,6 +339,12 @@ class SshConnection(
     ) : SshException(message, cause)
 
     private val packetIO = PacketIO(transport, decodeChannelData = true)
+    internal var protocolTrace: SshProtocolTraceSink?
+        get() = packetIO.trace
+        set(value) {
+            packetIO.trace = value
+            outboundPacketController.trace = value
+        }
 
     private val callbacks = object : SshClientCallbacks {
         override fun sendVersion() = this@SshConnection.sendVersion()
@@ -1666,6 +1673,7 @@ class SshConnection(
                 SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt(),
                 afterWrite = {
                     protection.installOutbound(packetIO)
+                    protocolTrace?.record("OutboundKeys")
                     packetIO.enableSendCompression(compressor, compressionImmediate)
                     if (resetSequenceNumber) {
                         packetIO.resetSendSequenceNumber()
@@ -1759,6 +1767,7 @@ class SshConnection(
         val protection = pendingProtection
             ?: throw SshException("No staged packet protection")
         protection.installInbound(packetIO)
+        protocolTrace?.record("InboundKeys")
         packetIO.enableReceiveCompression(pendingReceiveCompressor, pendingCompressionImmediate)
         pendingReceiveCompressor = null
         if (resetSequenceNumber) {
@@ -2296,6 +2305,7 @@ class SshConnection(
             throw ProtocolViolationException("Channel confirmation in ${pending.lifecycle.state} state for channel $recipientChannel")
         }
         pending.onConfirmed(msg)
+        protocolTrace?.record("Open", recipientChannel)
         pending.deferred.complete(msg)
     }
 
@@ -2326,6 +2336,7 @@ class SshConnection(
         val pending = pendingChannelRequests.remove(recipientChannel)
             ?: throw ProtocolViolationException("Channel success with no pending request for channel $recipientChannel")
         pending.complete(true)
+        protocolTrace?.let { it.record("Reply", it.requestId(pending), recipientChannel) }
     }
 
     private suspend fun sendChannelRequestReply(recipientChannel: Int, success: Boolean) {
@@ -2349,6 +2360,7 @@ class SshConnection(
         val pending = pendingChannelRequests.remove(recipientChannel)
             ?: throw ProtocolViolationException("Channel failure with no pending request for channel $recipientChannel")
         pending.complete(false)
+        protocolTrace?.let { it.record("Reply", it.requestId(pending), recipientChannel) }
     }
 
     private suspend fun receiveGlobalRequest(msg: SshMsgGlobalRequest) {
@@ -2420,6 +2432,7 @@ class SshConnection(
         protocolExecutor.run(ready = ::localCommandsReady) {
             check(pendingGlobalRequests.size < 128) { "Too many pending global requests" }
             pendingGlobalRequests.addLast(deferred)
+            protocolTrace?.let { it.record("Global", it.requestId(deferred)) }
             writePacket(SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(), payload)
         }
         val reply = deferred.await() ?: return
@@ -2537,6 +2550,7 @@ class SshConnection(
         protocolExecutor.run(ready = ::localCommandsReady) {
             check(pendingGlobalRequests.size < 128) { "Too many pending global requests" }
             pendingGlobalRequests.addLast(deferred)
+            protocolTrace?.let { it.record("Global", it.requestId(deferred)) }
             writePacket(
                 SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(),
                 msg.toByteArray(),
@@ -2874,9 +2888,11 @@ class SshConnection(
                         throw ProtocolViolationException("Too many higher-layer packets received during key exchange")
                     }
                     packetsReceivedDuringRekey.addLast(receivedPacket)
+                    protocolTrace?.record("Buffered", receivedPacket.traceId, messageNumber)
                     return@run
                 }
 
+                protocolTrace?.record("Dispatch", receivedPacket.traceId, messageNumber)
                 when (msgType) {
                     SshEnums.MessageType.SSH_MSG_KEXINIT -> {
                         if (stateMachine.isKexInProgress() && !stateMachine.isWaitingForKexInit()) {
@@ -2948,6 +2964,7 @@ class SshConnection(
                     SshEnums.MessageType.SSH_MSG_USERAUTH_SUCCESS -> {
                         val ch = authResultChannel
                         requireAccepted(stateMachine.authenticationSuccess(), msgType)
+                        protocolTrace?.record("Authenticated")
                         pendingAuth.complete(PublicAuthResult.Success)
                         if (ch != null) {
                             ch.trySend(InternalAuthResult.Success)
@@ -2959,6 +2976,7 @@ class SshConnection(
                         val msg = parseBody(packet, ::SshMsgUserauthFailure)
                         val methods = msg.validAuthentications().entries().data().toSet()
                         requireAccepted(stateMachine.authenticationFailure(), msgType)
+                        protocolTrace?.record("Denied")
                         pendingAuth.complete(PublicAuthResult.Failure(methods))
                         if (ch != null) {
                             val partial = msg.partialSuccess() != 0
@@ -3002,14 +3020,22 @@ class SshConnection(
                     SshEnums.MessageType.SSH_MSG_REQUEST_SUCCESS -> {
                         requireAccepted(stateMachine.authorizeAuthenticatedPacket(), msgType)
                         val rawBody = packet._raw_body()
-                        if (pendingGlobalRequests.removeFirstOrNull()?.also { it.complete(rawBody) } == null) {
+                        if (pendingGlobalRequests.removeFirstOrNull()?.also { request ->
+                                request.complete(rawBody)
+                                protocolTrace?.let { it.record("GlobalReply", it.requestId(request)) }
+                            } == null
+                        ) {
                             throw ProtocolViolationException("Received SSH_MSG_REQUEST_SUCCESS with no pending global request")
                         }
                     }
 
                     SshEnums.MessageType.SSH_MSG_REQUEST_FAILURE -> {
                         requireAccepted(stateMachine.authorizeAuthenticatedPacket(), msgType)
-                        if (pendingGlobalRequests.removeFirstOrNull()?.also { it.complete(null) } == null) {
+                        if (pendingGlobalRequests.removeFirstOrNull()?.also { request ->
+                                request.complete(null)
+                                protocolTrace?.let { it.record("GlobalReply", it.requestId(request)) }
+                            } == null
+                        ) {
                             throw ProtocolViolationException("Received SSH_MSG_REQUEST_FAILURE with no pending global request")
                         }
                     }
@@ -3128,6 +3154,7 @@ class SshConnection(
                         }
                     }
                 }
+                protocolTrace?.record("Accepted", receivedPacket.traceId, messageNumber)
                 if (queuedPacket != null) packetsReceivedDuringRekey.removeFirst()
                 // Check the byte limit in the same owner operation as packet dispatch.
                 // Drain replayed packets before requesting another exchange; never await writes.
@@ -3523,6 +3550,7 @@ class SshConnection(
                     "Channel $localChannelNumber already has a pending request"
                 }
                 pendingChannelRequests[localChannelNumber] = deferred
+                protocolTrace?.let { it.record("Request", it.requestId(deferred), localChannelNumber) }
             }
             check(
                 stateMachine.sendChannelRequest(
