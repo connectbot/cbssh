@@ -207,6 +207,8 @@ class PacketWriterTest {
             }
         }
         val writer = PacketWriter(backgroundScope, StandardTestDispatcher(testScheduler), PacketIO(transport), { throw it })
+        val recording = ProtocolRecording.start("batch")
+        writer.trace = recording
         writer.beginKex()
         val first = backgroundScope.async { writer.writePacket(94, byteArrayOf(1)) }
         val second = backgroundScope.async { writer.writePacket(94, byteArrayOf(2)) }
@@ -227,6 +229,7 @@ class PacketWriterTest {
         assertContentEquals(byteArrayOf(1), one.payload._raw_body())
         assertContentEquals(byteArrayOf(2), two.payload._raw_body())
         writer.close()
+        recording?.finish()
     }
 
     @Test

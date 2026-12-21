@@ -1,6 +1,6 @@
 ---- MODULE SshClientStateMachineGenerated ----
 \* Generated from SshClientStateMachine. Do not edit.
-\* Model SHA-256: 72df1a93e7429b6840c52108ef22cc1b6aae7a0411f6e3aa342b1c85a413f130
+\* Model SHA-256: 7289248ae2e8dbe66f26aa7cecf11068bb6c31e2f55ad70aff9fb9e46a70eb9f
 \* Lifecycle states: 12; transitions: 46.
 \* TLC distinct states count full variable valuations, not lifecycle nodes.
 EXTENDS Naturals
@@ -10,9 +10,9 @@ CONSTANTS MaxChannels, EnableHostileEnvironment, AdversaryOwnsHostKey, EnforceKe
 ChannelIDs == 1..MaxChannels
 ChannelAttemptIDs == 0..(MaxChannels + 1)
 
-VARIABLES state, previousState, history, event, origin, packetWasParsed, effects, rekeying, strictKex, nonKexBeforeInitialKexInit, authenticationEstablished, initialNewKeysActive, authRequestPending, previousAuthRequestPending, inboundPacket, lastInboundPacket, inboundTranscriptMatches, inboundHostSignatureValid, inboundTransportValid, hostKeyPossessionVerified, transcriptVerified, transportKeysVerified, lastPacketDisposition, previousChannels, activeChannel, channelEvent, channelOrigin, channels, channelEffects
+VARIABLES state, previousState, history, event, origin, effects, rekeying, strictKex, nonKexBeforeInitialKexInit, authenticationEstablished, initialNewKeysActive, authRequestPending, previousAuthRequestPending, inboundPacket, lastInboundPacket, inboundTranscriptMatches, inboundHostSignatureValid, inboundTransportValid, hostKeyPossessionVerified, transcriptVerified, transportKeysVerified, lastPacketDisposition, previousChannels, activeChannel, channelEvent, channelOrigin, channels, channelEffects
 
-vars == <<state, previousState, history, event, origin, packetWasParsed, effects, rekeying, strictKex, nonKexBeforeInitialKexInit, authenticationEstablished, initialNewKeysActive, authRequestPending, previousAuthRequestPending, inboundPacket, lastInboundPacket, inboundTranscriptMatches, inboundHostSignatureValid, inboundTransportValid, hostKeyPossessionVerified, transcriptVerified, transportKeysVerified, lastPacketDisposition, previousChannels, activeChannel, channelEvent, channelOrigin, channels, channelEffects>>
+vars == <<state, previousState, history, event, origin, effects, rekeying, strictKex, nonKexBeforeInitialKexInit, authenticationEstablished, initialNewKeysActive, authRequestPending, previousAuthRequestPending, inboundPacket, lastInboundPacket, inboundTranscriptMatches, inboundHostSignatureValid, inboundTransportValid, hostKeyPossessionVerified, transcriptVerified, transportKeysVerified, lastPacketDisposition, previousChannels, activeChannel, channelEvent, channelOrigin, channels, channelEffects>>
 
 States == {"Authenticated", "Authenticating", "AuthenticationReady", "Disconnected", "Unconnected", "WaitHostKey", "WaitKex", "WaitKexDhGexInit", "WaitKexInit", "WaitNewKeys", "WaitService", "WaitVersion"}
 PostAuthenticatedStates == {"Authenticated", "Authenticating", "AuthenticationReady"}
@@ -211,7 +211,12 @@ AttemptChannelOperation ==
        ELSE
           /\ channels' = channels
           /\ channelEffects' = {}
-    /\ UNCHANGED <<state, previousState, history, event, origin, packetWasParsed, effects, rekeying, strictKex, nonKexBeforeInitialKexInit, authenticationEstablished, initialNewKeysActive, authRequestPending, previousAuthRequestPending, inboundPacket, lastInboundPacket, inboundTranscriptMatches, inboundHostSignatureValid, inboundTransportValid, hostKeyPossessionVerified, transcriptVerified, transportKeysVerified, lastPacketDisposition>>
+    /\ previousState' = state
+    /\ event' = "None"
+    /\ origin' = "Internal"
+    /\ effects' = {}
+    /\ lastPacketDisposition' = "None"
+    /\ UNCHANGED <<state, history, rekeying, strictKex, nonKexBeforeInitialKexInit, authenticationEstablished, initialNewKeysActive, authRequestPending, previousAuthRequestPending, inboundPacket, lastInboundPacket, inboundTranscriptMatches, inboundHostSignatureValid, inboundTransportValid, hostKeyPossessionVerified, transcriptVerified, transportKeysVerified>>
 
 Init ==
     /\ state = "Unconnected"
@@ -219,7 +224,6 @@ Init ==
     /\ history = "AuthenticationReady"
     /\ event = "None"
     /\ origin = "Internal"
-    /\ packetWasParsed = FALSE
     /\ effects = {}
     /\ rekeying = FALSE
     /\ strictKex = FALSE
@@ -255,7 +259,6 @@ AUTHENTICATION_FAILURE ==
     /\ history' = history
     /\ event' = "AuthenticationFailure"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"AuthenticationFailure"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -291,7 +294,6 @@ AUTHENTICATION_SUCCESS ==
     /\ history' = history
     /\ event' = "AuthenticationSuccess"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"AuthenticationSuccess"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -327,7 +329,6 @@ AUTHORIZE_AUTHENTICATED_PACKET ==
     /\ history' = history
     /\ event' = "AuthorizeAuthenticatedPacket"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -363,7 +364,6 @@ AUTHORIZE_AUTHENTICATION_PACKET ==
     /\ history' = history
     /\ event' = "AuthorizeAuthenticationPacket"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -399,7 +399,6 @@ AUTHORIZE_CONNECTION_PACKET ==
     /\ history' = history
     /\ event' = "AuthorizeConnectionPacket"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -435,7 +434,6 @@ AUTHORIZE_POST_AUTH_EXT_INFO ==
     /\ history' = history
     /\ event' = "AuthorizeExtInfo"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -471,7 +469,6 @@ AUTHORIZE_SERVICE_EXT_INFO ==
     /\ history' = history
     /\ event' = "AuthorizeExtInfo"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -504,7 +501,6 @@ BEGIN_AUTHENTICATION ==
     /\ history' = history
     /\ event' = "BeginAuthentication"
     /\ origin' = "LocalCommand"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"SendUserauthRequest"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -536,7 +532,6 @@ CONNECT ==
     /\ history' = history
     /\ event' = "Connect"
     /\ origin' = "LocalCommand"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"SendVersion"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -572,7 +567,6 @@ DISCONNECT ==
     /\ history' = history
     /\ event' = "Disconnect"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -604,7 +598,6 @@ HOST_KEY_VERIFIED ==
     /\ history' = history
     /\ event' = "HostKeyVerified"
     /\ origin' = "Internal"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = IF strictKex THEN {"ActivateOutboundProtection", "ResetOutboundSequence", "SendNewKeys"} ELSE {"ActivateOutboundProtection", "SendNewKeys"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -636,7 +629,6 @@ OPEN_CHANNEL ==
     /\ history' = history
     /\ event' = "OpenChannel"
     /\ origin' = "LocalCommand"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"SendChannelOpen"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -672,7 +664,6 @@ RECEIVE_CHANNEL_FAILURE ==
     /\ history' = history
     /\ event' = "ReceiveChannelFailure"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveChannelFailure"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -708,7 +699,6 @@ RECEIVE_CHANNEL_OPEN_CONFIRMATION ==
     /\ history' = history
     /\ event' = "ReceiveChannelOpenConfirmation"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveChannelOpenConfirmation"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -744,7 +734,6 @@ RECEIVE_CHANNEL_OPEN_FAILURE ==
     /\ history' = history
     /\ event' = "ReceiveChannelOpenFailure"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveChannelOpenFailure"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -780,7 +769,6 @@ RECEIVE_CHANNEL_SUCCESS ==
     /\ history' = history
     /\ event' = "ReceiveChannelSuccess"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveChannelSuccess"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -816,7 +804,6 @@ RECEIVE_DEBUG ==
     /\ history' = history
     /\ event' = "ReceiveDebug"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Debug"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -852,7 +839,6 @@ RECEIVE_GLOBAL_REQUEST ==
     /\ history' = history
     /\ event' = "ReceiveGlobalRequest"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveGlobalRequest"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -888,7 +874,6 @@ RECEIVE_IGNORE ==
     /\ history' = history
     /\ event' = "ReceiveIgnore"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Ignore"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -927,7 +912,6 @@ RECEIVE_INITIAL_NEW_KEYS ==
     /\ history' = history
     /\ event' = "ReceiveNewKeys"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = IF strictKex THEN {"ActivateEncryption", "ActivateInboundProtection", "ReceiveNewKeys", "ResetInboundSequence", "SendClientExtInfo", "SendServiceRequest"} ELSE {"ActivateEncryption", "ActivateInboundProtection", "ReceiveNewKeys", "SendClientExtInfo", "SendServiceRequest"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -964,7 +948,6 @@ RECEIVE_INITIAL_NON_STRICT_KEX_INIT ==
     /\ history' = history
     /\ event' = "ReceiveInitialNonStrictKexInit"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ClearNonKexBeforeInitialKexInit", "NegotiateNonStrictKex", "ReceiveKexInit", "SendKexExchangeInit"}
     /\ rekeying' = rekeying
     /\ strictKex' = FALSE
@@ -1001,7 +984,6 @@ RECEIVE_INITIAL_STRICT_KEX_INIT ==
     /\ history' = history
     /\ event' = "ReceiveInitialStrictKexInit"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ClearNonKexBeforeInitialKexInit", "EnableStrictKex", "ReceiveKexInit", "SendKexExchangeInit"}
     /\ rekeying' = rekeying
     /\ strictKex' = TRUE
@@ -1037,7 +1019,6 @@ RECEIVE_KEX_DH_GEX_GROUP ==
     /\ history' = history
     /\ event' = "ReceiveKex.DhGexGroup"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"SendKexDhGexInit"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1075,7 +1056,6 @@ RECEIVE_KEX_DH_GEX_REPLY ==
     /\ history' = history
     /\ event' = "ReceiveKex.DhGexReply"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveKexDhGexReply", "VerifyHostKeyPossession", "VerifyKexTranscript"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1113,7 +1093,6 @@ RECEIVE_KEX_DH_REPLY ==
     /\ history' = history
     /\ event' = "ReceiveKex.DhReply"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveKexDhReply", "VerifyHostKeyPossession", "VerifyKexTranscript"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1151,7 +1130,6 @@ RECEIVE_KEX_ECDH_REPLY ==
     /\ history' = history
     /\ event' = "ReceiveKex.EcdhReply"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveKexEcdhReply", "VerifyHostKeyPossession", "VerifyKexTranscript"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1188,7 +1166,6 @@ RECEIVE_REKEY_KEX_INIT ==
     /\ history' = history
     /\ event' = "ReceiveRekeyKexInit"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveKexInit", "SendKexExchangeInit"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1227,7 +1204,6 @@ RECEIVE_REKEY_NEW_KEYS ==
     /\ history' = history
     /\ event' = "ReceiveNewKeys"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = IF strictKex THEN {"ActivateEncryption", "ActivateInboundProtection", "ReceiveNewKeys", "RekeyComplete", "ResetInboundSequence"} ELSE {"ActivateEncryption", "ActivateInboundProtection", "ReceiveNewKeys", "RekeyComplete"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -1263,7 +1239,6 @@ RECEIVE_SERVICE_ACCEPT ==
     /\ history' = history
     /\ event' = "ReceiveServiceAccept"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveServiceAccept", "StartAuthentication"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1299,7 +1274,6 @@ RECEIVE_USERAUTH_BANNER_AUTHENTICATING ==
     /\ history' = history
     /\ event' = "ReceiveUserauthBanner"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveUserauthBanner"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1335,7 +1309,6 @@ RECEIVE_USERAUTH_BANNER_READY ==
     /\ history' = history
     /\ event' = "ReceiveUserauthBanner"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveUserauthBanner"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1371,7 +1344,6 @@ RECEIVE_USERAUTH_INFO_REQUEST ==
     /\ history' = history
     /\ event' = "ReceiveUserauthInfoRequest"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveUserauthInfoRequest"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1403,7 +1375,6 @@ RECEIVE_VERSION ==
     /\ history' = history
     /\ event' = "ReceiveVersion"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"ReceiveVersion", "SendKexInit"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1436,7 +1407,6 @@ RECORD_NON_KEX_BEFORE_INITIAL_KEX_INIT ==
     /\ history' = history
     /\ event' = "ReceiveNonKexPacket"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"RecordNonKexBeforeInitialKexInit"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1469,7 +1439,6 @@ REJECT_NON_KEX_WAIT_HOST_KEY ==
     /\ history' = history
     /\ event' = "ReceiveNonKexPacket"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -1502,7 +1471,6 @@ REJECT_NON_KEX_WAIT_KEX ==
     /\ history' = history
     /\ event' = "ReceiveNonKexPacket"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -1535,7 +1503,6 @@ REJECT_NON_KEX_WAIT_KEX_DH_GEX_INIT ==
     /\ history' = history
     /\ event' = "ReceiveNonKexPacket"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -1568,7 +1535,6 @@ REJECT_NON_KEX_WAIT_NEW_KEYS ==
     /\ history' = history
     /\ event' = "ReceiveNonKexPacket"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -1605,7 +1571,6 @@ REJECT_STRICT_KEX_INIT_NOT_FIRST ==
     /\ history' = history
     /\ event' = "ReceiveInitialStrictKexInit"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "EnableStrictKex", "ReceiveKexInit", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = TRUE
@@ -1637,7 +1602,6 @@ REKEY_STARTED ==
     /\ history' = state
     /\ event' = "RekeyStarted"
     /\ origin' \in {"LocalCommand", "ParsedPacket", "Timer"}
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"RekeyStarted", "SendKexInit"}
     /\ rekeying' = TRUE
     /\ strictKex' = strictKex
@@ -1670,7 +1634,6 @@ REPEAT_BEGIN_AUTHENTICATION ==
     /\ history' = history
     /\ event' = "BeginAuthentication"
     /\ origin' = "LocalCommand"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"SendUserauthRequest"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1702,7 +1665,6 @@ SEND_CHANNEL_REQUEST ==
     /\ history' = history
     /\ event' = "SendChannelRequest"
     /\ origin' = "LocalCommand"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"SendChannelRequest"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
@@ -1738,7 +1700,6 @@ UNEXPECTED_KEX_INIT_WAIT_HOST_KEY ==
     /\ history' = history
     /\ event' = "UnexpectedKexInit"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -1774,7 +1735,6 @@ UNEXPECTED_KEX_INIT_WAIT_KEX ==
     /\ history' = history
     /\ event' = "UnexpectedKexInit"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -1810,7 +1770,6 @@ UNEXPECTED_KEX_INIT_WAIT_KEX_DH_GEX_INIT ==
     /\ history' = history
     /\ event' = "UnexpectedKexInit"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -1846,7 +1805,6 @@ UNEXPECTED_KEX_INIT_WAIT_NEW_KEYS ==
     /\ history' = history
     /\ event' = "UnexpectedKexInit"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = (origin' = "ParsedPacket")
     /\ effects' = {"Disconnect", "SendProtocolError"}
     /\ rekeying' = FALSE
     /\ strictKex' = strictKex
@@ -2005,7 +1963,6 @@ RejectHostilePacket ==
     /\ history' = history
     /\ event' = "HostilePacketRejected"
     /\ origin' = "ParsedPacket"
-    /\ packetWasParsed' = TRUE
     /\ effects' = IF HostilePacketFatal THEN {"Disconnect", "SendProtocolError"} ELSE {"SendUnimplemented"}
     /\ rekeying' = IF HostilePacketFatal THEN FALSE ELSE rekeying
     /\ strictKex' = strictKex
@@ -2039,7 +1996,7 @@ HostileEnvironmentNext ==
     /\ (inboundHostSignatureValid' => AdversaryOwnsHostKey)
     /\ inboundTransportValid' \in BOOLEAN
     /\ (inboundTransportValid' => AdversaryOwnsHostKey /\ transportKeysVerified)
-    /\ UNCHANGED <<state, previousState, history, event, origin, packetWasParsed, effects, rekeying, strictKex, nonKexBeforeInitialKexInit, authenticationEstablished, initialNewKeysActive, authRequestPending, previousAuthRequestPending, lastInboundPacket, hostKeyPossessionVerified, transcriptVerified, transportKeysVerified, lastPacketDisposition, previousChannels, activeChannel, channelEvent, channelOrigin, channels, channelEffects>>
+    /\ UNCHANGED <<state, previousState, history, event, origin, effects, rekeying, strictKex, nonKexBeforeInitialKexInit, authenticationEstablished, initialNewKeysActive, authRequestPending, previousAuthRequestPending, lastInboundPacket, hostKeyPossessionVerified, transcriptVerified, transportKeysVerified, lastPacketDisposition, previousChannels, activeChannel, channelEvent, channelOrigin, channels, channelEffects>>
 
 ClientNext ==
     \/ AUTHENTICATION_FAILURE

@@ -49,6 +49,48 @@ jobs:
       - name: Check workflow syntax
         run: mise exec -- actionlint
 
+  extended-tla:
+    name: Extended SSH verification
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+    needs: vendored-sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: zulu
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6.5.0
+      - name: Set up TLA+ tools
+        uses: jdx/mise-action@v5.6.1
+        with: &tla-mise
+          install: true
+          install_args: github:tlaplus/tlaplus
+          # Keep the JDK selected by actions/setup-java.
+          env: false
+          add_shims_to_path: false
+          export_path: false
+
+      - name: Locate TLA+ tools
+        run: &tla-jar |
+          jar="$(mise where github:tlaplus/tlaplus)/tla2tools.jar"
+          test -s "$jar"
+          echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
+
+      - run: ./gradlew :sshlib:checkTlaExtended
+      - name: Preserve TLC diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tla-diagnostics-${{ github.job }}
+          path: |
+            sshlib/build/tla/**/result.log
+            sshlib/build/tla/recordings/*.trace
+          retention-days: 7
+
   build:
     name: Build and test
     needs: vendored-sources
@@ -86,21 +128,28 @@ jobs:
           dependency-graph: disabled
           validate-wrappers: true
 
-      - name: Download TLA+ tools
+      - name: Set up TLA+ tools
         if: matrix.java == '17'
-        env:
-          TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
-          TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
-        run: |
-          tla2tools_jar="${RUNNER_TEMP}/tla2tools-1.7.4.jar"
-          curl --fail --location --proto '=https' --tlsv1.2 \
-            --output "${tla2tools_jar}" "${TLA2TOOLS_URL}"
-          echo "${TLA2TOOLS_SHA256}  ${tla2tools_jar}" | sha256sum --check
-          echo "TLA2TOOLS_JAR=${tla2tools_jar}" >> "${GITHUB_ENV}"
+        uses: jdx/mise-action@v5.6.1
+        with: *tla-mise
+
+      - name: Locate TLA+ tools
+        if: matrix.java == '17'
+        run: *tla-jar
 
       - name: Check TLA+ models
         if: matrix.java == '17'
         run: ./gradlew :sshlib:checkTla
+
+      - name: Preserve TLC diagnostics
+        if: failure() && matrix.java == '17'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tla-diagnostics-${{ github.job }}
+          path: |
+            sshlib/build/tla/**/result.log
+            sshlib/build/tla/recordings/*.trace
+          retention-days: 7
 
       - name: Configure Docker mirror
         run: |

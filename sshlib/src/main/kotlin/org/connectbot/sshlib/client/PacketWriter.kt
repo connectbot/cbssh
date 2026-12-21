@@ -31,6 +31,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import org.connectbot.sshlib.protocol.DeferredIo
 import org.connectbot.sshlib.transport.PacketIO
+import org.connectbot.sshlib.transport.SshProtocolTraceSink
 import org.connectbot.sshlib.transport.TransportException
 import kotlin.coroutines.ContinuationInterceptor
 
@@ -42,6 +43,8 @@ internal class PacketWriter(
     private val onFailure: suspend (Throwable) -> Unit,
     capacity: Int = 64,
 ) {
+    internal var trace: SshProtocolTraceSink? = null
+
     private data class Write(
         val type: Int,
         val payload: ByteArray,
@@ -50,6 +53,7 @@ internal class PacketWriter(
         val completion: CompletableDeferred<Unit>,
         val permits: Semaphore,
         val discard: () -> Unit,
+        val id: Int,
     )
     private val pending = ArrayDeque<Write>()
     private val slots = Semaphore(capacity)
@@ -78,16 +82,23 @@ internal class PacketWriter(
                         }
                     }
                     active.forEach { it.before() }
+                    trace?.let { sink ->
+                        active.forEach { sink.record("Write", it.id, it.type) }
+                    }
                     if (active.size == 1) {
                         packetIO.writePacket(next.type, next.payload)
                     } else {
                         packetIO.writePackets(active.map { it.type to it.payload })
+                    }
+                    trace?.let { sink ->
+                        active.forEach { sink.record("Written", it.id, it.type) }
                     }
                     currentCoroutineContext().ensureActive()
                     while (active.isNotEmpty()) {
                         val completed = active.first()
                         completed.after()
                         completed.completion.complete(Unit)
+                        trace?.record("Receipt", completed.id)
                         completed.permits.release()
                         active.removeFirst()
                     }
@@ -100,6 +111,7 @@ internal class PacketWriter(
             active.forEach {
                 it.discard()
                 it.completion.completeExceptionally(cause)
+                trace?.record("Failed", it.id)
                 it.permits.release()
             }
             active.clear()
@@ -151,6 +163,7 @@ internal class PacketWriter(
     }
 
     private suspend fun failAdmission(discard: () -> Unit): Nothing = withContext(NonCancellable) {
+        trace?.record("Exhausted")
         val failure = TransportException("Outbound protocol queue exhausted")
         discard()
         onFailure(failure)
@@ -165,7 +178,9 @@ internal class PacketWriter(
             discard()
             permits.release()
         } else {
-            pending.addLast(Write(type, if (copyPayload) payload.copyOf() else payload, before, after, receipt, permits, discard))
+            val id = trace?.nextId() ?: 0
+            pending.addLast(Write(type, if (copyPayload) payload.copyOf() else payload, before, after, receipt, permits, discard, id))
+            trace?.record("Enqueued", id, type)
             wake.trySend(Unit)
         }
         return receipt
@@ -184,6 +199,7 @@ internal class PacketWriter(
             val write = pending.removeFirst()
             write.discard()
             write.completion.completeExceptionally(cause)
+            trace?.record("Failed", write.id)
             write.permits.release()
         }
     }

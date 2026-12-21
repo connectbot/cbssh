@@ -210,6 +210,7 @@ class SessionChannel internal constructor(
                 // After a local CLOSE the peer may still send data until its own CLOSE arrives
                 // (RFC 4254 5.3). The lifecycle accepts it without DELIVER_DATA: nobody reads it.
                 if (SshChannelEffect.DELIVER_DATA !in transition.effects) return@receiveData
+                connection.protocolTrace?.record("Data", localChannelNumber)
                 window.consumeLocal(size)
                 if (!enqueue()) {
                     throw SshException("Received data for a closed stdout stream")
@@ -223,6 +224,7 @@ class SessionChannel internal constructor(
     internal suspend fun onExtendedData(dataType: Int, data: ByteArray) {
         if (!lifecycle.receiveData { transition ->
                 if (SshChannelEffect.DELIVER_DATA !in transition.effects) return@receiveData
+                connection.protocolTrace?.record("Data", localChannelNumber)
                 window.consumeLocal(data.size)
                 if (dataType == 1) {
                     if (stderrIngress.trySend(data).isFailure) {
@@ -286,6 +288,7 @@ class SessionChannel internal constructor(
         if (!lifecycle.receiveEof {
                 logger.debug("Received EOF on channel $localChannelNumber")
                 finishInboundDelivery()
+                connection.protocolTrace?.record("Eof", localChannelNumber)
             }
         ) {
             throw SshException("Received duplicate EOF or EOF after CLOSE on channel $localChannelNumber")
@@ -294,6 +297,7 @@ class SessionChannel internal constructor(
 
     internal suspend fun onClose() {
         if (!lifecycle.receiveClose { transition ->
+                connection.protocolTrace?.record("RemoteClose", localChannelNumber)
                 closeResources(
                     replyRequired = SshChannelEffect.SEND_CLOSE in transition.effects,
                     preserveInbound = SshChannelEffect.CLOSE_INBOUND_STREAMS in transition.effects,
@@ -641,6 +645,7 @@ class SessionChannel internal constructor(
                     obfuscatorMutex.withLock { obfuscator?.stop() }
                     chaffJob?.cancel()
                     abortInboundDelivery()
+                    connection.protocolTrace?.record("LocalClose", localChannelNumber)
                     windowAvailable.close()
                     _exitInfo.complete(null)
                     try {
