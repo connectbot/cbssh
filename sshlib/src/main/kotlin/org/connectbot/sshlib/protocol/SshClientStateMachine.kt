@@ -17,6 +17,7 @@
 
 package org.connectbot.sshlib.protocol
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.nsk.kstatemachine.event.Event
@@ -108,6 +109,9 @@ internal class SshClientStateMachine(
         ) : SshEvent()
         data class ReceiveChannelSuccess(val recipientChannel: Int) : SshEvent()
         data class ReceiveChannelFailure(val recipientChannel: Int) : SshEvent()
+        class SendGlobalRequest(val payload: ByteArray, val reply: CompletableDeferred<ByteArray?>) : SshEvent()
+        class ReceiveGlobalSuccess(val payload: ByteArray) : SshEvent()
+        object ReceiveGlobalFailure : SshEvent()
         data class ReceiveGlobalRequest(val msg: SshMsgGlobalRequest) : SshEvent()
         data class ReceiveDebug(val msg: SshMsgDebug) : SshEvent()
         object ReceiveIgnore : SshEvent()
@@ -203,6 +207,21 @@ internal class SshClientStateMachine(
                     id = SshTransitionId.AUTHORIZE_AUTHENTICATED_PACKET,
                     origins = parsedPacket,
                 )
+                formalTransition<SshEvent.SendGlobalRequest>(
+                    id = SshTransitionId.SEND_GLOBAL_REQUEST,
+                    origins = localCommand,
+                    effects = setOf(SshEffect.REGISTER_GLOBAL_REQUEST, SshEffect.SEND_GLOBAL_REQUEST),
+                ) { callbacks.sendGlobalRequest(it.event.payload, it.event.reply) }
+                formalTransition<SshEvent.ReceiveGlobalSuccess>(
+                    id = SshTransitionId.RECEIVE_GLOBAL_SUCCESS,
+                    origins = parsedPacket,
+                    effects = setOf(SshEffect.COMPLETE_GLOBAL_REQUEST_SUCCESS),
+                ) { callbacks.completeGlobalRequestSuccess(it.event.payload) }
+                formalTransition<SshEvent.ReceiveGlobalFailure>(
+                    id = SshTransitionId.RECEIVE_GLOBAL_FAILURE,
+                    origins = parsedPacket,
+                    effects = setOf(SshEffect.COMPLETE_GLOBAL_REQUEST_FAILURE),
+                ) { callbacks.completeGlobalRequestFailure() }
                 formalTransition<SshEvent.ReceiveGlobalRequest>(
                     id = SshTransitionId.RECEIVE_GLOBAL_REQUEST,
                     origins = parsedPacket,
@@ -693,6 +712,12 @@ internal class SshClientStateMachine(
 
     suspend fun receiveChannelFailure(recipientChannel: Int): Boolean = process(SshEvent.ReceiveChannelFailure(recipientChannel))
 
+    suspend fun sendGlobalRequest(payload: ByteArray, reply: CompletableDeferred<ByteArray?>): Boolean = process(SshEvent.SendGlobalRequest(payload, reply))
+
+    suspend fun receiveGlobalSuccess(payload: ByteArray): Boolean = process(SshEvent.ReceiveGlobalSuccess(payload))
+
+    suspend fun receiveGlobalFailure(): Boolean = process(SshEvent.ReceiveGlobalFailure)
+
     suspend fun receiveGlobalRequest(msg: SshMsgGlobalRequest): Boolean = process(SshEvent.ReceiveGlobalRequest(msg))
 
     suspend fun receiveDebug(msg: SshMsgDebug): Boolean = process(SshEvent.ReceiveDebug(msg))
@@ -768,6 +793,9 @@ internal interface SshClientCallbacks {
     suspend fun sendChannelRequest(recipientChannel: Int, requestType: String, wantReply: Boolean, message: SshMsgChannelRequest)
     fun receiveChannelSuccess(recipientChannel: Int)
     fun receiveChannelFailure(recipientChannel: Int)
+    suspend fun sendGlobalRequest(payload: ByteArray, reply: CompletableDeferred<ByteArray?>)
+    suspend fun completeGlobalRequestSuccess(payload: ByteArray)
+    suspend fun completeGlobalRequestFailure()
     suspend fun receiveGlobalRequest(msg: SshMsgGlobalRequest)
     fun debug(msg: SshMsgDebug)
     fun ignore()

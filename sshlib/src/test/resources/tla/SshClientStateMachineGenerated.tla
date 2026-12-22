@@ -1,7 +1,7 @@
 ---- MODULE SshClientStateMachineGenerated ----
 \* Generated from SshClientStateMachine. Do not edit.
-\* Model SHA-256: 7289248ae2e8dbe66f26aa7cecf11068bb6c31e2f55ad70aff9fb9e46a70eb9f
-\* Lifecycle states: 12; transitions: 46.
+\* Model SHA-256: e776b1dcb0466284a24e89403938b52fc4ad8b873b7c9d61f3b5d49eaa976be0
+\* Lifecycle states: 12; transitions: 49.
 \* TLC distinct states count full variable valuations, not lifecycle nodes.
 EXTENDS Naturals
 
@@ -17,10 +17,10 @@ vars == <<state, previousState, history, event, origin, effects, rekeying, stric
 States == {"Authenticated", "Authenticating", "AuthenticationReady", "Disconnected", "Unconnected", "WaitHostKey", "WaitKex", "WaitKexDhGexInit", "WaitKexInit", "WaitNewKeys", "WaitService", "WaitVersion"}
 PostAuthenticatedStates == {"Authenticated", "Authenticating", "AuthenticationReady"}
 KexStates == {"WaitHostKey", "WaitKex", "WaitKexDhGexInit", "WaitKexInit", "WaitNewKeys"}
-Events == {"AuthenticationFailure", "AuthenticationSuccess", "AuthorizeAuthenticatedPacket", "AuthorizeAuthenticationPacket", "AuthorizeConnectionPacket", "AuthorizeExtInfo", "BeginAuthentication", "Connect", "Disconnect", "HostKeyVerified", "HostilePacketRejected", "OpenChannel", "ReceiveChannelFailure", "ReceiveChannelOpenConfirmation", "ReceiveChannelOpenFailure", "ReceiveChannelSuccess", "ReceiveDebug", "ReceiveGlobalRequest", "ReceiveIgnore", "ReceiveInitialNonStrictKexInit", "ReceiveInitialStrictKexInit", "ReceiveKex.DhGexGroup", "ReceiveKex.DhGexReply", "ReceiveKex.DhReply", "ReceiveKex.EcdhReply", "ReceiveNewKeys", "ReceiveNonKexPacket", "ReceiveRekeyKexInit", "ReceiveServiceAccept", "ReceiveUserauthBanner", "ReceiveUserauthInfoRequest", "ReceiveVersion", "RekeyStarted", "SendChannelRequest", "UnexpectedKexInit"}
+Events == {"AuthenticationFailure", "AuthenticationSuccess", "AuthorizeAuthenticatedPacket", "AuthorizeAuthenticationPacket", "AuthorizeConnectionPacket", "AuthorizeExtInfo", "BeginAuthentication", "Connect", "Disconnect", "HostKeyVerified", "HostilePacketRejected", "OpenChannel", "ReceiveChannelFailure", "ReceiveChannelOpenConfirmation", "ReceiveChannelOpenFailure", "ReceiveChannelSuccess", "ReceiveDebug", "ReceiveGlobalFailure", "ReceiveGlobalRequest", "ReceiveGlobalSuccess", "ReceiveIgnore", "ReceiveInitialNonStrictKexInit", "ReceiveInitialStrictKexInit", "ReceiveKex.DhGexGroup", "ReceiveKex.DhGexReply", "ReceiveKex.DhReply", "ReceiveKex.EcdhReply", "ReceiveNewKeys", "ReceiveNonKexPacket", "ReceiveRekeyKexInit", "ReceiveServiceAccept", "ReceiveUserauthBanner", "ReceiveUserauthInfoRequest", "ReceiveVersion", "RekeyStarted", "SendChannelRequest", "SendGlobalRequest", "UnexpectedKexInit"}
 Origins == {"Internal", "LocalCommand", "ParsedPacket", "Timer"}
-Effects == {"ActivateEncryption", "ActivateInboundProtection", "ActivateOutboundProtection", "AuthenticationFailure", "AuthenticationSuccess", "ClearNonKexBeforeInitialKexInit", "Debug", "Disconnect", "EnableStrictKex", "Ignore", "NegotiateNonStrictKex", "ReceiveChannelFailure", "ReceiveChannelOpenConfirmation", "ReceiveChannelOpenFailure", "ReceiveChannelSuccess", "ReceiveGlobalRequest", "ReceiveKexDhGexReply", "ReceiveKexDhReply", "ReceiveKexEcdhReply", "ReceiveKexInit", "ReceiveNewKeys", "ReceiveServiceAccept", "ReceiveUserauthBanner", "ReceiveUserauthInfoRequest", "ReceiveVersion", "RecordNonKexBeforeInitialKexInit", "RekeyComplete", "RekeyStarted", "ResetInboundSequence", "ResetOutboundSequence", "SendChannelOpen", "SendChannelRequest", "SendClientExtInfo", "SendKexDhGexInit", "SendKexExchangeInit", "SendKexInit", "SendNewKeys", "SendProtocolError", "SendServiceRequest", "SendUnimplemented", "SendUserauthRequest", "SendVersion", "StartAuthentication", "VerifyHostKeyPossession", "VerifyKexTranscript"}
-PacketClasses == {"ChannelOpenReply", "ChannelRequestReply", "ClientConnectionPacket", "ClientKexInit", "ClientServiceRequest", "ClientUserauthRequest", "ConnectionPacket", "Debug", "Disconnect", "ExtInfo", "GlobalRequest", "Ignore", "KexGexGroup", "KexInit", "KexReply", "NewKeys", "ServiceAccept", "Unknown", "UserauthBanner", "UserauthFailure", "UserauthMethodSpecific", "UserauthSuccess"}
+Effects == {"ActivateEncryption", "ActivateInboundProtection", "ActivateOutboundProtection", "AuthenticationFailure", "AuthenticationSuccess", "ClearNonKexBeforeInitialKexInit", "CompleteGlobalRequestFailure", "CompleteGlobalRequestSuccess", "Debug", "Disconnect", "EnableStrictKex", "Ignore", "NegotiateNonStrictKex", "ReceiveChannelFailure", "ReceiveChannelOpenConfirmation", "ReceiveChannelOpenFailure", "ReceiveChannelSuccess", "ReceiveGlobalRequest", "ReceiveKexDhGexReply", "ReceiveKexDhReply", "ReceiveKexEcdhReply", "ReceiveKexInit", "ReceiveNewKeys", "ReceiveServiceAccept", "ReceiveUserauthBanner", "ReceiveUserauthInfoRequest", "ReceiveVersion", "RecordNonKexBeforeInitialKexInit", "RegisterGlobalRequest", "RekeyComplete", "RekeyStarted", "ResetInboundSequence", "ResetOutboundSequence", "SendChannelOpen", "SendChannelRequest", "SendClientExtInfo", "SendGlobalRequest", "SendKexDhGexInit", "SendKexExchangeInit", "SendKexInit", "SendNewKeys", "SendProtocolError", "SendServiceRequest", "SendUnimplemented", "SendUserauthRequest", "SendVersion", "StartAuthentication", "VerifyHostKeyPossession", "VerifyKexTranscript"}
+PacketClasses == {"ChannelOpenReply", "ChannelRequestReply", "ClientConnectionPacket", "ClientKexInit", "ClientServiceRequest", "ClientUserauthRequest", "ConnectionPacket", "Debug", "Disconnect", "ExtInfo", "GlobalFailure", "GlobalRequest", "GlobalSuccess", "Ignore", "KexGexGroup", "KexInit", "KexReply", "NewKeys", "ServiceAccept", "Unknown", "UserauthBanner", "UserauthFailure", "UserauthMethodSpecific", "UserauthSuccess"}
 PacketDispositions == {"None", "Client", "Accepted", "Unimplemented", "Disconnected"}
 
 ChannelStates == {"BOTH_EOF", "CLOSED", "CLOSE_SENT", "LOCAL_EOF", "OPEN", "OPENING", "REMOTE_EOF", "Unallocated"}
@@ -828,6 +828,41 @@ RECEIVE_DEBUG ==
     /\ channels' = channels
     /\ channelEffects' = {}
 
+RECEIVE_GLOBAL_FAILURE ==
+    /\ state \in {"Authenticated"}
+    /\ (inboundPacket = "None"
+        \/ /\ inboundPacket \in {"GlobalFailure"}
+              /\ inboundTransportValid
+       )
+    /\ state' = state
+    /\ previousState' = state
+    /\ history' = history
+    /\ event' = "ReceiveGlobalFailure"
+    /\ origin' = "ParsedPacket"
+    /\ effects' = {"CompleteGlobalRequestFailure"}
+    /\ rekeying' = rekeying
+    /\ strictKex' = strictKex
+    /\ nonKexBeforeInitialKexInit' = nonKexBeforeInitialKexInit
+    /\ authenticationEstablished' = authenticationEstablished
+    /\ initialNewKeysActive' = initialNewKeysActive
+    /\ authRequestPending' = authRequestPending
+    /\ previousAuthRequestPending' = authRequestPending
+    /\ inboundPacket' = "None"
+    /\ lastInboundPacket' = inboundPacket
+    /\ inboundTranscriptMatches' = inboundTranscriptMatches
+    /\ inboundHostSignatureValid' = inboundHostSignatureValid
+    /\ inboundTransportValid' = inboundTransportValid
+    /\ hostKeyPossessionVerified' = hostKeyPossessionVerified
+    /\ transcriptVerified' = transcriptVerified
+    /\ transportKeysVerified' = transportKeysVerified
+    /\ lastPacketDisposition' = IF inboundPacket = "None" THEN "Client" ELSE "Accepted"
+    /\ previousChannels' = channels
+    /\ activeChannel' = 0
+    /\ channelEvent' = "None"
+    /\ channelOrigin' = "None"
+    /\ channels' = channels
+    /\ channelEffects' = {}
+
 RECEIVE_GLOBAL_REQUEST ==
     /\ state \in {"Authenticated"}
     /\ (inboundPacket = "None"
@@ -840,6 +875,41 @@ RECEIVE_GLOBAL_REQUEST ==
     /\ event' = "ReceiveGlobalRequest"
     /\ origin' = "ParsedPacket"
     /\ effects' = {"ReceiveGlobalRequest"}
+    /\ rekeying' = rekeying
+    /\ strictKex' = strictKex
+    /\ nonKexBeforeInitialKexInit' = nonKexBeforeInitialKexInit
+    /\ authenticationEstablished' = authenticationEstablished
+    /\ initialNewKeysActive' = initialNewKeysActive
+    /\ authRequestPending' = authRequestPending
+    /\ previousAuthRequestPending' = authRequestPending
+    /\ inboundPacket' = "None"
+    /\ lastInboundPacket' = inboundPacket
+    /\ inboundTranscriptMatches' = inboundTranscriptMatches
+    /\ inboundHostSignatureValid' = inboundHostSignatureValid
+    /\ inboundTransportValid' = inboundTransportValid
+    /\ hostKeyPossessionVerified' = hostKeyPossessionVerified
+    /\ transcriptVerified' = transcriptVerified
+    /\ transportKeysVerified' = transportKeysVerified
+    /\ lastPacketDisposition' = IF inboundPacket = "None" THEN "Client" ELSE "Accepted"
+    /\ previousChannels' = channels
+    /\ activeChannel' = 0
+    /\ channelEvent' = "None"
+    /\ channelOrigin' = "None"
+    /\ channels' = channels
+    /\ channelEffects' = {}
+
+RECEIVE_GLOBAL_SUCCESS ==
+    /\ state \in {"Authenticated"}
+    /\ (inboundPacket = "None"
+        \/ /\ inboundPacket \in {"GlobalSuccess"}
+              /\ inboundTransportValid
+       )
+    /\ state' = state
+    /\ previousState' = state
+    /\ history' = history
+    /\ event' = "ReceiveGlobalSuccess"
+    /\ origin' = "ParsedPacket"
+    /\ effects' = {"CompleteGlobalRequestSuccess"}
     /\ rekeying' = rekeying
     /\ strictKex' = strictKex
     /\ nonKexBeforeInitialKexInit' = nonKexBeforeInitialKexInit
@@ -1689,6 +1759,37 @@ SEND_CHANNEL_REQUEST ==
     /\ channels' = [channels EXCEPT ![activeChannel'] = ChannelTransitionTarget(channels[activeChannel'], "SendRequest")]
     /\ channelEffects' = ChannelEffectsFor(channels[activeChannel'], "SendRequest")
 
+SEND_GLOBAL_REQUEST ==
+    /\ state \in {"Authenticated"}
+    /\ state' = state
+    /\ previousState' = state
+    /\ history' = history
+    /\ event' = "SendGlobalRequest"
+    /\ origin' = "LocalCommand"
+    /\ effects' = {"RegisterGlobalRequest", "SendGlobalRequest"}
+    /\ rekeying' = rekeying
+    /\ strictKex' = strictKex
+    /\ nonKexBeforeInitialKexInit' = nonKexBeforeInitialKexInit
+    /\ authenticationEstablished' = authenticationEstablished
+    /\ initialNewKeysActive' = initialNewKeysActive
+    /\ authRequestPending' = authRequestPending
+    /\ previousAuthRequestPending' = authRequestPending
+    /\ inboundPacket' = inboundPacket
+    /\ lastInboundPacket' = lastInboundPacket
+    /\ inboundTranscriptMatches' = inboundTranscriptMatches
+    /\ inboundHostSignatureValid' = inboundHostSignatureValid
+    /\ inboundTransportValid' = inboundTransportValid
+    /\ hostKeyPossessionVerified' = hostKeyPossessionVerified
+    /\ transcriptVerified' = transcriptVerified
+    /\ transportKeysVerified' = transportKeysVerified
+    /\ lastPacketDisposition' = "Client"
+    /\ previousChannels' = channels
+    /\ activeChannel' = 0
+    /\ channelEvent' = "None"
+    /\ channelOrigin' = "None"
+    /\ channels' = channels
+    /\ channelEffects' = {}
+
 UNEXPECTED_KEX_INIT_WAIT_HOST_KEY ==
     /\ state \in {"WaitHostKey"}
     /\ (inboundPacket = "None"
@@ -1870,7 +1971,13 @@ PacketTransitionEnabled ==
        /\ inboundPacket \in {"Debug"}
        /\ (~initialNewKeysActive \/ inboundTransportValid)
     \/ /\ state \in {"Authenticated"}
+       /\ inboundPacket \in {"GlobalFailure"}
+       /\ inboundTransportValid
+    \/ /\ state \in {"Authenticated"}
        /\ inboundPacket \in {"GlobalRequest"}
+       /\ inboundTransportValid
+    \/ /\ state \in {"Authenticated"}
+       /\ inboundPacket \in {"GlobalSuccess"}
        /\ inboundTransportValid
     \/ /\ state \in {"Authenticated", "Authenticating", "AuthenticationReady", "Unconnected", "WaitHostKey", "WaitKex", "WaitKexDhGexInit", "WaitKexInit", "WaitNewKeys", "WaitService", "WaitVersion"}
        /\ inboundPacket \in {"Ignore"}
@@ -2016,7 +2123,9 @@ ClientNext ==
     \/ RECEIVE_CHANNEL_OPEN_FAILURE
     \/ RECEIVE_CHANNEL_SUCCESS
     \/ RECEIVE_DEBUG
+    \/ RECEIVE_GLOBAL_FAILURE
     \/ RECEIVE_GLOBAL_REQUEST
+    \/ RECEIVE_GLOBAL_SUCCESS
     \/ RECEIVE_IGNORE
     \/ RECEIVE_INITIAL_NEW_KEYS
     \/ RECEIVE_INITIAL_NON_STRICT_KEX_INIT
@@ -2041,6 +2150,7 @@ ClientNext ==
     \/ REKEY_STARTED
     \/ REPEAT_BEGIN_AUTHENTICATION
     \/ SEND_CHANNEL_REQUEST
+    \/ SEND_GLOBAL_REQUEST
     \/ UNEXPECTED_KEX_INIT_WAIT_HOST_KEY
     \/ UNEXPECTED_KEX_INIT_WAIT_KEX
     \/ UNEXPECTED_KEX_INIT_WAIT_KEX_DH_GEX_INIT

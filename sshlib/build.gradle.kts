@@ -420,10 +420,12 @@ tasks.named("check") {
 val verificationJava = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(17))
 }
-listOf("Reference", "Extended", "Progress", "Mutations", "Traces").forEach { profile ->
+listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamples").forEach { profile ->
     val task = tasks.register<Exec>("checkTla$profile") {
         group = "verification"
         description = "Runs isolated SSH TLC $profile checks"
+        val runtime = sourceSets.test.get().runtimeClasspath
+        if (profile == "Counterexamples") dependsOn(tasks.testClasses)
         doFirst {
             commandLine(
                 "python3",
@@ -432,6 +434,7 @@ listOf("Reference", "Extended", "Progress", "Mutations", "Traces").forEach { pro
                 verificationJava.get().executablePath.asFile.absolutePath,
                 file(requireNotNull(tla2toolsJar.orNull) { "Set TLA2TOOLS_JAR" }).absolutePath,
             )
+            if (profile == "Counterexamples") args(runtime.asPath)
         }
     }
     if (profile != "Extended") tasks.named("checkTla") { dependsOn(task) }

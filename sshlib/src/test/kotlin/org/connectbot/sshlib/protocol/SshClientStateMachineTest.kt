@@ -323,6 +323,26 @@ class SshClientStateMachineTest {
     }
 
     @Test
+    fun `reply bearing global requests and outcomes require authenticated state`() = runTest {
+        val callbacks = RecordingCallbacks()
+        val machine = authenticationReadyMachine(callbacks)
+        val reply = CompletableDeferred<ByteArray?>()
+        assertFalse(machine.sendGlobalRequest(byteArrayOf(), reply))
+        assertFalse(machine.receiveGlobalSuccess(byteArrayOf()))
+        assertFalse(machine.receiveGlobalFailure())
+        assertTrue(machine.beginAuthentication())
+        assertTrue(machine.authenticationSuccess())
+        callbacks.actions.clear()
+        assertTrue(machine.sendGlobalRequest(byteArrayOf(), reply))
+        assertTrue(machine.receiveGlobalSuccess(byteArrayOf()))
+        assertTrue(machine.receiveGlobalFailure())
+        assertEquals(listOf("sendGlobalRequest", "completeGlobalRequestSuccess", "completeGlobalRequestFailure"), callbacks.actions)
+        assertTrue(machine.requestRekey())
+        assertFalse(machine.sendGlobalRequest(byteArrayOf(), reply))
+        assertFalse(machine.receiveGlobalFailure())
+    }
+
+    @Test
     fun `raw KStateMachine and event hierarchy are private`() {
         val machineField = SshClientStateMachine::class.java.getDeclaredField("stateMachine")
         assertTrue(Modifier.isPrivate(machineField.modifiers))
@@ -470,6 +490,15 @@ class SshClientStateMachineTest {
         }
         override fun receiveChannelFailure(recipientChannel: Int) {
             actions += "receiveChannelFailure"
+        }
+        override suspend fun sendGlobalRequest(payload: ByteArray, reply: CompletableDeferred<ByteArray?>) {
+            actions += "sendGlobalRequest"
+        }
+        override suspend fun completeGlobalRequestSuccess(payload: ByteArray) {
+            actions += "completeGlobalRequestSuccess"
+        }
+        override suspend fun completeGlobalRequestFailure() {
+            actions += "completeGlobalRequestFailure"
         }
         override suspend fun receiveGlobalRequest(msg: SshMsgGlobalRequest) {
             actions += "receiveGlobalRequest"

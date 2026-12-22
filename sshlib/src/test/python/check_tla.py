@@ -1,4 +1,5 @@
 """Run isolated TLC profiles and check the actual reason for every negative result."""
+import json
 import re
 import shutil
 import subprocess
@@ -11,11 +12,11 @@ ROOT = Path("build/tla")
 CLIENT = "SshClientStateMachine"
 BASE = (SOURCE / (CLIENT + ".cfg")).read_text()
 profile, java, jar, *classpath = sys.argv[1:]
-if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces", "Implementation"}:
+if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces", "Implementation", "Counterexamples"}:
     raise ValueError(f"Unknown profile {profile}")
 
 
-def check(name, module, config, *, expected=None, files=None, event_index=None):
+def check(name, module, config, *, expected=None, files=None, event_index=None, dump=False):
     work = ROOT / profile / name
     work.mkdir(parents=True, exist_ok=True)
     for source in SOURCE.glob("*.tla"):
@@ -25,6 +26,9 @@ def check(name, module, config, *, expected=None, files=None, event_index=None):
     (work / "check.cfg").write_text(config)
     command = [java, "-Xmx2g", "-XX:+UseParallelGC", "-cp", str(Path(jar).resolve()),
                "tlc2.TLC", "-workers", "1", "-config", "check.cfg", module]
+    if dump:
+        (work / "trace.json").unlink(missing_ok=True)
+        command[-1:-1] = ["-dumpTrace", "json", "trace.json"]
     print("Checking", name, flush=True)
     run = subprocess.run(command, cwd=work, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, timeout=1500)
@@ -55,6 +59,47 @@ def check(name, module, config, *, expected=None, files=None, event_index=None):
     return out
 
 
+def counterexample(scenario):
+    config = f"""INIT Start
+NEXT Attempt
+CONSTANT Capacity = 2
+CONSTANT StallReply = FALSE
+CONSTANT AllowFailure = TRUE
+CONSTANT Scenario = "{scenario}"
+INVARIANT Safety
+INVARIANT EveryInputAccepted
+CHECK_DEADLOCK FALSE
+"""
+    check(scenario, "SshRequestInputs", config, expected="EveryInputAccepted", dump=True)
+    work = ROOT / profile / scenario
+    states = json.loads((work / "trace.json").read_text())["counterexample"]["state"]
+    if len(states) < 2 or states[0][1]["input"] != "Init":
+        raise ValueError(f"{scenario}: missing initial state or attempt")
+    # Use the model's replied IDs, never infer the recipient from submission order.
+    results = {}
+    steps = []
+    for step, (_, state) in enumerate(states[1:], start=1):
+        op = state["input"]
+        if state["rejected"] != (step == len(states) - 1):
+            raise ValueError(f"{scenario}: expected exactly one terminal rejection")
+        if not state["rejected"] and op in ("Success", "Failure"):
+            results[state["replied"][-1]] = op + str(step) if op == "Success" else op
+        slots = []
+        for i in state["issued"]:
+            if i in state["waiting"]:
+                slots.append("Pending")
+            elif i in state["replied"]:
+                slots.append(results[i])
+            elif state["closed"] and i in state["done"]:
+                slots.append("Closed")
+            else:
+                raise ValueError(f"{scenario}: unknown state for request {i} at step {step}")
+        steps.append(" ".join([op, "reject" if state["rejected"] else "accept", *slots]))
+    path = work / "request.steps"
+    path.write_text("\n".join(steps) + "\n")
+    return path
+
+
 def reference(size):
     check(f"reference-{size}", CLIENT, BASE.replace("VIEW ModelView", "")
           .replace("MaxChannels = 2", f"MaxChannels = {size}"))
@@ -79,6 +124,8 @@ CHECK_DEADLOCK FALSE
 
 def mutations():
     ssh = generated_mutations(CLIENT, [
+        ("inverted-global", '{"CompleteGlobalRequestSuccess"}', '{"CompleteGlobalRequestFailure"}',
+         "GlobalRequestEffects", "RECEIVE_GLOBAL_SUCCESS"),
         ("invalid-effect", "channelEffects' = {}\n    /\\ previousState' = state",
          "channelEffects' = {\"SEND_DATA\"}\n    /\\ previousState' = state", "NoInvalidChannelSideEffects"),
         ("pre-auth-open", r"\/ isAuthenticated)", r"\/ TRUE)", "NoChannelsBeforeAuthentication"),
@@ -316,7 +363,14 @@ def lifecycle_controls(events):
     replay("lifecycle", swapped(events, "Data"), "-packet-id", "ValidEvent", event_index=first + 1)
 
 
-if profile == "Implementation":
+if profile == "Counterexamples":
+    scenarios = ("unsolicited", "duplicate", "cancelled", "late", "closed", "double-close")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        paths = list(pool.map(counterexample, scenarios))
+    subprocess.run([java, "-cp", classpath[0], "org.connectbot.sshlib.client.GlobalRequestReplay",
+                    *paths], check=True, timeout=60)
+
+elif profile == "Implementation":
     from kotlin_refinement import recordings
 
     for case in recordings(ROOT / profile, java, *classpath):

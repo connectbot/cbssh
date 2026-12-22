@@ -14,7 +14,11 @@ FAULTS = {
         "gate-bypass": ("CanStep", "Select"),
     },
     "blocked": {},
-    "requests": {"lifo": ("CanStep", "Reply")},
+    "requests": {
+        "lifo": ("CanStep", "Success"),
+        "deny-success": ("StateMatches", "Success"),
+        "accept-failure": ("StateMatches", "Failure"),
+    },
     "disconnect": {"drop-cancelled": ("StateMatches", "Cancel")},
 }
 
@@ -37,19 +41,27 @@ def compile_probes(work, java, compiler, runtime, main_classes):
                      'fault("gate-bypass") || keyExchanges == 0 || allowedDuringKex(it.type)')
     writer += '\ninternal fun fault(name: String) = System.getProperty("ssh.fault") == name\n'
     connection = (CLIENT / "SshConnection.kt").read_text()
-    connection = replace(connection, "pendingGlobalRequests.removeFirstOrNull()?.also",
-                         '(if (fault("lifo")) pendingGlobalRequests.removeLastOrNull() '
-                         'else pendingGlobalRequests.removeFirstOrNull())?.also', 2)
+    globals_source = (CLIENT / "GlobalRequestStateMachine.kt").read_text()
+    globals_source = replace(globals_source, "val request = pending.removeFirst()",
+                             'val request = if (fault("lifo")) pending.removeLast() else pending.removeFirst()')
+    globals_source = replace(globals_source, "request.complete(result)", """request.complete(when {
+            fault("deny-success") -> null
+            fault("accept-failure") -> result ?: byteArrayOf()
+            else -> result
+        })""")
+    globals_source = replace(globals_source, "    private fun completeHead(",
+                             "    fun drop(request: CompletableDeferred<ByteArray?>) { pending.remove(request) }\n"
+                             "    private fun completeHead(")
     cancel = "if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.cancelled(deferred)"
-    connection = replace(connection, cancel, 'if (fault("drop-cancelled")) pendingGlobalRequests.remove(deferred)\n'
+    connection = replace(connection, cancel, 'if (fault("drop-cancelled")) globalRequests.drop(deferred)\n'
                          '            ' + cancel)
 
     work.mkdir(parents=True, exist_ok=True)
     classes = work / "classes"
     if classes.exists():
         shutil.rmtree(classes)
-    sources = [work / "PacketWriter.kt", work / "SshConnection.kt"]
-    for path, contents in zip(sources, (writer, connection)):
+    sources = [work / "PacketWriter.kt", work / "SshConnection.kt", work / "GlobalRequestStateMachine.kt"]
+    for path, contents in zip(sources, (writer, connection, globals_source)):
         path.write_text(contents)
     # Preserve the module name used for internal Kotlin method mangling.
     metadata, = (Path(main_classes) / "META-INF").glob("*.kotlin_module")
