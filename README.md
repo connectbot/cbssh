@@ -339,6 +339,7 @@ Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 - [Changelog](CHANGELOG.md)
 - [Supported algorithms](docs/ALGORITHMS.md)
 - [Security Key authentication](docs/SK_AUTH.md)
+- [TLA+ proof strategy and coverage](sshlib/src/test/resources/tla/PROOF_STRATEGY.md)
 - [Integration testing](docs/agents/testing.md)
 
 ## License

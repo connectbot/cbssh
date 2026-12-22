@@ -42,6 +42,17 @@ Implements SSH client connection lifecycle using KStateMachine.
 - **Internal Visibility**: The state machine and its `SshClientCallbacks` are `internal`.
 - **Refactored SshConnection**: `SshConnection` no longer implements `SshClientCallbacks` publicly. It uses a private inner object to handle state machine callbacks, ensuring protocol-level types (like `IdBanner` or `SshMsgKexinit`) do not leak into the public API.
 
+### Global requests
+
+For a client global request with `want_reply`, use `SshConnection.requestGlobalReply`.
+The authenticated send transition registers a slot in `GlobalRequestStateMachine`
+and enqueues the packet under the same protocol owner. Host-key proofs and port
+forwarding share this FIFO. A cancelled caller leaves its slot in place.
+`ReceiveGlobalSuccess` preserves the reply payload, including an empty one.
+`ReceiveGlobalFailure` returns null. A reply with no outstanding slot is a
+protocol violation. The packet loop fails outstanding requests on teardown.
+No-reply requests and inbound server requests do not allocate slots.
+
 ## Kaitai Struct Usage
 
 Generated classes are in package `org.connectbot.sshlib.protocol`.

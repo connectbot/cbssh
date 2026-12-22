@@ -1,0 +1,255 @@
+# What cbssh must establish with TLA+
+
+The goal is to show that the SSH client takes only permitted protocol steps,
+produces the right observable effects, and finishes admitted work under stated
+conditions. A change that preserves the names of the states can still lose a
+reply, deliver data to a sibling channel, or acknowledge an unwritten packet.
+Those outcomes are part of the specification.
+
+This is the requirements register for the models. The [verification guide](README.md)
+maps requirements to Kotlin classes, commands, fixtures and negative controls.
+Use both when changing a transition, callback, packet handler, queue or observer.
+
+**Scope of a green run.** TLC checks reachable behaviors of configured finite
+models, subject to their projections, action constraints and fairness assumptions.
+Replay compares selected Kotlin executions with those models in both directions.
+There is no general refinement proof for the JVM implementation, no proof for
+arbitrary bounds and no end-to-end proof of SSH security. The library models
+a client. Peer behavior, transport outcomes and verification results are inputs.
+
+## How to establish a claim
+
+1. **Specify the external rule.** Identify the protocol section or library
+   contract. State the precondition, allowed input, required effect, forbidden
+   effects, and what must remain unchanged. Specify the rejection path too.
+   Keep expected behavior independent of the code under test. For example,
+   derive the next global recipient from submission order, never from the
+   queue entry the implementation removed.
+2. **Explore the abstract state space.** Start with initial states and consider
+   every modeled next step. An invariant must hold initially and after every
+   reachable step. Check both directions of safety rules where applicable.
+   “Only CLOSE can close a stream” would miss a CLOSE that does nothing.
+   Use temporal properties for persistence and conditional progress.
+3. **Establish reachability and sensitivity.** Show a successful execution
+   reaching the interesting condition. Introduce a fault that should violate
+   the claim and demand the intended counterexample. An implication can pass
+   because its premise never occurs. A mutant can also make a previously
+   unreachable premise reachable, so it cannot replace a positive witness.
+4. **Connect the model to execution.** Identify the Kotlin operation and
+   the point when its effect becomes observable. Compare independently observed
+   inputs, state and outcomes. Exercise disabled inputs against Kotlin where
+   possible. A shared declaration establishes correspondence of the description
+   only. It cannot establish that the callback ran or did the right work.
+5. **Record residual risk.** Name the bounds, omitted behavior, environmental
+   assumptions and evidence still needed. Keep an obligation open if its only
+   evidence is a guard that assumes the desired result.
+
+## Obligations by protocol boundary
+
+The names below refer to executable checks. The linked configurations determine
+which checks run together. Some obligations span several models. A row describes
+the part checked at that boundary. The [open obligations](#open-obligations)
+describe what would justify a stronger claim.
+
+### Transport, authentication and rekey
+
+The [SSH lifecycle specification](SshClientStateMachine.tla) checks the
+[generated transitions](SshClientStateMachineGenerated.tla) using the
+[baseline configuration](SshClientStateMachine.cfg). The requirements come
+from [SSH transport](https://www.rfc-editor.org/rfc/rfc4253.html#section-7),
+[user authentication](https://www.rfc-editor.org/rfc/rfc4252.html#section-5),
+the strict KEX extension and the client's lifecycle contract.
+
+| Obligation | Checks |
+|---|---|
+| Keep states, events, effects and channel slots in their declared domains. | `TypeOK` |
+| Sequence KEXINIT, the algorithm-specific exchange including group exchange, host verification, outbound NEWKEYS and inbound NEWKEYS. An unexpected KEXINIT during the exchange must cause a protocol error and disconnect. | `KexEventsAreStrictlySequenced`, `UnexpectedKexInitIsFatal` |
+| Remember traffic preceding initial KEXINIT until negotiation resolves. Check the strict rejection path, clear history on acceptance, reject non-KEX traffic during strict initial exchange and reset the corresponding sequence number on each protection switch. | `StrictKexInitMustBeFirst`, `AcceptedInitialKexPacketOrderClearsHistory`, `StrictInitialKexRejectsNonKexPackets`, `StrictKexProtectionSwitchesResetSequenceNumbers` |
+| Require initial key activation before starting authentication. Allow one outstanding authentication request and clear its pending flag on the modeled responses. Accept authentication packets and success in the appropriate phase. | `UserAuthenticationRequiresInitialNewKeys`, `AuthenticationRequestIsGuarded`, `AuthenticationRequestResponseClearsPending`, `AuthenticationPacketIsGuarded`, `AuthenticationSuccessIsGuarded` |
+| Restrict authenticated events and effects to their permitted phase. Keep the established-authentication fact across rekey. Do not allocate channels before authentication. | `AuthenticatedEventsAreGuarded`, `NoAuthenticatedEffectsBeforeAuthentication`, `AuthenticationStateIsMonotonic`, `NoChannelsBeforeAuthentication` |
+| Save and restore the correct state across rekey. Preserve channel state and eligibility for local channel operations. Suppress higher-layer send effects during KEX. Check actual writer gating separately. | `RekeyStartIsWellFormed`, `RekeyingHasSavedPostAuthenticationState`, `RekeyCompletionIsWellFormed`, `RekeyTransitionsPreserveChannels`, `AuthenticatedRekeyChannelGuardsRemainEnabled`, `NoHigherLayerPacketsSentDuringKex` |
+| Once established, authentication and strict KEX stay established. A disconnected connection never resumes. These temporal safety properties make no promise that a session reaches those states. | `AuthenticationNeverDowngrades`, `StrictKexIsSticky`, `DisconnectedIsTerminal` |
+
+### Untrusted input and trust assumptions
+
+The [on-path](SshClientStateMachineOnPath.cfg) and
+[hostile-peer](SshClientStateMachineHostilePeer.cfg) profiles enable hostile
+packet injection. Both use one channel slot and exclude channel actions via
+`HostileSecurityActionConstraint`. They check a subset of the baseline rules.
+In the on-path profile the injector cannot supply a valid host signature or
+valid protected transport. In the hostile-peer profile it can supply valid
+signatures and, once transport keys are verified, valid protected traffic.
+A peer that can authenticate can still send the wrong message for the phase.
+
+| Obligation | Checks |
+|---|---|
+| An accepted injected KEX reply requires signature and transcript validity. Accept NEWKEYS only with the modeled verification facts. Require verified transport throughout an authenticated live connection. | `HostileKexReplyRequiresPossessionProof`, `NewKeysRequiresVerifiedTranscript`, `AuthenticationRequiresVerifiedTransport` |
+| Check transport validity for covered protected packets. Never accept modeled client-only messages as server messages. Rejection must have the specified unimplemented or disconnect disposition. | `ProtectedHostilePacketsRequireTransportAuthentication`, `HostileClientRolePacketsNeverAdvance`, `RejectedHostilePacketsDoNotEstablishSecurity` |
+
+The [unsafe verification control](SshClientStateMachineUnsafeProof.cfg)
+must violate `HostileKexReplyRequiresPossessionProof`. The model treats
+signature, transcript and transport validity as facts. It does not compute
+keys, validate trust-store decisions, or establish secrecy or authenticity
+of the underlying cryptography.
+
+The separate [Terrapin model](SshTerrapin.tla) checks the server-to-client
+initial exchange with one possible injected IGNORE, an EXT_INFO packet and a
+service acceptance. Sequence values range from 0 to 2. The
+[strict profile](SshTerrapinStrict.cfg) requires `TypeOK`, `StrictInjectionAborts`
+and `NoTerrapin`. The [non-strict profile](SshTerrapinNonStrict.cfg) must
+violate `NoTerrapin`. This comparison is specific to the modeled prefix.
+
+### Channels and requests
+
+Use [RFC 4254](https://www.rfc-editor.org/rfc/rfc4254.html#section-4) and
+[handwritten direction and ordering rules](SshProtocolRequirements.tla).
+Separate the decision to deliver or send from the execution of that effect.
+
+| Obligation | Checks |
+|---|---|
+| Channel effects require a permitted operation on the target. Check send and receive directions independently, including half-closed states. Preserve siblings. | `NoInvalidChannelSideEffects`, `IndependentChannelRules`, `ChannelIsolation` |
+| Close inbound streams on the relevant EOF or CLOSE and only on termination. Late EOF after local CLOSE must leave state and effects unchanged. | `InboundStreamsCloseOnlyOnTermination`, `InboundTerminationClosesStreams` |
+| Preserve channels across global operations except for disconnect, which closes every allocated channel and leaves unused slots unallocated. | `GlobalOperationsPreserveChannels`, `GlobalChannelMutationIsDisconnectCascade`, `DisconnectedClosesChannels` |
+| A delivered incoming channel request with want_reply requires a reply effect. Requests without it must be silent. | `ChannelRequestsWithReplyAreAnswered`, `ChannelRequestsWithoutReplyAreSilent` |
+| Register and send a reply-bearing global request together at the effect boundary. Distinguish success and failure and forbid unrelated events from producing those effects. | `GlobalRequestEffects` |
+
+**Global replies provide a worked example of the evidence chain.** SSH global
+replies carry no request ID. For requests A then B, cancellation of A's caller
+must leave A at the head. A failure followed by success must resolve A with
+a refusal and B with the successful payload. A third reply must be rejected.
+
+- [SshRequests](SshRequests.tla) records issued and replied IDs separately.
+  `Safety` requires replies to form an issued prefix and the open queue to
+  be the remaining suffix. Shutdown clears waiters. Channel requests use
+  separate IDs and do not enter this FIFO.
+- [Request refinement](SshRequestsRefinement.tla) compares registration,
+  attempted transmission, cancellation, observed reply IDs and actual deferred
+  outcomes. The inbound message determines the expected result. Empty success,
+  refusal and exceptional shutdown are distinct. A cancelled caller can stop
+  waiting while its independent deferred remains pending.
+- [Negative input generation](SshRequestInputs.tla) asks TLC for a legal prefix
+  and one disabled operation. Only the test assertion `EveryInputAccepted`
+  should fail. Kotlin must accept the prefix, reject that operation and preserve
+  observable outcomes. The replay drives the queue component directly.
+  Connection tests cover dispatch, pending requests across rekey and the real
+  128-slot limit. Running out of model IDs must never count as a Kotlin rejection.
+
+### Writer and progress
+
+[Writer safety](SshWriter.tla) requires that wire traffic obey the exchange
+gate, successful receipts follow modeled writes, success and failure sets
+are disjoint, shutdown clears queued and active work, and NEWKEYS follows
+KEXINIT and releases the gate on settlement. The local admission gate and
+the wire interval are distinct. Selection, a transport call, its successful
+return and receipt completion are separate observations. Transport return
+does not imply peer receipt.
+
+| Model | Required `Progress` | Weak fairness assumptions |
+|---|---|---|
+| Writer | Each admitted ID eventually settles or fails. A raised gate eventually sees inbound keys or closure and eventually clears or closes. | `Worker` as a group, admission of NEWKEYS, peer keys and each reserved item's enqueue. There is no fairness requirement to admit every ordinary caller. |
+| Requests | Each waiting ID eventually enters the done set, including outstanding slots whose callers cancelled. | Each continuously enabled `Reply(i)` eventually runs. Shutdown can also finish requests. |
+
+Weak fairness applies to continuously enabled actions. These claims assume
+finite worklists, eventual worker service including transport return, and the
+specified peer cooperation. They give no latency bound. Run both models with
+shutdown allowed and forbidden. With shutdown forbidden, stalling the worker
+or replies must violate `Progress`. Falsifying `NoDrain` separately demonstrates
+one successful all-work path. A witness is existential. The progress property
+covers all fair behaviors within the model. The lifecycle configurations
+disable deadlock checking, so passing their invariants cannot establish progress.
+
+### SFTP v3
+
+The [SFTP specification](SftpClientStateMachine.tla) checks the
+[generated model](SftpClientStateMachineGenerated.tla) with
+[two handles and two request IDs](SftpClientStateMachine.cfg).
+Use the [v3 draft](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02)
+for packet semantics.
+
+| Obligation | Checks |
+|---|---|
+| Keep variables in range, leave handles unallocated until initialization and release handles on session closure. | `TypeOK`, `NoOperationsBeforeInitialization`, `ClosedSessionClosesHandles` |
+| Guard file and directory operations by handle state. Promote exactly the mapped pending handle on a handle response and preserve siblings. Capture the target before clearing the mapping. | `HandleTypeOKAndOperationsGuarded`, `HandlePromotionSafety`, `HandleIsolation` |
+| Match each covered response type against the prior pending request. Clear that request and preserve other in-flight requests. | `ResponseSemanticMatching`, `RequestCorrelationAndNonInterference` |
+
+## What justifies trusting a run
+
+### Bounds and reductions
+
+- The SSH baseline uses two channels so a targeted operation can corrupt a
+  sibling. The reference check removes `VIEW ModelView` with one channel.
+  The extended job repeats the unreduced check with two. A one-channel result
+  alone cannot establish isolation. The hostile profiles are separate runs.
+- The writer uses two ordinary IDs, two reserved control IDs, batches of at
+  most two and one rekey. Requests use two global IDs and one request on each
+  of two channels. Extended checks increase ordinary and global IDs to three.
+  These IDs are single-use. No cutoff theorem extends the results to larger
+  queues or infinite replenishment.
+- A view merges states during exploration. Equal views must preserve the truth
+  of the checked predicates and allow equivalent future behavior, including
+  relevant fairness and temporal observations. Inspect every new variable
+  read by a guard, next-state update, constraint or property. Keep the value,
+  preserve the necessary observation, or remove the reduction. Comparing
+  projected and full runs and killing the same mutations provides evidence
+  for the reduction. It does not prove that the view is sound in general.
+
+### Correspondence and failure criteria
+
+| Evidence | Required result | What could still escape |
+|---|---|---|
+| Kotlin declaration and generator tests | Regenerated SSH and SFTP modules match checked-in text. Review changes to guards, actions and effect sets alongside the Kotlin definitions. | A shared bug in the declaration and generator, missing callbacks or wrong effect order. |
+| [Event replay](SshTraceReplay.tla) | `ValidEvent` checks each observed step and its history. `Complete` checks terminal obligations for the scenario. Include packet identity, recipient, accepted enqueue, write attempt, return and receipt where relevant. | Unrecorded schedules, payload corruption, or failure after an application queue accepts data. |
+| [Writer](SshWriterRefinement.tla) and [request](SshRequestsRefinement.tla) snapshots | `CanStep` checks enabledness and final outcomes. `StateMatches` compares actual post-state. Check `Safety` too. A blocked model must not silently truncate the recording. | Unobserved intermediate states, other interleavings or behavior changed by instrumentation. |
+| Generated negative inputs | Find the requested test-only violation and replay every step against ordinary Kotlin classes. Compare outcomes after each step and probe for hidden state changes after rejection. | Disabled inputs outside the selected scenarios and higher-level dispatch behavior. |
+| Fault injection | The unmodified case must pass. The defective case must fail the named property, at the expected operation or event index where specified. | Defects unlike the seeded faults and properties missing from the register. |
+
+The [runner](../../python/check_tla.py) checks negative-control coverage for
+baseline SSH and SFTP invariants except structural `TypeOK`. It checks generated
+mutants with and without projection. UnsafeProof is a separate control.
+The three hostile mutants restrict packet classes for shorter witnesses.
+Temporal properties, progress, traces and refinement need separate review.
+The [Kotlin fault runner](../../python/kotlin_refinement.py) builds private
+instrumented copies for snapshot checks. Keep probe construction within the
+compile-time verification guards. Never ship the verification copies.
+
+A parser or compiler error, timeout, missing trace, wrong invariant, or
+unexpectedly surviving mutant is a failed verification run. When diagnosing
+a failure, preserve the configuration and first divergent step. Compare
+the pre-state, input, enabled guard, predicted effect and observed post-state.
+Determine whether the implementation, specification, observation or environment
+is wrong against the external rule. Add a regression witness before weakening
+any expectation. See the [run guide](README.md) for commands and artifacts.
+
+## Open obligations
+
+These are gaps in the evidence. They do not assert that the implementation
+is defective. Keep them visible when describing coverage.
+
+| Question still open | Evidence needed to close it |
+|---|---|
+| Can every important premise actually occur? | Add positive witnesses for each critical branch, including strict negotiation after earlier traffic, each verification path, rekey restoration and rejection. Check the converse of conditional assertions. For example, `StrictKexInitMustBeFirst` describes a disconnect when one occurs. By itself it cannot force a disconnect after earlier traffic. |
+| Do the separate connection, writer, request and channel rules hold together? | Check a shared execution across registration, rekey, buffered dispatch, cancellation and shutdown. Include write failure between registration and transmission. Require each admitted operation to have exactly one terminal outcome and all resources to be reclaimed. |
+| Does channel flow control preserve bytes and credit? | Model data sizes, window adjustments, bounded buffering, concurrent channels and identifier reuse. Check conservation, no overflow, no duplicate delivery and isolation for session, forwarding and agent paths. |
+| Does Kotlin implement all modeled transitions and rejections? | Expand generated input replay beyond global requests. Check both allowed and refused operations at connection, channel and SFTP boundaries, including outstanding IDs, wrong responses and cleanup. Compare state and outputs across alternative coroutine schedules. |
+| Does progress survive sustained load? | Model replenishment, nested or repeated rekeys and receiver backpressure. Specify the worker and peer guarantees needed to rule out starvation. Check a fair execution that makes progress and a deliberately stalled control. |
+| Are trust inputs and byte-level observations faithful? | Independently test parsing, negotiated algorithms, transcript construction, host trust decisions, key activation and packet protection at their real boundaries. Keep cryptographic correctness and interoperability evidence separate from the lifecycle result. |
+
+## Change review checklist
+
+- [ ] State the requirement and source, permitted and rejected cases, unchanged
+      siblings, terminal outcomes and any fairness assumptions.
+- [ ] Update the Kotlin declarations and regenerate with
+      `./gradlew :sshlib:generateTla` if applicable. Review the generated diff.
+      Maintain handwritten rules independently.
+- [ ] Register each property in every relevant profile. Review the input
+      alphabet, bounds, action constraints and view. Explain exclusions.
+- [ ] Show a reachable positive case and a fault that fails for the intended
+      reason. Include cancellation, failure and shutdown where applicable.
+- [ ] Connect the claim to an observable Kotlin effect or document the gap.
+      Add a replay, snapshot comparison or direct Kotlin test as appropriate.
+- [ ] Update this register and the [coverage matrix](README.md#verification-coverage-matrix).
+      Record any remaining assumptions and what would discharge them.
+- [ ] Run relevant Kotlin tests and `:sshlib:checkTla`. Run
+      `:sshlib:checkTlaExtended` for the larger bounds and overlapping rekey
+      scenario. The [CI workflow](../../../../../.github/workflows/ci.yml)
+      runs the main suite on Java 17 and the extended job on PRs and schedule.
