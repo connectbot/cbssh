@@ -149,6 +149,8 @@ jobs:
           path: |
             sshlib/build/tla/**/result.log
             sshlib/build/tla/Implementation/*.steps
+            sshlib/build/tla/Counterexamples/*/trace.json
+            sshlib/build/tla/Counterexamples/*/request.steps
             sshlib/build/tla/recordings/*.trace
           retention-days: 7
 

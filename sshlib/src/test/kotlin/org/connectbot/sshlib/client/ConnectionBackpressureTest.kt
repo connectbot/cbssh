@@ -479,6 +479,36 @@ class ConnectionBackpressureTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `unsolicited global response closes the connection`(success: Boolean) = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            runCurrent()
+            if (success) server.sendRequestSuccess() else server.sendRequestFailure()
+            withTimeout(1_000) {
+                transport.closed.await()
+                assertTrue(assertNotNull(disconnected.await()).message.orEmpty().contains("no pending global request"))
+            }
+        }
+    }
+
+    @Test
+    fun `global reply slots survive rekey in request order`() = runTest {
+        fixture { connection, server, _ ->
+            val first = backgroundScope.async { connection.sendTcpipForwardRequest("localhost", 2222) }
+            server.awaitGlobalRequest()
+            server.initiateRekey()
+            withTimeout(5_000) { server.rekeyCount.first { it == 1 } }
+            val second = backgroundScope.async { connection.sendTcpipForwardRequest("localhost", 2223) }
+            server.awaitGlobalRequest()
+            server.sendRequestFailure()
+            server.sendRequestSuccess()
+            assertNull(first.await())
+            assertEquals(2223, second.await())
+        }
+    }
+
     @Test
     fun `trace lifecycle with independent channels and late EOF`() = runTest {
         fixture(traceName = "lifecycle") { connection, server, _ ->
@@ -509,8 +539,8 @@ class ConnectionBackpressureTest {
         }
     }
 
-    // Both replies have the same outcome. Only the observer can tell which
-    // deferred was actually completed by the first reply.
+    // Exercise both outcomes. Empty success and failure must remain distinct,
+    // even for a caller that already stopped waiting.
     internal fun exerciseGlobals(observer: SshProtocolTraceSink, disconnect: Boolean) = runTest {
         fixture { connection, server, _ ->
             connection.protocolTrace = observer
@@ -522,7 +552,7 @@ class ConnectionBackpressureTest {
             if (disconnect) {
                 connection.close()
             } else {
-                server.sendRequestFailure()
+                server.sendRequestSuccess()
                 server.sendRequestFailure()
                 runCurrent()
             }

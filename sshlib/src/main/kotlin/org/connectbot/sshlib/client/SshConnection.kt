@@ -344,6 +344,7 @@ class SshConnection(
         set(value) {
             packetIO.trace = value
             outboundPacketController.trace = value
+            globalRequests.trace = value
         }
 
     private val callbacks = object : SshClientCallbacks {
@@ -383,6 +384,20 @@ class SshConnection(
         override suspend fun sendChannelRequest(recipientChannel: Int, requestType: String, wantReply: Boolean, message: SshMsgChannelRequest) = this@SshConnection.sendChannelRequest(recipientChannel, requestType, wantReply, message)
         override fun receiveChannelSuccess(recipientChannel: Int) = this@SshConnection.receiveChannelSuccess(recipientChannel)
         override fun receiveChannelFailure(recipientChannel: Int) = this@SshConnection.receiveChannelFailure(recipientChannel)
+        override suspend fun sendGlobalRequest(payload: ByteArray, reply: CompletableDeferred<ByteArray?>) {
+            check(globalRequests.register(reply, payload)) { "Cannot register global request" }
+            writePacket(SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(), payload)
+        }
+        override suspend fun completeGlobalRequestSuccess(payload: ByteArray) {
+            if (!globalRequests.success(payload)) {
+                throw ProtocolViolationException("Received SSH_MSG_REQUEST_SUCCESS with no pending global request")
+            }
+        }
+        override suspend fun completeGlobalRequestFailure() {
+            if (!globalRequests.failure()) {
+                throw ProtocolViolationException("Received SSH_MSG_REQUEST_FAILURE with no pending global request")
+            }
+        }
         override suspend fun receiveGlobalRequest(msg: SshMsgGlobalRequest) = this@SshConnection.receiveGlobalRequest(msg)
         override fun debug(msg: SshMsgDebug) = this@SshConnection.debug(msg)
         override fun ignore() = this@SshConnection.ignore()
@@ -506,7 +521,7 @@ class SshConnection(
     // Pending async operations - completed by callbacks
     private val pendingAuth = PendingValue<PublicAuthResult>()
     private val pendingChannelRequests = HashMap<Int, CompletableDeferred<Boolean>>()
-    private val pendingGlobalRequests = ArrayDeque<CompletableDeferred<ByteArray?>>()
+    private val globalRequests = GlobalRequestStateMachine()
     private val hostKeyUpdates = HostKeyUpdateStateMachine()
 
     private class RemoteForwarderRegistration(
@@ -2428,15 +2443,7 @@ class SshConnection(
         // repeat-eos Kaitai writers require an exactly sized stream.
         val size = 4 + HOSTKEYS_PROVE.length + 1 + keys.sumOf { 4 + it.encoded.size }
         val payload = request.toByteArray(size.toLong())
-        val deferred = CompletableDeferred<ByteArray?>()
-        protocolExecutor.run(ready = ::localCommandsReady) {
-            check(pendingGlobalRequests.size < 128) { "Too many pending global requests" }
-            pendingGlobalRequests.addLast(deferred)
-            protocolTrace?.let { it.record("Global", it.requestId(deferred)) }
-            if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.registered(deferred, payload, pendingGlobalRequests)
-            writePacket(SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(), payload)
-        }
-        val reply = deferred.await() ?: return
+        val reply = requestGlobalReply(payload) ?: return
         if (!verifyHostKeyProofs(keys, reply, sid, negotiated, allowed)) {
             logger.warn("Server supplied invalid host key proofs")
             return
@@ -2448,6 +2455,22 @@ class SshConnection(
         if (advertised.none { it.contentEquals(authenticatedKey) }) {
             val type = AsciiString(ByteBufferKaitaiStream(authenticatedKey)).apply { _read() }.value()
             hostKeyVerifier.removeKeys(listOf(PublicKey(type, authenticatedKey)))
+        }
+    }
+
+    private suspend fun requestGlobalReply(payload: ByteArray): ByteArray? {
+        val deferred = CompletableDeferred<ByteArray?>()
+        protocolExecutor.run(ready = ::localCommandsReady) {
+            check(globalRequests.hasCapacity) { "Too many pending global requests" }
+            check(stateMachine.sendGlobalRequest(payload, deferred)) { "Cannot send global request before authentication" }
+        }
+        // Cancellation ends the wait only. The peer still owes this request a reply.
+        return try {
+            deferred.await()
+        } catch (cancelled: CancellationException) {
+            if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.cancelled(deferred)
+            protocolTrace?.let { it.record("GlobalCancelled", it.requestId(deferred)) }
+            throw cancelled
         }
     }
 
@@ -2547,24 +2570,7 @@ class SshConnection(
             _check()
         }
 
-        val deferred = CompletableDeferred<ByteArray?>()
-        protocolExecutor.run(ready = ::localCommandsReady) {
-            check(pendingGlobalRequests.size < 128) { "Too many pending global requests" }
-            pendingGlobalRequests.addLast(deferred)
-            protocolTrace?.let { it.record("Global", it.requestId(deferred)) }
-            val payload = msg.toByteArray()
-            if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.registered(deferred, payload, pendingGlobalRequests)
-            writePacket(SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(), payload)
-        }
-
-        // Cancelled callers retain their FIFO slot until the peer replies.
-        val responseData = try {
-            deferred.await() ?: return null
-        } catch (cancelled: CancellationException) {
-            if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.cancelled(deferred)
-            protocolTrace?.let { it.record("GlobalCancelled", it.requestId(deferred)) }
-            throw cancelled
-        }
+        val responseData = requestGlobalReply(msg.toByteArray()) ?: return null
 
         // If port was 0, the response contains the assigned port
         return if (port == 0 && responseData.isNotEmpty()) {
@@ -3024,30 +3030,11 @@ class SshConnection(
                         }
                     }
 
-                    SshEnums.MessageType.SSH_MSG_REQUEST_SUCCESS -> {
-                        requireAccepted(stateMachine.authorizeAuthenticatedPacket(), msgType)
-                        val rawBody = packet._raw_body()
-                        if (pendingGlobalRequests.removeFirstOrNull()?.also { request ->
-                                request.complete(rawBody)
-                                if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.replied(request)
-                                protocolTrace?.let { it.record("GlobalReply", it.requestId(request)) }
-                            } == null
-                        ) {
-                            throw ProtocolViolationException("Received SSH_MSG_REQUEST_SUCCESS with no pending global request")
-                        }
-                    }
+                    SshEnums.MessageType.SSH_MSG_REQUEST_SUCCESS ->
+                        requireAccepted(stateMachine.receiveGlobalSuccess(packet._raw_body()), msgType)
 
-                    SshEnums.MessageType.SSH_MSG_REQUEST_FAILURE -> {
-                        requireAccepted(stateMachine.authorizeAuthenticatedPacket(), msgType)
-                        if (pendingGlobalRequests.removeFirstOrNull()?.also { request ->
-                                request.complete(null)
-                                if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.replied(request)
-                                protocolTrace?.let { it.record("GlobalReply", it.requestId(request)) }
-                            } == null
-                        ) {
-                            throw ProtocolViolationException("Received SSH_MSG_REQUEST_FAILURE with no pending global request")
-                        }
-                    }
+                    SshEnums.MessageType.SSH_MSG_REQUEST_FAILURE ->
+                        requireAccepted(stateMachine.receiveGlobalFailure(), msgType)
 
                     SshEnums.MessageType.SSH_MSG_DISCONNECT -> {
                         val msg = packet.body() as SshMsgDisconnect
@@ -3395,9 +3382,7 @@ class SshConnection(
                         pendingAuth.completeExceptionally(loopError)
                         pendingChannelRequests.values.forEach { it.completeExceptionally(loopError) }
                         pendingChannelRequests.clear()
-                        pendingGlobalRequests.forEach { it.completeExceptionally(loopError) }
-                        pendingGlobalRequests.clear()
-                        if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.shutdown()
+                        globalRequests.disconnect(loopError)
 
                         for ((_, pending) in pendingPings) {
                             pending.deferred.complete(PingResult.Failure(loopError))

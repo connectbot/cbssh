@@ -88,6 +88,7 @@ private class WriterRecording :
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 private class RequestRecording :
     Recording(),
     GlobalObserver {
@@ -95,6 +96,12 @@ private class RequestRecording :
     private val payloads = IdentityHashMap<ByteArray, Int>()
     private val packets = mutableMapOf<Int, Int>()
     private lateinit var queue: Collection<Deferred<*>>
+
+    private var response: Int? = null
+
+    override fun record(kind: String, id: Int, value: Int) {
+        if (kind == "Dispatch" && value in 81..82) response = value
+    }
 
     override fun registered(request: Deferred<*>, payload: ByteArray, pending: Collection<Deferred<*>>) {
         queue = pending
@@ -114,12 +121,24 @@ private class RequestRecording :
     }
 
     override fun cancelled(request: Deferred<*>) = observe("Cancel", requests.getValue(request))
-    override fun replied(request: Deferred<*>) = observe("Reply", requests.getValue(request))
+    override fun replied(request: Deferred<*>) {
+        // The packet determines the expected effect. Inspect the deferred independently.
+        val action = when (response) {
+            81 -> "Success"
+            82 -> "Failure"
+            else -> error("Global completion outside a response")
+        }
+        response = null
+        observe(action, requests.getValue(request))
+    }
     override fun shutdown() = observe("Shutdown", 0)
 
     private fun observe(action: String, token: Int) {
         val pending = queue.map(requests::getValue).sequence()
-        rows += """<<"$action",$token,$pending,${done()},${failed()}>>"""
+        val successes = completions.filterValues {
+            it.isCompleted && !it.isCancelled && it.getCompleted() != null
+        }.keys.joinToString(",", "{", "}")
+        rows += """<<"$action",$token,$pending,${done()},${failed()},$successes>>"""
     }
 }
 

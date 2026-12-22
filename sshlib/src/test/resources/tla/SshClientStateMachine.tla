@@ -2,6 +2,10 @@
 EXTENDS SshClientStateMachineGenerated, SshProtocolRequirements
 
 AuthenticatedOnlyEffects == {
+    "RegisterGlobalRequest",
+    "SendGlobalRequest",
+    "CompleteGlobalRequestSuccess",
+    "CompleteGlobalRequestFailure",
     "ReceiveChannelFailure",
     "ReceiveChannelOpenConfirmation",
     "ReceiveChannelOpenFailure",
@@ -12,6 +16,9 @@ AuthenticatedOnlyEffects == {
 }
 
 AuthenticatedOnlyEvents == {
+    "SendGlobalRequest",
+    "ReceiveGlobalSuccess",
+    "ReceiveGlobalFailure",
     "AuthorizeAuthenticatedPacket",
     "OpenChannel",
     "ReceiveChannelFailure",
@@ -26,6 +33,7 @@ AuthenticationEstablishedStates ==
     {"Authenticated", "Disconnected"} \cup KexStates
 
 HigherLayerOutboundEffects == {
+    "SendGlobalRequest",
     "SendChannelOpen",
     "SendChannelRequest",
     "SendServiceRequest",
@@ -178,6 +186,14 @@ NoAuthenticatedEffectsBeforeAuthentication ==
 AuthenticatedEventsAreGuarded ==
     event \in AuthenticatedOnlyEvents => previousState = "Authenticated"
 
+\* The queue is checked separately by SshRequests. Here check dispatch
+\* in both directions, including accidental effects on unrelated events.
+GlobalRequestEffects ==
+    /\ ("RegisterGlobalRequest" \in effects <=> event = "SendGlobalRequest")
+    /\ ("SendGlobalRequest" \in effects <=> event = "SendGlobalRequest")
+    /\ ("CompleteGlobalRequestSuccess" \in effects <=> event = "ReceiveGlobalSuccess")
+    /\ ("CompleteGlobalRequestFailure" \in effects <=> event = "ReceiveGlobalFailure")
+
 AuthenticationSuccessIsGuarded ==
     event = "AuthenticationSuccess" =>
         /\ previousState = "Authenticating"
@@ -316,6 +332,8 @@ ProtectedHostilePacketsRequireTransportAuthentication ==
             "AuthorizeConnectionPacket",
             "AuthorizeExtInfo",
             "ReceiveGlobalRequest",
+            "ReceiveGlobalSuccess",
+            "ReceiveGlobalFailure",
             "ReceiveChannelOpenConfirmation",
             "ReceiveChannelOpenFailure",
             "ReceiveChannelSuccess",
