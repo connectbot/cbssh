@@ -262,7 +262,14 @@ internal class PacketIO(
         trace?.record("Ingress", id)
         val payload = parsePayloadStream(payloadStream)
         val number = payload.messageType()?.id()?.toInt() ?: payload.messageNumber()
-        trace?.record("Parsed", id, number)
+        trace?.let { sink ->
+            sink.record("Parsed", id, number)
+            // Capture the wire recipient before buffering or registry lookup.
+            when (number) {
+                94 -> sink.record("Recipient", id, payload.channelData().recipientChannel().toInt())
+                95 -> sink.record("Recipient", id, payload.channelExtendedData().recipientChannel().toInt())
+            }
+        }
         return ReceivedPacket(
             payload = payload,
             sequenceNumber = sequenceNumber,

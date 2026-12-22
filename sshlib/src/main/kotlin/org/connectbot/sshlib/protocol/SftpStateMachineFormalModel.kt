@@ -212,7 +212,8 @@ internal class SftpStateMachineFormalModel(
                     appendLine("           /\\ origin' = ${quote(transition.origin.name)}")
                     appendLine("           /\\ effects' = ${renderSet(transition.effects.map(SftpEffect::name))}")
                     appendLine("           /\\ previousHandles' = handles")
-                    appendLine("           /\\ activeHandle' = 0")
+                    // Snapshot the target before consuming the request-to-handle mapping.
+                    appendLine("           /\\ activeHandle' = requestHandles[r]")
                     appendLine("           /\\ handles' = [handles EXCEPT ![requestHandles[r]] = IF handles[requestHandles[r]] = \"PendingFile\" THEN \"OpenFile\" ELSE \"OpenDir\"]")
                     appendLine("           /\\ previousPendingRequests' = pendingRequests")
                     appendLine("           /\\ activeRequest' = r")

@@ -35,6 +35,26 @@ import org.connectbot.sshlib.transport.SshProtocolTraceSink
 import org.connectbot.sshlib.transport.TransportException
 import kotlin.coroutines.ContinuationInterceptor
 
+// The verification task enables this only in its private compiler output.
+// Keep all snapshot construction inside the guard, including lambdas.
+internal const val VERIFY_TRANSITIONS = false
+
+internal interface GlobalObserver {
+    fun registered(request: Deferred<*>, payload: ByteArray, pending: Collection<Deferred<*>>)
+    fun bind(payload: ByteArray, packet: Int)
+    fun sending(packet: Int)
+    fun cancelled(request: Deferred<*>)
+    fun replied(request: Deferred<*>)
+    fun shutdown()
+}
+
+internal interface WriterObserver {
+    fun watch(pending: () -> List<Int>, active: () -> List<Int>, depth: () -> Int, permits: () -> Int, closed: () -> Boolean)
+    fun admitted(payload: ByteArray)
+    fun enqueued(payload: ByteArray, id: Int, receipt: Deferred<Unit>)
+    fun transition(action: String, id: Int = 0)
+}
+
 /** Ordered outbound effects. All queue/gate operations run on [dispatcher]; only this worker writes packets. */
 internal class PacketWriter(
     scope: CoroutineScope,
@@ -65,6 +85,15 @@ internal class PacketWriter(
     private var closed: Throwable? = null
     private val worker = scope.launch(dispatcher) {
         val active = ArrayDeque<Write>()
+        if (VERIFY_TRANSITIONS) {
+            (trace as? WriterObserver)?.watch(
+                { pending.map { it.id } },
+                { active.map { it.id } },
+                { keyExchanges },
+                { slots.availablePermits },
+                { closed != null },
+            )
+        }
         try {
             for (ignored in wake) {
                 while (true) {
@@ -81,9 +110,11 @@ internal class PacketWriter(
                             bytes += following.payload.size
                         }
                     }
+                    if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Select")
                     active.forEach { it.before() }
                     trace?.let { sink ->
                         active.forEach { sink.record("Write", it.id, it.type) }
+                        if (VERIFY_TRANSITIONS) active.forEach { (sink as? GlobalObserver)?.sending(it.id) }
                     }
                     if (active.size == 1) {
                         packetIO.writePacket(next.type, next.payload)
@@ -93,6 +124,7 @@ internal class PacketWriter(
                     trace?.let { sink ->
                         active.forEach { sink.record("Written", it.id, it.type) }
                     }
+                    if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Write")
                     currentCoroutineContext().ensureActive()
                     while (active.isNotEmpty()) {
                         val completed = active.first()
@@ -101,6 +133,7 @@ internal class PacketWriter(
                         trace?.record("Receipt", completed.id)
                         completed.permits.release()
                         active.removeFirst()
+                        if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Receipt", completed.id)
                     }
                 }
             }
@@ -116,17 +149,20 @@ internal class PacketWriter(
             }
             active.clear()
             failPending(cause)
+            if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Shutdown")
             if (unexpected) onFailure(cause)
         }
     }
 
     fun beginKex() {
         keyExchanges++
+        if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Hold")
     }
 
     fun completeKex() {
         check(keyExchanges > 0)
         keyExchanges--
+        if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Release")
         wake.trySend(Unit)
     }
 
@@ -143,15 +179,18 @@ internal class PacketWriter(
                 // Owner effects already run on the queue's dispatcher. Admission and enqueue
                 // do not suspend, so cancellation cannot split them and no context is needed.
                 if (!permits.tryAcquire()) failAdmission(discard)
+                if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
                 enqueue(type, payload, beforeWrite, afterWrite, permits, discard, copyPayload)
             } else {
                 withContext(dispatcher + NonCancellable) {
                     if (!permits.tryAcquire()) failAdmission(discard)
+                    if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
                     enqueue(type, payload, beforeWrite, afterWrite, permits, discard, copyPayload)
                 }
             }
         } else {
             permits.acquire()
+            if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
             // Acquiring the permit is admission. Cancellation after admission cannot retract
             // a packet whose peer may already have seen it.
             withContext(dispatcher + NonCancellable) {
@@ -180,6 +219,8 @@ internal class PacketWriter(
         } else {
             val id = trace?.nextId() ?: 0
             pending.addLast(Write(type, if (copyPayload) payload.copyOf() else payload, before, after, receipt, permits, discard, id))
+            if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.enqueued(payload, id, receipt)
+            if (VERIFY_TRANSITIONS) (trace as? GlobalObserver)?.bind(payload, id)
             trace?.record("Enqueued", id, type)
             wake.trySend(Unit)
         }

@@ -34,16 +34,29 @@ PendingFor(c) ==
 PendingGlobals ==
     SelectSeq(SubSeq(Events,1,index-1),
         LAMBDA e : e[1] = "Global" /\ Last({"Global","GlobalReply"},e[2])[1] = "Global")
+Destination(packet) == Last({"Recipient"},packet)
+Delivered(packet) == Last({"Data"},packet)
+DataPacket == {94,95}
+GlobalResponses == Count("Accepted",81) + Count("Accepted",82)
 ValidEvent ==
     CASE kind \in {"Ingress","Enqueued","Global","Request"} ->
             /\ prior[1] = "None"
             /\ (kind \in {"Global","Request"} => Seen("Authenticated"))
             /\ (kind = "Request" => Last(Channel,msg)[1] = "Open" /\ PendingFor(msg) = {})
       [] kind = "Parsed" -> prior[1] = "Ingress"
+      [] kind = "Recipient" ->
+            /\ prior[1] = "Parsed" /\ prior[3] \in DataPacket
+            /\ Destination(id)[1] = "None"
       [] kind = "Buffered" -> prior = <<"Parsed",id,msg>> /\ msg >= 50
       [] kind = "Dispatch" -> prior[1] \in {"Parsed","Buffered"} /\ prior[3] = msg /\ dispatched[1] # "Dispatch"
       [] kind = "Accepted" ->
             /\ dispatched = <<"Dispatch",id,msg>>
+            /\ (msg \in DataPacket =>
+                /\ Destination(id)[1] = "Recipient"
+                /\ IF Last(Channel,Destination(id)[3])[1] = "LocalClose"
+                   THEN Delivered(id)[1] = "None"
+                   ELSE Delivered(id)[1] = "Data")
+            /\ (msg \in {81,82} => Count("GlobalReply",0) = GlobalResponses + 1)
             /\ (msg = 21 => Count("InboundKeys",0) = Count("Accepted",21)+1)
             /\ (msg = 6 => Count("Write",5) = 1)
             /\ (msg >= 80 => Seen("Authenticated"))
@@ -51,6 +64,8 @@ ValidEvent ==
             /\ (msg = 51 => Count("Denied",0) = Count("Accepted",51)+1)
       [] kind = "Write" ->
             /\ prior = <<"Enqueued",id,msg>>
+            /\ (Batch => HeadMatches(SelectSeq(SubSeq(Events,1,index-1),
+                 LAMBDA e : e[1] = "Enqueued" /\ Last(Outbound,e[2])[1] = "Enqueued"), prior))
             /\ WireAllowed(kex,msg)
             /\ (msg = 21 => kex)
             /\ (msg = 5 => Seen("InboundKeys"))
@@ -68,11 +83,20 @@ ValidEvent ==
       [] kind = "Open" -> Seen("Authenticated") /\ InPacket({91}) /\ channel = "None"
       [] kind = "LocalClose" -> channel \in {"Open","Eof"}
       [] kind = "RemoteClose" -> InPacket({97}) /\ channel \in {"Open","Eof","LocalClose"}
-      [] kind = "Data" -> InPacket({94,95}) /\ channel = "Open"
+      [] kind = "Data" ->
+            /\ InPacket(DataPacket) /\ dispatched[2] = id
+            /\ Destination(id) = <<"Recipient",id,msg>>
+            /\ Last(Channel,msg)[1] = "Open"
+            /\ Delivered(id)[1] = "None"
       [] kind = "Eof" -> InPacket({96}) /\ channel \in {"Open","LocalClose"}
       [] kind = "Cancelled" -> PendingFor(id) # {}
       [] kind = "Reply" -> InPacket({99,100}) /\ prior = <<"Request",id,msg>>
-      [] kind = "GlobalReply" -> InPacket({81,82}) /\ HeadMatches(PendingGlobals,<<"Global",id,0>>)
+      [] kind = "GlobalCancelled" ->
+            /\ HeadMatches(PendingGlobals,<<"Global",id,0>>)
+            /\ Len(PendingGlobals) = 2
+      [] kind = "GlobalReply" ->
+            /\ InPacket({81,82}) /\ Count("GlobalReply",0) = GlobalResponses
+            /\ HeadMatches(PendingGlobals,<<"Global",id,0>>)
       [] kind = "Exhausted" -> Scenario = "exhausted"
       [] kind = "End" -> index = Len(Events)
       [] OTHER -> FALSE
@@ -90,7 +114,7 @@ Complete ==
              /\ PendingGlobals = <<>>
              /\ ~kex /\ Count("InboundKeys",0) = Count("OutboundKeys",0))
         /\ CASE Batch -> Count("Receipt",0) = 2
-             [] Scenario = "lifecycle" -> Seen("Denied") /\ Seen("GlobalReply") /\
+             [] Scenario = "lifecycle" -> Seen("Denied") /\ Seen("GlobalCancelled") /\ Count("GlobalReply",0) = 2 /\
                     Seen("Data") /\ Seen("Eof") /\ Seen("LocalClose") /\
                     Last(Channel,0)[1] = "RemoteClose" /\ Last(Channel,1)[1] = "RemoteClose"
              [] Scenario = "overlap" -> Count("InboundKeys",0) = 3 /\ Seen("Data")

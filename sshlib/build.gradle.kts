@@ -452,3 +452,28 @@ val recordSshTraces = tasks.register<Test>("recordSshTraces") {
 }
 tasks.named("checkTlaTraces") { dependsOn(recordSshTraces) }
 tasks.named("checkTlaExtended") { dependsOn(recordSshTraces) }
+
+// Compile instrumented copies outside all source sets. Only the child JVMs
+// launched by the refinement checker load them ahead of the library classes.
+val checkTlaImplementation = tasks.register<Exec>("checkTlaImplementation") {
+    group = "verification"
+    description = "Checks Kotlin transition snapshots and seeded implementation defects against TLC"
+    dependsOn(tasks.testClasses)
+    val compiler = configurations.named("kotlinCompilerClasspath")
+    val runtime = sourceSets.test.get().runtimeClasspath
+    val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
+    doFirst {
+        commandLine(
+            "python3",
+            "-B",
+            "src/test/python/check_tla.py",
+            "Implementation",
+            verificationJava.get().executablePath.asFile.absolutePath,
+            file(requireNotNull(tla2toolsJar.orNull) { "Set TLA2TOOLS_JAR" }).absolutePath,
+            compiler.get().asPath,
+            runtime.asPath,
+            mainClasses.get().asFile.absolutePath,
+        )
+    }
+}
+tasks.named("checkTla") { dependsOn(checkTlaImplementation) }

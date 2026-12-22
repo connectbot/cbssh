@@ -53,13 +53,17 @@ Write ==
     /\ sent' = sent \cup Members(active)
     /\ wire' = IF InitId \in Members(active) THEN TRUE ELSE IF KeysId \in Members(active) THEN FALSE ELSE wire
     /\ UNCHANGED <<pending, active, settled, failed, gate, closed>>
-Receipt ==
+\* Model checking settles a batch atomically. Replay can observe each
+\* individual completion while the writer drains that same batch.
+ReceiptN(n) ==
     /\ UNCHANGED <<reserved, cancelled, inbound>>
     /\ ~closed /\ active # <<>> /\ Members(active) \subseteq sent
-    /\ gate' = (gate /\ KeysId \notin Members(active))
-    /\ settled' = settled \cup Members(active)
-    /\ active' = <<>>
+    /\ LET completed == Members(SubSeq(active,1,n))
+       IN /\ gate' = (gate /\ KeysId \notin completed)
+          /\ settled' = settled \cup completed
+    /\ active' = SubSeq(active,n+1,Len(active))
     /\ UNCHANGED <<pending, sent, failed, wire, closed, valid>>
+Receipt == ReceiptN(Len(active))
 PeerKeys ==
     /\ ~closed /\ ~inbound /\ InitId \in sent /\ inbound' = TRUE
     /\ UNCHANGED <<reserved, cancelled, pending, active, sent, settled, failed, gate, wire, closed, valid>>

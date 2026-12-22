@@ -44,6 +44,7 @@ import org.connectbot.sshlib.PublicKey
 import org.connectbot.sshlib.Timeouts
 import org.connectbot.sshlib.protocol.SshEnums
 import org.connectbot.sshlib.transport.PipedTransport
+import org.connectbot.sshlib.transport.SshProtocolTraceSink
 import org.connectbot.sshlib.transport.Transport
 import org.connectbot.sshlib.transport.TransportException
 import org.junit.jupiter.params.ParameterizedTest
@@ -486,6 +487,8 @@ class ConnectionBackpressureTest {
             val opening = backgroundScope.async { connection.openSessionChannel() }
             server.sendChannelOpenConfirmation(server.awaitChannelOpen().senderChannel().toInt(), senderChannel = 101)
             val second = assertNotNull(opening.await())
+            server.sendChannelExtendedData(second.localChannelNumber, 1, byteArrayOf(2))
+            assertContentEquals(byteArrayOf(2), second.stderr.receive())
             first.close()
             runCurrent()
             server.sendChannelEof(first.localChannelNumber)
@@ -494,11 +497,36 @@ class ConnectionBackpressureTest {
             assertContentEquals(byteArrayOf(1), second.stdout.receive())
             val request = backgroundScope.async { connection.sendTcpipForwardRequest("localhost", 2222) }
             server.awaitGlobalRequest()
+            val later = backgroundScope.async { connection.sendTcpipForwardRequest("localhost", 2223) }
+            server.awaitGlobalRequest()
+            request.cancelAndJoin()
             server.sendRequestFailure()
-            assertNull(request.await())
+            server.sendRequestSuccess()
+            assertEquals(2223, later.await())
             server.sendChannelEof(second.localChannelNumber)
             server.sendChannelClose(second.localChannelNumber)
             runCurrent()
+        }
+    }
+
+    // Both replies have the same outcome. Only the observer can tell which
+    // deferred was actually completed by the first reply.
+    internal fun exerciseGlobals(observer: SshProtocolTraceSink, disconnect: Boolean) = runTest {
+        fixture { connection, server, _ ->
+            connection.protocolTrace = observer
+            val first = backgroundScope.async { connection.sendTcpipForwardRequest("localhost", 2222) }
+            server.awaitGlobalRequest()
+            val second = backgroundScope.async { runCatching { connection.sendTcpipForwardRequest("localhost", 2223) } }
+            server.awaitGlobalRequest()
+            first.cancelAndJoin()
+            if (disconnect) {
+                connection.close()
+            } else {
+                server.sendRequestFailure()
+                server.sendRequestFailure()
+                runCurrent()
+            }
+            second.await()
         }
     }
 
