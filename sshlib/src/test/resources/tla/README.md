@@ -1,5 +1,8 @@
 # SSH verification
 
+Read the [proof strategy](PROOF_STRATEGY.md) for the requirements behind these
+checks, their assumptions, open obligations and the change review checklist.
+
 Use Python 3 and install the checksum-pinned TLC jar from the repository root.
 
 ```bash
@@ -17,7 +20,8 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 | checkTlaMutations | SSH and SFTP mutations with and without projection, plus writer and request mutations |
 | checkTlaProgress | Small writer and request models, success witnesses and stalled controls |
 | checkTlaTraces | Check packet, channel and receipt events from the regular test classes |
-| checkTlaImplementation | Compare observed Kotlin states to the request and writer models, including five seeded Kotlin faults |
+| checkTlaCounterexamples | Generate six disabled global-request inputs with TLC and replay them in Kotlin |
+| checkTlaImplementation | Compare observed Kotlin states to the request and writer models, including seven seeded Kotlin faults |
 | checkTlaExtended | Separate PR and scheduled job with two channels unreduced, larger queues and overlapping rekeys |
 
 Run ./gradlew :sshlib:generateTla after changing runtime transition declarations.
@@ -59,6 +63,29 @@ Failure-free profiles exclude shutdown as a way of satisfying progress.
 Stalled profiles require a temporal counterexample. NoDrain must be falsified
 by a successful execution.
 
+### From TLC to Kotlin
+
+Run `./gradlew :sshlib:checkTlaCounterexamples` to generate and replay
+negative tests. [SshRequestInputs](SshRequestInputs.tla) uses `ENABLED` on
+the original SshRequests actions. A disabled input ends the trace without
+changing the request state. TLC must falsify the test-only invariant
+`EveryInputAccepted` for each scenario. A violation of `Safety`, a missing
+counterexample or a tool error fails the check.
+
+The scenarios cover unsolicited and extra replies, an extra reply after
+cancellation and two completions, a late reply, submission after shutdown
+and repeated shutdown. The two-ID bound limits generation only.
+GlobalRequestReplay runs the ordinary GlobalRequestStateMachine, checks
+acceptance and each deferred after every step, then probes for state changes
+after rejection. The success payload identifies the step that supplied it.
+This checks the queue component directly. The packet dispatcher and
+authentication guards are covered separately by connection tests.
+
+Each directory under `sshlib/build/tla/Counterexamples/` contains TLC's
+`trace.json` and the corresponding `request.steps` replay input.
+
+### From Kotlin to TLC
+
 The dedicated verification tasks install in-memory test sinks. A row contains
 an event name, numeric identity and numeric detail (message type or channel).
 No payloads are serialized. The test dispatcher serializes observations.
@@ -87,7 +114,8 @@ handle and environment abstractions still require independent review.
 | [User authentication](https://www.rfc-editor.org/rfc/rfc4252.html#section-5) | SshClientStateMachine, SshConnection | AuthenticationRequestIsGuarded, AuthenticationSuccessIsGuarded, AuthenticationRequestResponseClearsPending, ValidEvent | Password denial followed by success in lifecycle recording | pending-auth, early-auth-success, uncleared-auth, missing-Authenticated |
 | [Channel isolation and termination](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.3) | SshChannelStateMachine, SessionChannel | ChannelIsolation, IndependentChannelRules, InboundTerminationClosesStreams, DisconnectedClosesChannels | Two channel slots, including late EOF after local close | sibling, ignored-eof, early-close, missed-close, disconnect |
 | [Session data routing](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.2) | PacketIO, SshConnection, SessionChannel | SshTraceReplay.ValidEvent | Messages 94 and 95, two open sessions followed by one closed sibling | wrong-open, wrong-closed, dropped, duplicate, packet-id, missing-Recipient |
-| [Global reply FIFO](https://www.rfc-editor.org/rfc/rfc4254.html#section-4) and caller cancellation | SshConnection.sendTcpipForwardRequest and reply dispatch | SshRequests.Safety, StateMatches, CanStep, ValidEvent | Two or three global slots. Two overlapping forwarding requests in the trace, first caller cancelled | lifo, drop-cancelled, requests-lifo, disconnect-drop-cancelled, lifecycle-lifo |
+| [Global request outcomes](https://www.rfc-editor.org/rfc/rfc4254.html#section-4) | SshClientStateMachine, GlobalRequestStateMachine | GlobalRequestEffects, StateMatches | Authenticated sends and replies. Empty success, peer refusal and exceptional teardown have distinct outcomes | inverted-global, requests-deny-success, requests-accept-failure |
+| [Global reply FIFO](https://www.rfc-editor.org/rfc/rfc4254.html#section-4) and caller cancellation | GlobalRequestStateMachine, SshConnection.requestGlobalReply | SshRequests.Safety, StateMatches, CanStep, ValidEvent | Two or three global slots. Two overlapping forwarding requests in the trace, first caller cancelled | lifo, drop-cancelled, requests-lifo, disconnect-drop-cancelled, lifecycle-lifo |
 | [Channel request replies](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.4) | SshChannelStateMachine, SshConnection | ChannelRequestsWithReplyAreAnswered, ChannelRequestsWithoutReplyAreSilent, ValidEvent | One local pending request per channel. Inbound reply obligation checked at effect generation | lost-reply, extra-reply, cancel-wrong-reply |
 | Writer receipts and shutdown (library contract) | PacketWriter, PacketIO | SshWriter.Safety, StateMatches, CanStep, ValidEvent, Complete | Two-packet batch, bounded queues, transport return precedes receipt | batch-reversed, batch-permit-leak, batch-early-completion, batch-gate-bypass, shutdown-lost-failure |
 | Eventual completion (library contract) | PacketWriter, SshConnection | SshWriter.Progress, SshRequests.Progress | Finite worklists and weak fairness as described above | Both stall profiles. Both NoDrain witnesses require a successful path |
@@ -100,7 +128,7 @@ Run `./gradlew :sshlib:checkTlaImplementation` with the same jar as above.
 The regular build compiles `VERIFY_TRANSITIONS` as false. Keep all extra
 observer calls and snapshot construction inside the constant guards.
 [The verification runner](../../python/kotlin_refinement.py) compiles private
-copies of PacketWriter and SshConnection using the project's Kotlin compiler.
+copies of PacketWriter, SshConnection and GlobalRequestStateMachine using the project's Kotlin compiler.
 It enables the probes in those copies and loads them first in fresh child
 JVMs. The library and normal tests never load the copies.
 
@@ -113,7 +141,7 @@ retains no payload bytes in the output. See the numeric observations in
 |---|---|---|
 | batch | Two callers, one cancelled after enqueue, gate held then released, successful transport return | Compare free permits after each acquisition and release, gate depth, exact pending and active order, cancelled callers, completion outcomes and closed state |
 | blocked | Same inputs, close during a suspended write | Both receipts fail, both permits return and no successful write is observed |
-| requests | Two registered forwarding requests, first caller cancelled, two identical failure replies | Compare the actual deferred queue with submission order and the writer's send order. Each reply resolves the correct deferred normally even when the server denies the request |
+| requests | Two registered forwarding requests, first caller cancelled, empty success followed by failure | Compare the actual deferred queue with submission order and the writer's send order. Check which deferred resolved and whether its result was null, non-null or exceptional |
 | disconnect | Same requests and cancellation, connection closes before either reply | The cancelled caller keeps its slot until shutdown fails both deferreds and clears the queue |
 
 [SshWriterRefinement](SshWriterRefinement.tla) checks each admission,
@@ -124,6 +152,12 @@ control-slot admission and larger batches are outside this comparison.
 [SshRequestsRefinement](SshRequestsRefinement.tla) observes registration,
 attempted transmission, caller cancellation, reply dispatch and shutdown.
 The fixture binds packet IDs explicitly, without assuming adjacent events.
+The expected success or failure comes from the dispatched message type.
+The recorder reads the completed deferred independently. It never exports
+the payload. The generated connection model checks authentication and
+event-to-effect mapping. The separate request model checks FIFO eligibility
+without adding the queue to the connection state space. Kotlin tests exercise
+the actual 128-slot limit, unsolicited replies and pending slots across rekey.
 
 TLC checks that the next operation is enabled (CanStep), compares the actual
 post-state (StateMatches), and checks Safety and terminal outcomes. The same

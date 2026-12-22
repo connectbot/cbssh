@@ -65,6 +65,7 @@ Run a single test class:
 ## Reference
 
 - **[Internal implementation](docs/agents/internals.md)** — architecture, Kaitai Struct usage, concurrency rules, coding guidelines
+- **[TLA+ proof strategy](sshlib/src/test/resources/tla/PROOF_STRATEGY.md)** — obligations, assumptions and review checklist for protocol and concurrency changes
 - **[Integration testing](docs/agents/testing.md)** — test servers, compatibility quirks, test keys
 - **[README.md](README.md)** — user-facing project overview and API examples
 - **[sshlib/api.txt](sshlib/api.txt)** — tracked public API signature
