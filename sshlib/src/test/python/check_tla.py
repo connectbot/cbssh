@@ -3,21 +3,22 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SOURCE = Path("src/test/resources/tla")
 ROOT = Path("build/tla")
 CLIENT = "SshClientStateMachine"
 BASE = (SOURCE / (CLIENT + ".cfg")).read_text()
-profile, java, jar = sys.argv[1:]
-if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces"}:
+profile, java, jar, *classpath = sys.argv[1:]
+if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces", "Implementation"}:
     raise ValueError(f"Unknown profile {profile}")
 
 
-def check(name, module, config, *, expected=None, files=None):
+def check(name, module, config, *, expected=None, files=None, event_index=None):
     work = ROOT / profile / name
     work.mkdir(parents=True, exist_ok=True)
-    for source in SOURCE.glob("Ssh*.tla"):
+    for source in SOURCE.glob("*.tla"):
         shutil.copyfile(source, work / source.name)
     for filename, body in (files or {}).items():
         (work / filename).write_text(body)
@@ -40,15 +41,18 @@ def check(name, module, config, *, expected=None, files=None):
         ok = run.returncode == 12 and f"Invariant {expected} is violated" in out and "State 1:" in out
     else:
         ok = run.returncode == 0 and "No error has been found" in out
+    indices = re.findall(r"index = (\d+)", out) if module == "Recording" else []
+    if event_index is not None:
+        ok = ok and bool(indices) and int(indices[-1]) == event_index
     if not ok:
-        if module == "Recording":
-            indices = re.findall(r"index = (\d+)", out)
-            if indices:
-                line = int(indices[-1])
-                event = files["Recording.tla"].splitlines()[line + 2]
-                print(f"{name}: event {line} {event}", flush=True)
+        if indices:
+            line = int(indices[-1])
+            event = files["Recording.tla"].splitlines()[line + 2]
+            print(f"{name}: event {line} {event}, expected index {event_index}", flush=True)
         raise SystemExit(f"{name} expected {expected or 'success'}, exit {run.returncode}\n{out[-6000:]}")
     print(*re.findall(r"^(?:\d+ states generated|Finished in|Error:).*", out, re.M), sep="\n")
+
+    return out
 
 
 def reference(size):
@@ -74,9 +78,40 @@ CHECK_DEADLOCK FALSE
 
 
 def mutations():
-    filename = CLIENT + "Generated.tla"
-    original = (SOURCE / filename).read_text()
-    changes = [
+    ssh = generated_mutations(CLIENT, [
+        ("invalid-effect", "channelEffects' = {}\n    /\\ previousState' = state",
+         "channelEffects' = {\"SEND_DATA\"}\n    /\\ previousState' = state", "NoInvalidChannelSideEffects"),
+        ("pre-auth-open", r"\/ isAuthenticated)", r"\/ TRUE)", "NoChannelsBeforeAuthentication"),
+        ("block-rekey-channel", 'connectionState # "Disconnected"', 'connectionState = "Authenticated"',
+         "AuthenticatedRekeyChannelGuardsRemainEnabled"),
+        ("global-overwrite", "channels' = channels\n", "channels' = [c \\in ChannelIDs |-> \"OPEN\"]\n",
+         "GlobalOperationsPreserveChannels", "CONNECT"),
+        ("spurious-disconnect-open", 'THEN "Unallocated" ELSE "CLOSED"', 'THEN "OPENING" ELSE "CLOSED"',
+         "GlobalChannelMutationIsDisconnectCascade", "DISCONNECT"),
+        ("rekey-overwrite", "channels' = channels\n", "channels' = [c \\in ChannelIDs |-> \"OPEN\"]\n",
+         "RekeyTransitionsPreserveChannels", "REKEY_STARTED"),
+        ("bad-rekey-state", "state' = \"WaitKexInit\"", "state' = state",
+         "RekeyingHasSavedPostAuthenticationState", "REKEY_STARTED"),
+        ("data-during-kex", '{"RekeyStarted", "SendKexInit"}', '{"RekeyStarted", "SendKexInit", "SendChannelOpen"}',
+         "NoHigherLayerPacketsSentDuringKex"),
+        ("early-channel-effect", '{"SendUserauthRequest"}', '{"SendChannelOpen"}',
+         "NoAuthenticatedEffectsBeforeAuthentication", "BEGIN_AUTHENTICATION"),
+        ("early-connection-packet", 'state \\in {"Authenticated"}', 'state \\in {"AuthenticationReady"}',
+         "AuthenticatedEventsAreGuarded", "AUTHORIZE_AUTHENTICATED_PACKET"),
+        ("early-auth-success", 'state \\in {"Authenticating"}', 'state \\in {"AuthenticationReady"}',
+         "AuthenticationSuccessIsGuarded", "AUTHENTICATION_SUCCESS"),
+        ("early-auth-packet", 'state \\in {"Authenticating"}', 'state \\in {"AuthenticationReady"}',
+         "AuthenticationPacketIsGuarded", "AUTHORIZE_AUTHENTICATION_PACKET"),
+        ("uncleared-auth", "authRequestPending' = FALSE", "authRequestPending' = authRequestPending",
+         "AuthenticationRequestResponseClearsPending", "AUTHENTICATION_FAILURE"),
+        ("late-strict", "state' = \"Disconnected\"", "state' = state",
+         "StrictKexInitMustBeFirst", "REJECT_STRICT_KEX_INIT_NOT_FIRST"),
+        ("stale-kex-history", "nonKexBeforeInitialKexInit' = FALSE", "nonKexBeforeInitialKexInit' = TRUE",
+         "AcceptedInitialKexPacketOrderClearsHistory", "RECEIVE_INITIAL_NON_STRICT_KEX_INIT"),
+        ("unexpected-kex", "state' = \"Disconnected\"", "state' = state",
+         "UnexpectedKexInitIsFatal", "UNEXPECTED_KEX_INIT_WAIT_KEX"),
+        ("auth-without-transport", "transportKeysVerified' = transportKeysVerified",
+         "transportKeysVerified' = FALSE", "AuthenticationRequiresVerifiedTransport", "AUTHENTICATION_SUCCESS"),
         ("early-close", '{"SEND_DATA"}', '{"SEND_DATA", "CLOSE_INBOUND_STREAMS"}',
          "InboundStreamsCloseOnlyOnTermination"),
         ("missed-close", '{"CLOSE_INBOUND_STREAMS"}', '{}', "InboundTerminationClosesStreams"),
@@ -85,19 +120,116 @@ def mutations():
          "ChannelIsolation"),
         ("authentication", "authenticationEstablished' = authenticationEstablished\n", "authenticationEstablished' = TRUE\n",
          "AuthenticationStateIsMonotonic"),
-    ]
-    for name, before, after, invariant in changes:
-        if before not in original:
+        ("lost-reply", '{"DELIVER_REQUEST", "SEND_REQUEST_REPLY"}', '{"DELIVER_REQUEST"}',
+         "ChannelRequestsWithReplyAreAnswered"),
+        ("extra-reply", '{"DELIVER_REQUEST"}', '{"DELIVER_REQUEST", "SEND_REQUEST_REPLY"}',
+         "ChannelRequestsWithoutReplyAreSilent"),
+        ("ignored-eof", '<<"OPEN", "ReceiveEof", "REMOTE_EOF">>', '<<"OPEN", "ReceiveEof", "OPEN">>',
+         "IndependentChannelRules"),
+        ("disconnect", 'THEN "Unallocated" ELSE "CLOSED"', 'THEN "Unallocated" ELSE channels[c]',
+         "DisconnectedClosesChannels"),
+        ("no-reset", '"ActivateOutboundProtection", "ResetOutboundSequence", "SendNewKeys"',
+         '"ActivateOutboundProtection", "SendNewKeys"', "StrictKexProtectionSwitchesResetSequenceNumbers"),
+        ("rekey", "rekeying' = TRUE", "rekeying' = FALSE", "RekeyStartIsWellFormed"),
+        ("wrong-resume", "state' = history", "state' = \"Authenticated\"", "RekeyCompletionIsWellFormed"),
+        ("no-kex-init", '"ReceiveKexInit", "SendKexExchangeInit"', '"ReceiveKexInit"',
+         "KexEventsAreStrictlySequenced"),
+        ("missing-keys", "initialNewKeysActive' = TRUE", "initialNewKeysActive' = FALSE",
+         "UserAuthenticationRequiresInitialNewKeys"),
+        ("missing-transport", "transportKeysVerified' = TRUE", "transportKeysVerified' = FALSE",
+         "NewKeysRequiresVerifiedTranscript"),
+        ("strict-ignore", 'effects\' = {"Disconnect", "SendProtocolError"}', 'effects\' = {"Disconnect"}',
+         "StrictInitialKexRejectsNonKexPackets"),
+        ("pending-auth", "authRequestPending' = TRUE", "authRequestPending' = FALSE",
+         "AuthenticationRequestIsGuarded"),
+    ])
+    ssh |= generated_mutations(CLIENT, [
+        ("invalid-transport", 'inboundPacket \\in {"ServiceAccept"}\n              /\\ inboundTransportValid',
+         'inboundPacket \\in {"ServiceAccept"}', "ProtectedHostilePacketsRequireTransportAuthentication"),
+        ("wrong-role", 'inboundPacket \\in {"ServiceAccept"}',
+         'inboundPacket \\in {"ServiceAccept", "ClientServiceRequest"}', "HostileClientRolePacketsNeverAdvance"),
+        ("ignored-rejection", 'ELSE {"SendUnimplemented"}', 'ELSE {}',
+         "RejectedHostilePacketsDoNotEstablishSecurity"),
+    ], profile="HostilePeer")
+    # checkSshStateMachineUnsafeProofTla independently disables proof verification.
+    require_controls(CLIENT, ssh | {"HostileKexReplyRequiresPossessionProof"})
+    sftp = generated_mutations("SftpClientStateMachine", [
+        ("premature-open", 'AllocateHandle ==\n    /\\ state = "READY"\n    /\\ state\' = "READY"',
+         'AllocateHandle ==\n    /\\ state = "WAIT_VERSION"\n    /\\ state\' = state',
+         "NoOperationsBeforeInitialization"),
+        ("leak-handle", 'THEN "Unallocated" ELSE "Closed"', 'THEN "Unallocated" ELSE handles[h]',
+         "ClosedSessionClosesHandles"),
+        ("read-directory", 'handles[activeHandle\'] = "OpenFile"', 'handles[activeHandle\'] = "OpenDir"',
+         "HandleTypeOKAndOperationsGuarded"),
+        ("wrong-handle", "![requestHandles[r]]", "![3 - requestHandles[r]]", "HandleIsolation"),
+        ("wrong-request", '![r] = "None"', '![3 - r] = "None"', "RequestCorrelationAndNonInterference"),
+        ("wrong-response", 'pendingRequests[activeRequest\'] = "PendingRead"',
+         'pendingRequests[activeRequest\'] = "PendingWrite"', "ResponseSemanticMatching"),
+        ("no-promotion", 'THEN "OpenFile" ELSE "OpenDir"', 'THEN "PendingFile" ELSE "PendingDir"',
+         "HandlePromotionSafety"),
+    ])
+    require_controls("SftpClientStateMachine", sftp)
+    for model, stall, name, before, after in [
+        ("SshRequests", "StallReply", "lifo", "Append(queue,i)", r"<<i>> \o queue"),
+        ("SshRequests", "StallReply", "drop-cancelled", r"waiting' = waiting \cup {i}",
+         r"waiting' = (waiting \ cancelled) \cup {i}"),
+        ("SshWriter", "StallWriter", "gate-bypass", "~gate \\/ pending[j] > Capacity", "TRUE"),
+        ("SshWriter", "StallWriter", "early-receipt", r"Members(active) \subseteq sent", "TRUE"),
+        ("SshWriter", "StallWriter", "fail-settled", r"failed' = Admitted \ settled", "failed' = Admitted"),
+    ]:
+        filename = model + ".tla"
+        original = (SOURCE / filename).read_text()
+        if original.count(before) != 1:
             raise ValueError(f"Stale mutation {name}")
+        config = f"""SPECIFICATION Spec
+CONSTANT Capacity = 2
+CONSTANT {stall} = FALSE
+CONSTANT AllowFailure = TRUE
+INVARIANT Safety
+CHECK_DEADLOCK FALSE
+"""
+        check(name, model, config, expected="Safety", files={filename: original.replace(before, after)})
+
+
+def generated_mutations(model, changes, profile=""):
+    filename = model + "Generated.tla"
+    original = (SOURCE / filename).read_text()
+    base = (SOURCE / (model + profile + ".cfg")).read_text()
+    if profile == "HostilePeer":
+        # Only inject the two classes needed for these negative witnesses.
+        # Positive profiles still explore the entire packet alphabet.
+        original = original.replace(r"inboundPacket' \in PacketClasses",
+                                    r"""inboundPacket' \in {"ServiceAccept","ClientServiceRequest"}""")
+
+    def run(change):
+        name, before, after, invariant, *scope = change
+        target = original
+        if scope:
+            start = original.index("\n" + scope[0] + " ==\n")
+            target = original[start:original.index("\n\n", start)]
+        if before not in target or f"INVARIANT {invariant}\n" not in base:
+            raise ValueError(f"Stale mutation {name}")
+        mutated = original.replace(target, target.replace(before, after))
         for mode in ("projected", "full"):
-            config = BASE.split("INVARIANT")[0] + f"INVARIANT {invariant}\nCHECK_DEADLOCK FALSE\n"
+            config = base.split("INVARIANT")[0] + f"INVARIANT {invariant}\nCHECK_DEADLOCK FALSE\n"
             if mode == "full":
                 config = config.replace("VIEW ModelView", "")
-            check(name + "-" + mode, CLIENT, config, expected=invariant,
-                  files={filename: original.replace(before, after)})
+            check(name + "-" + mode, model, config, expected=invariant, files={filename: mutated})
+
+    # Each job has its own working directory. Limit CI to two concurrent TLC heaps.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(run, changes))
+    return {change[3] for change in changes}
 
 
-def replay(scenario, events, suffix="", expected=None):
+def require_controls(model, covered):
+    config = (SOURCE / (model + ".cfg")).read_text()
+    claims = set(re.findall(r"^INVARIANT (\w+)", config, re.M)) - {"TypeOK"}
+    if claims != covered:
+        raise ValueError(f"{model} mutation coverage mismatch: {sorted(claims ^ covered)}")
+
+
+def replay(scenario, events, suffix="", expected=None, *, event_index=None):
     rows = []
     for line in events:
         if not re.fullmatch(r"[A-Za-z]+ \d+ \d+", line):
@@ -114,10 +246,82 @@ INVARIANT Complete
 CHECK_DEADLOCK FALSE
 """
     check(scenario + suffix, "Recording", config, expected=expected,
-          files={"Recording.tla": fixture})
+          files={"Recording.tla": fixture}, event_index=event_index)
 
 
-if profile == "Reference":
+def refinement(name, scenario, steps, expected):
+    writer = scenario in ("batch", "blocked")
+    model, stall = ("SshWriter", "StallWriter") if writer else ("SshRequests", "StallReply")
+    module = f"""---- MODULE Correspondence ----
+EXTENDS {model}Refinement
+Recorded == <<
+{steps}
+>>
+====
+"""
+    config = f"""INIT Start
+NEXT Advance
+CONSTANT Steps <- Recorded
+CONSTANT Capacity = 2
+CONSTANT {stall} = FALSE
+CONSTANT AllowFailure = TRUE
+CONSTANT Blocked = {str(scenario in ("blocked", "disconnect")).upper()}
+INVARIANT Safety
+INVARIANT StateMatches
+INVARIANT CanStep
+CHECK_DEADLOCK FALSE
+"""
+    invariant, action = expected or (None, None)
+    out = check(name, "Correspondence", config, expected=invariant, files={"Correspondence.tla": module})
+    if expected:
+        # CanStep rejects the next operation. StateMatches checks its post-state.
+        pc = int(re.findall(r"\bpc = (\d+)", out)[-1])
+        index = pc if invariant == "CanStep" else pc - 1
+        rows = steps.splitlines()
+        if not 0 <= index < len(rows) or not rows[index].startswith(f'<<"{action}",'):
+            raise ValueError(f"{name}: expected {invariant} at {action}, got pc={pc}")
+
+
+def swapped(events, kind):
+    first, second = [i for i, row in enumerate(events) if row.startswith(kind + " ")]
+    altered = events.copy()
+    altered[first], altered[second] = events[second], events[first]
+    return altered
+
+
+def lifecycle_controls(events):
+    reversed_replies = swapped(events, "GlobalReply")
+    replay("lifecycle", reversed_replies, "-lifo", "ValidEvent")
+    reply = next(i for i, row in enumerate(events) if row.startswith("GlobalReply "))
+    replay("lifecycle", events[:reply] + events[reply + 1:], "-lost-global", "ValidEvent", event_index=reply + 1)
+    first, second = [i for i, row in enumerate(events) if row.startswith("Data ")]
+    if not events.index("Open 0 0") < first < events.index("LocalClose 0 0") < second:
+        raise ValueError("Expected deliveries before and after sibling close")
+    for i, name in [(first, "open"), (second, "closed")]:
+        altered = events.copy()
+        _, packet, channel = events[i].split()
+        if channel != "1":
+            raise ValueError("Expected delivery to channel 1")
+        altered[i] = f"Data {packet} 0"
+        if name == "closed":
+            # Make the parsed recipient agree so only the lifecycle rejects delivery.
+            altered[events.index(f"Recipient {packet} 1")] = f"Recipient {packet} 0"
+        replay("lifecycle", altered, "-wrong-" + name, "ValidEvent", event_index=i + 1)
+    replay("lifecycle", events[:first] + events[first + 1:], "-dropped", "ValidEvent", event_index=first + 1)
+    for kind in ("Recipient", "InboundKeys", "OutboundKeys", "Authenticated"):
+        i = next(i for i, row in enumerate(events) if row.startswith(kind + " "))
+        replay("lifecycle", events[:i] + events[i + 1:], "-missing-" + kind, "ValidEvent")
+    replay("lifecycle", events[:second] + [events[second]] + events[second:], "-duplicate", "ValidEvent",
+           event_index=second + 2)
+    replay("lifecycle", swapped(events, "Data"), "-packet-id", "ValidEvent", event_index=first + 1)
+
+
+if profile == "Implementation":
+    from kotlin_refinement import recordings
+
+    for case in recordings(ROOT / profile, java, *classpath):
+        refinement(*case)
+elif profile == "Reference":
     reference(1)
 elif profile == "Extended":
     progress(3)
@@ -135,11 +339,17 @@ if profile in ("Traces", "Extended"):
         events = (ROOT / "recordings" / (scenario + ".trace")).read_text().splitlines()
         replay(scenario, events)
         if scenario == "lifecycle":
+            lifecycle_controls(events)
+        if scenario == "cancel":
+            i = next(i for i, row in enumerate(events) if row.startswith("Reply "))
             altered = events.copy()
-            i = next(i for i, row in enumerate(events) if row.startswith("Data "))
-            altered[i] = "Data 0 0"
-            replay(scenario, altered, "-wrong-channel", "ValidEvent")
+            altered[i] = f"Reply {events[i].split()[1]} 1"
+            replay(scenario, altered, "-wrong-reply", "ValidEvent")
+        if scenario == "shutdown":
+            i = next(i for i, row in enumerate(events) if row.startswith("Failed "))
+            replay(scenario, events[:i] + events[i + 1:], "-lost-failure", "Complete")
         if scenario == "batch":
+            replay(scenario, swapped(events, "Write"), "-reversed", "ValidEvent")
             replay(scenario, events[:-1], "-truncated", "Complete")
             replay(scenario, events[1:], "-missing", "ValidEvent")
             replay(scenario, events[:1] + ["Unknown 0 0"] + events[1:], "-unknown", "ValidEvent")

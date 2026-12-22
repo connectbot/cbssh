@@ -2433,6 +2433,7 @@ class SshConnection(
             check(pendingGlobalRequests.size < 128) { "Too many pending global requests" }
             pendingGlobalRequests.addLast(deferred)
             protocolTrace?.let { it.record("Global", it.requestId(deferred)) }
+            if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.registered(deferred, payload, pendingGlobalRequests)
             writePacket(SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(), payload)
         }
         val reply = deferred.await() ?: return
@@ -2551,14 +2552,19 @@ class SshConnection(
             check(pendingGlobalRequests.size < 128) { "Too many pending global requests" }
             pendingGlobalRequests.addLast(deferred)
             protocolTrace?.let { it.record("Global", it.requestId(deferred)) }
-            writePacket(
-                SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(),
-                msg.toByteArray(),
-            )
+            val payload = msg.toByteArray()
+            if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.registered(deferred, payload, pendingGlobalRequests)
+            writePacket(SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(), payload)
         }
 
         // Cancelled callers retain their FIFO slot until the peer replies.
-        val responseData = deferred.await() ?: return null
+        val responseData = try {
+            deferred.await() ?: return null
+        } catch (cancelled: CancellationException) {
+            if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.cancelled(deferred)
+            protocolTrace?.let { it.record("GlobalCancelled", it.requestId(deferred)) }
+            throw cancelled
+        }
 
         // If port was 0, the response contains the assigned port
         return if (port == 0 && responseData.isNotEmpty()) {
@@ -2653,6 +2659,7 @@ class SshConnection(
         // Keep the bulk-transfer dispatcher small enough for JVM compilation. Every packet
         // still enters the protocol owner and follows the same connection/channel guards.
         private suspend fun processChannelPacket(
+            traceId: Int,
             msgType: SshEnums.MessageType,
             packet: UnencryptedPacket.UnencryptedPayload,
         ) {
@@ -2731,7 +2738,7 @@ class SshConnection(
                     val msg = packet.channelData()
                     val recipientChannel = msg.recipientChannel().toInt()
                     when (val entry = channelRegistry.findByLocalRecipient(recipientChannel)) {
-                        is SshChannelRegistry.Entry.Established.Session -> entry.channel.onData(msg.data())
+                        is SshChannelRegistry.Entry.Established.Session -> entry.channel.onData(msg.data(), traceId)
                         is SshChannelRegistry.Entry.Established.Agent -> entry.channel.handleData(msg.data().data())
                         is SshChannelRegistry.Entry.Established.Forwarding -> entry.channel.onData(msg.data().data())
                         null -> throw ProtocolViolationException("Channel data for unknown channel $recipientChannel")
@@ -2744,7 +2751,7 @@ class SshConnection(
                     val recipientChannel = msg.recipientChannel().toInt()
                     when (val entry = channelRegistry.findByLocalRecipient(recipientChannel)) {
                         is SshChannelRegistry.Entry.Established.Session ->
-                            entry.channel.onExtendedData(msg.dataTypeCode().toInt(), msg.data().data())
+                            entry.channel.onExtendedData(msg.dataTypeCode().toInt(), msg.data().data(), traceId)
 
                         is SshChannelRegistry.Entry.Established.Agent,
                         is SshChannelRegistry.Entry.Established.Forwarding,
@@ -2959,7 +2966,7 @@ class SshConnection(
                     SshEnums.MessageType.SSH_MSG_CHANNEL_REQUEST,
                     SshEnums.MessageType.SSH_MSG_CHANNEL_SUCCESS,
                     SshEnums.MessageType.SSH_MSG_CHANNEL_FAILURE,
-                    -> processChannelPacket(checkNotNull(msgType), packet)
+                    -> processChannelPacket(receivedPacket.traceId, checkNotNull(msgType), packet)
 
                     SshEnums.MessageType.SSH_MSG_USERAUTH_SUCCESS -> {
                         val ch = authResultChannel
@@ -3022,6 +3029,7 @@ class SshConnection(
                         val rawBody = packet._raw_body()
                         if (pendingGlobalRequests.removeFirstOrNull()?.also { request ->
                                 request.complete(rawBody)
+                                if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.replied(request)
                                 protocolTrace?.let { it.record("GlobalReply", it.requestId(request)) }
                             } == null
                         ) {
@@ -3033,6 +3041,7 @@ class SshConnection(
                         requireAccepted(stateMachine.authorizeAuthenticatedPacket(), msgType)
                         if (pendingGlobalRequests.removeFirstOrNull()?.also { request ->
                                 request.complete(null)
+                                if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.replied(request)
                                 protocolTrace?.let { it.record("GlobalReply", it.requestId(request)) }
                             } == null
                         ) {
@@ -3388,6 +3397,7 @@ class SshConnection(
                         pendingChannelRequests.clear()
                         pendingGlobalRequests.forEach { it.completeExceptionally(loopError) }
                         pendingGlobalRequests.clear()
+                        if (VERIFY_TRANSITIONS) (protocolTrace as? GlobalObserver)?.shutdown()
 
                         for ((_, pending) in pendingPings) {
                             pending.deferred.complete(PingResult.Failure(loopError))

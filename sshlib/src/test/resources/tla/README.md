@@ -14,9 +14,10 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 |---|---|
 | checkTla | PR suite including all existing SSH, SFTP and Terrapin profiles |
 | checkTlaReference | One channel with no state projection |
-| checkTlaMutations | Four seeded errors with and without projection |
+| checkTlaMutations | SSH and SFTP mutations with and without projection, plus writer and request mutations |
 | checkTlaProgress | Small writer and request models, success witnesses and stalled controls |
-| checkTlaTraces | Record fake-server and writer tests and replay them in TLC |
+| checkTlaTraces | Check packet, channel and receipt events from the regular test classes |
+| checkTlaImplementation | Compare observed Kotlin states to the request and writer models, including five seeded Kotlin faults |
 | checkTlaExtended | Separate PR and scheduled job with two channels unreduced, larger queues and overlapping rekeys |
 
 Run ./gradlew :sshlib:generateTla after changing runtime transition declarations.
@@ -58,9 +59,88 @@ Failure-free profiles exclude shutdown as a way of satisfying progress.
 Stalled profiles require a temporal counterexample. NoDrain must be falsified
 by a successful execution.
 
-Only the dedicated trace task enables the in-memory test sink. A row contains
+The dedicated verification tasks install in-memory test sinks. A row contains
 an event name, numeric identity and numeric detail (message type or channel).
 No payloads are serialized. The test dispatcher serializes observations.
-The successful recording ends with End. Batch controls remove, truncate,
-reorder and insert unknown observations. A lifecycle control redirects a delivery to a closed sibling channel. Trace checks cover selected executions,
-not arbitrary Kotlin schedules or cryptographic correctness.
+Each recording ends with End. Recipient and Data both carry a packet ID and
+a local channel number. PacketIO records Recipient from the parsed payload
+before buffering or registry lookup. SessionChannel records Data after its
+ingress queue accepts the data. For the recorded sessions, each accepted
+data packet needs exactly one matching enqueue. After local CLOSE, acceptance
+without delivery is allowed until peer CLOSE. This measures queue admission.
+It cannot establish payload equality, application consumption or delivery on
+forwarded and agent channels.
+
+## Verification coverage matrix
+
+Each row groups related checks. The last column names representative failing
+cases in [check_tla.py](../../python/check_tla.py) or a separate TLC profile.
+The generated models share transition declarations with Kotlin. Their queue,
+handle and environment abstractions still require independent review.
+
+| Requirement and source | Kotlin boundary | TLC check | Bound or assumption | Negative controls |
+|---|---|---|---|---|
+| [Key exchange order and activation](https://www.rfc-editor.org/rfc/rfc4253.html#section-7) | SshClientStateMachine, SshConnection | KexEventsAreStrictlySequenced, NewKeysRequiresVerifiedTranscript, ValidEvent | Verification outcomes are inputs. One recorded connection observes activation in each direction | no-kex-init, missing-transport, missing-InboundKeys, missing-OutboundKeys |
+| Strict KEX extension and sequence reset | SshClientStateMachine, PacketIO | StrictKexProtectionSwitchesResetSequenceNumbers, StrictInitialKexRejectsNonKexPackets, SshTerrapin.NoTerrapin | Separate server-to-client prefix model with one injected packet and a sequence range of 0 to 2 | no-reset, strict-ignore, late-strict, non-strict Terrapin profile |
+| [Rekey and traffic gating](https://www.rfc-editor.org/rfc/rfc4253.html#section-9) | SshConnection, PacketWriter | RekeyStartIsWellFormed, RekeyCompletionIsWellFormed, RekeyTransitionsPreserveChannels, SshWriter.Safety | One rekey in the writer model. Buffered and overlapping runs are finite traces | rekey, wrong-resume, rekey-overwrite, data-during-kex, gate-bypass |
+| [Peer authentication and packet roles](https://www.rfc-editor.org/rfc/rfc4253.html#section-7) | SshClientStateMachine | HostileKexReplyRequiresPossessionProof, ProtectedHostilePacketsRequireTransportAuthentication, HostileClientRolePacketsNeverAdvance | Connection only. On-path and hostile-peer profiles differ in host-key ownership. No cryptographic computation | UnsafeProof profile, invalid-transport, wrong-role, ignored-rejection |
+| [User authentication](https://www.rfc-editor.org/rfc/rfc4252.html#section-5) | SshClientStateMachine, SshConnection | AuthenticationRequestIsGuarded, AuthenticationSuccessIsGuarded, AuthenticationRequestResponseClearsPending, ValidEvent | Password denial followed by success in lifecycle recording | pending-auth, early-auth-success, uncleared-auth, missing-Authenticated |
+| [Channel isolation and termination](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.3) | SshChannelStateMachine, SessionChannel | ChannelIsolation, IndependentChannelRules, InboundTerminationClosesStreams, DisconnectedClosesChannels | Two channel slots, including late EOF after local close | sibling, ignored-eof, early-close, missed-close, disconnect |
+| [Session data routing](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.2) | PacketIO, SshConnection, SessionChannel | SshTraceReplay.ValidEvent | Messages 94 and 95, two open sessions followed by one closed sibling | wrong-open, wrong-closed, dropped, duplicate, packet-id, missing-Recipient |
+| [Global reply FIFO](https://www.rfc-editor.org/rfc/rfc4254.html#section-4) and caller cancellation | SshConnection.sendTcpipForwardRequest and reply dispatch | SshRequests.Safety, StateMatches, CanStep, ValidEvent | Two or three global slots. Two overlapping forwarding requests in the trace, first caller cancelled | lifo, drop-cancelled, requests-lifo, disconnect-drop-cancelled, lifecycle-lifo |
+| [Channel request replies](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.4) | SshChannelStateMachine, SshConnection | ChannelRequestsWithReplyAreAnswered, ChannelRequestsWithoutReplyAreSilent, ValidEvent | One local pending request per channel. Inbound reply obligation checked at effect generation | lost-reply, extra-reply, cancel-wrong-reply |
+| Writer receipts and shutdown (library contract) | PacketWriter, PacketIO | SshWriter.Safety, StateMatches, CanStep, ValidEvent, Complete | Two-packet batch, bounded queues, transport return precedes receipt | batch-reversed, batch-permit-leak, batch-early-completion, batch-gate-bypass, shutdown-lost-failure |
+| Eventual completion (library contract) | PacketWriter, SshConnection | SshWriter.Progress, SshRequests.Progress | Finite worklists and weak fairness as described above | Both stall profiles. Both NoDrain witnesses require a successful path |
+| [SFTP v3 initialization and handles](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-4) | SftpStateMachine, SftpClientImpl | NoOperationsBeforeInitialization, ClosedSessionClosesHandles, HandleTypeOKAndOperationsGuarded, HandleIsolation, HandlePromotionSafety | Two handles. ReceiveHandle snapshots the target before clearing its request mapping | premature-open, leak-handle, read-directory, wrong-handle, no-promotion |
+| [SFTP response correlation](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-7) | SftpStateMachine, SftpClientImpl | RequestCorrelationAndNonInterference, ResponseSemanticMatching | Two request IDs and abstract response types | wrong-request, wrong-response |
+
+### How the checks connect to Kotlin
+
+Run `./gradlew :sshlib:checkTlaImplementation` with the same jar as above.
+The regular build compiles `VERIFY_TRANSITIONS` as false. Keep all extra
+observer calls and snapshot construction inside the constant guards.
+[The verification runner](../../python/kotlin_refinement.py) compiles private
+copies of PacketWriter and SshConnection using the project's Kotlin compiler.
+It enables the probes in those copies and loads them first in fresh child
+JVMs. The library and normal tests never load the copies.
+
+Each fixture runs on a single test scheduler. The recorder uses object
+identity to link each distinct payload to its packet ID at enqueue. It
+retains no payload bytes in the output. See the numeric observations in
+`build/tla/Implementation/*.steps` and each case's `result.log`.
+
+| Fixture | Kotlin observations | Model comparison |
+|---|---|---|
+| batch | Two callers, one cancelled after enqueue, gate held then released, successful transport return | Compare free permits after each acquisition and release, gate depth, exact pending and active order, cancelled callers, completion outcomes and closed state |
+| blocked | Same inputs, close during a suspended write | Both receipts fail, both permits return and no successful write is observed |
+| requests | Two registered forwarding requests, first caller cancelled, two identical failure replies | Compare the actual deferred queue with submission order and the writer's send order. Each reply resolves the correct deferred normally even when the server denies the request |
+| disconnect | Same requests and cancellation, connection closes before either reply | The cancelled caller keeps its slot until shutdown fails both deferreds and clears the queue |
+
+[SshWriterRefinement](SshWriterRefinement.tla) checks each admission,
+enqueue, selection, transport return and individual receipt. It observes
+shutdown after the worker drains failures. The fixture controls one gate
+directly and uses two ordinary packets with distinct buffers. Nested gates,
+control-slot admission and larger batches are outside this comparison.
+[SshRequestsRefinement](SshRequestsRefinement.tla) observes registration,
+attempted transmission, caller cancellation, reply dispatch and shutdown.
+The fixture binds packet IDs explicitly, without assuming adjacent events.
+
+TLC checks that the next operation is enabled (CanStep), compares the actual
+post-state (StateMatches), and checks Safety and terminal outcomes. The same
+specification runs first on each baseline and then on each corresponding
+mutant. A negative case must reach its intended invariant at the expected
+operation. A compiler error, crashed fixture or unrelated counterexample
+fails verification. These checks cover four executions and their mutations.
+They do not quantify over all coroutine schedules.
+
+### Maintaining the controls
+
+Every SSH and SFTP baseline INVARIANT except the structural TypeOK needs a
+registered negative control. The runner checks this set against the configs.
+It mutates isolated copies, checks the named invariant with and without
+ModelView, and requires a TLC counterexample. UnsafeProof runs separately.
+The three hostile mutations limit injected classes to service accept and
+client service request to reach short witnesses. Positive profiles use the
+full alphabet. The temporal properties in the lifecycle config are separate
+from this invariant coverage check. Add controls for new trace and progress
+claims alongside their scenarios and update this matrix.

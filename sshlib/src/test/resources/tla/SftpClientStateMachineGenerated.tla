@@ -1,6 +1,6 @@
 ---- MODULE SftpClientStateMachineGenerated ----
 \* Generated from SftpStateMachine. Do not edit.
-\* Model SHA-256: a7f1fe5d3c3f7cad3881332410271e5cd067ecc1df7c4947f3640602b35946e7
+\* Model SHA-256: 0e9d5989ec37d0c1235361988b2916d341dc9d8fadd772cd873487ec704ac1ca
 EXTENDS Naturals
 
 CONSTANT MaxHandles, MaxRequests
@@ -237,7 +237,7 @@ FulfillResponse ==
            /\ origin' = "PARSED_PACKET"
            /\ effects' = {"DELIVER_HANDLE"}
            /\ previousHandles' = handles
-           /\ activeHandle' = 0
+           /\ activeHandle' = requestHandles[r]
            /\ handles' = [handles EXCEPT ![requestHandles[r]] = IF handles[requestHandles[r]] = "PendingFile" THEN "OpenFile" ELSE "OpenDir"]
            /\ previousPendingRequests' = pendingRequests
            /\ activeRequest' = r

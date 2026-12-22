@@ -35,23 +35,19 @@ HandleTypeOKAndOperationsGuarded ==
 
 \* Invariant 3: Handle Isolation
 \* Targeted handle operations alter only the intended handle, keeping siblings unchanged.
-\* For direct operations (activeHandle # 0), only activeHandle may change.
-\* For ReceiveHandle responses, the handle referenced by requestHandles[activeRequest] may change.
+\* ReceiveHandle records the pre-response target before the mapping is cleared.
 HandleIsolation ==
-    LET modifiedHandle ==
-        IF activeHandle \in HandleIDs THEN activeHandle
-        ELSE IF event = "ReceiveHandle" /\ activeRequest \in RequestIDs
-             THEN requestHandles[activeRequest]
-             ELSE 0
-    IN modifiedHandle \in HandleIDs =>
-        \A other \in HandleIDs \ {modifiedHandle} :
-            handles[other] = previousHandles[other]
+    /\ (event = "ReceiveHandle" => activeHandle \in HandleIDs)
+    /\ (activeHandle \in HandleIDs =>
+        \A other \in HandleIDs \ {activeHandle} :
+            handles[other] = previousHandles[other])
 
 \* Invariant 4: Request ID Correlation & Non-Interference
 \* Response fulfillment targets a specific activeRequest and preserves sibling in-flight requests.
 RequestCorrelationAndNonInterference ==
     (event \in {"ReceiveData", "ReceiveHandle", "ReceiveName", "ReceiveStatus", "ReceiveAttrs"} /\ activeRequest # 0) =>
-        \A other \in RequestIDs \ {activeRequest} :
+        /\ pendingRequests[activeRequest] = "None"
+        /\ \A other \in RequestIDs \ {activeRequest} :
             pendingRequests[other] = previousPendingRequests[other]
 
 \* Invariant 5: Response Semantic Matching
@@ -82,7 +78,8 @@ ResponseSemanticMatching ==
 HandlePromotionSafety ==
     \* When ReceiveHandle fires, exactly one handle must transition from Pending* to Open*
     /\ (event = "ReceiveHandle" /\ activeRequest # 0 =>
-        \E h \in HandleIDs :
+        LET h == activeHandle IN
+            /\ h \in HandleIDs
             /\ previousHandles[h] \in {"PendingFile", "PendingDir"}
             /\ handles[h] = IF previousHandles[h] = "PendingFile" THEN "OpenFile" ELSE "OpenDir"
             /\ \A other \in HandleIDs \ {h} : handles[other] = previousHandles[other])

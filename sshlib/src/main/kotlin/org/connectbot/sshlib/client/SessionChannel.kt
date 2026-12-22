@@ -183,48 +183,47 @@ class SessionChannel internal constructor(
     private val obfuscationActive: Boolean
         get() = ptyGranted && canSendChaff && obscureKeystrokeTimingIntervalMs > 0
 
-    internal suspend fun onData(data: ByteString) {
-        if (bufferedStdout) onData(data.asReadOnlyBuffer()) else onData(data.data())
+    internal suspend fun onData(data: ByteString, traceId: Int = 0) {
+        if (bufferedStdout) onData(data.asReadOnlyBuffer(), traceId) else onData(data.data(), traceId)
     }
 
-    internal suspend fun onData(data: ByteArray) {
+    internal suspend fun onData(data: ByteArray, traceId: Int = 0) {
         if (bufferedStdout) {
-            onData(ByteBuffer.wrap(data).asReadOnlyBuffer())
+            onData(ByteBuffer.wrap(data).asReadOnlyBuffer(), traceId)
         } else {
-            receiveStdout(data.size) { stdoutIngress.trySend(data).isSuccess }
+            receiveStdout(data.size, traceId) { stdoutIngress.trySend(data).isSuccess }
         }
     }
 
     // Packet plaintext is owned and never recycled while these views are retained.
-    internal suspend fun onData(data: ByteBuffer) {
+    internal suspend fun onData(data: ByteBuffer, traceId: Int = 0) {
         if (!bufferedStdout) {
-            onData(data.toByteArray())
+            onData(data.toByteArray(), traceId)
             return
         }
         val view = data.slice().asReadOnlyBuffer()
-        receiveStdout(view.remaining()) { stdoutBufferIngress.trySend(view).isSuccess }
+        receiveStdout(view.remaining(), traceId) { stdoutBufferIngress.trySend(view).isSuccess }
     }
 
-    private suspend fun receiveStdout(size: Int, enqueue: () -> Boolean) {
+    private suspend fun receiveStdout(size: Int, traceId: Int, enqueue: () -> Boolean) {
         if (!lifecycle.receiveData { transition ->
                 // After a local CLOSE the peer may still send data until its own CLOSE arrives
                 // (RFC 4254 5.3). The lifecycle accepts it without DELIVER_DATA: nobody reads it.
                 if (SshChannelEffect.DELIVER_DATA !in transition.effects) return@receiveData
-                connection.protocolTrace?.record("Data", localChannelNumber)
                 window.consumeLocal(size)
                 if (!enqueue()) {
                     throw SshException("Received data for a closed stdout stream")
                 }
+                connection.protocolTrace?.record("Data", traceId, localChannelNumber)
             }
         ) {
             throw SshException("Received data after EOF or CLOSE on channel $localChannelNumber")
         }
     }
 
-    internal suspend fun onExtendedData(dataType: Int, data: ByteArray) {
+    internal suspend fun onExtendedData(dataType: Int, data: ByteArray, traceId: Int = 0) {
         if (!lifecycle.receiveData { transition ->
                 if (SshChannelEffect.DELIVER_DATA !in transition.effects) return@receiveData
-                connection.protocolTrace?.record("Data", localChannelNumber)
                 window.consumeLocal(data.size)
                 if (dataType == 1) {
                     if (stderrIngress.trySend(data).isFailure) {
@@ -233,6 +232,7 @@ class SessionChannel internal constructor(
                 } else if (extendedDataIngress.trySend(dataType to data).isFailure) {
                     throw SshException("Received data for a closed extended-data stream")
                 }
+                connection.protocolTrace?.record("Data", traceId, localChannelNumber)
             }
         ) {
             throw SshException("Received extended data after EOF or CLOSE on channel $localChannelNumber")
