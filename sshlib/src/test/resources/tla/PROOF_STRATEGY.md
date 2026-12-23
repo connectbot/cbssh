@@ -328,6 +328,118 @@ and a dangling mapping after STATUS in the generator. Keep the
 `premature-close` and `retain-failed-open` controls. These findings concern
 the abstraction. They do not establish a corresponding runtime defect.
 
+## System checks and generated witnesses
+
+Run `./gradlew :sshlib:checkTlaSystem`. The main `checkTla` task includes it.
+The [runner](../../python/check_tla.py) checks the unrestricted safety and
+progress runs separately from witness searches. A witness test deliberately
+asserts that its goal is unreachable. It must fail on the named invariant
+with a trace. A passing negation, a different invariant failure or an
+incomplete run fails verification. A short witness proves reachability only.
+
+### Request registration through shutdown
+
+[SshPipeline](SshPipeline.tla) composes [SshRequests](SshRequests.tla) with
+an instance of [SshWriter](SshWriter.tla). Both share closure. Two ordinary
+IDs represent global requests in registration order. Their numbers are
+observer identities, absent from the SSH replies. The writer treats them
+like other packets barred during KEX. Two additional IDs represent one
+KEXINIT and NEWKEYS. The protocol owner serializes registration through
+enqueue. The writer can still be active when the next request registers.
+
+* `Consistent` checks each component's safety, the transmitted prefix,
+  and the combined order of dispatched and buffered responses. A cooperative
+  peer can respond after the modeled write and before local receipt completion.
+  Dispatch waits for the local gate to clear and peer keys after KEXINIT.
+  A cancelled waiter keeps its position. A reordered or unsolicited response
+  cannot be identified from the wire alone. The early-reply mutation tests
+  the assumed transmission boundary.
+* `Outcomes` partitions registered requests into waiting, replied and failed
+  on shutdown. Each replied ID occurs once. Outstanding data reservations,
+  queued packets, active writes and free permits must account for both slots.
+  Shutdown clears buffered responses and returns every permit. A writer
+  receipt and a request response have separate outcomes. A write failure
+  after transfer need not undo an already dispatched reply.
+* `Drain` requires eventual terminal outcomes, gate progress and permit
+  recovery even when closure is allowed. Weak fairness on `Work` suffices
+  here because admission, writing, key exchange and replying each consume
+  finite opportunities. It assumes the peer and transport eventually act
+  if the connection remains open. No fairness forces registration or failure.
+* `NoBufferedCancel` requires a reply buffered during exchange and successful
+  FIFO drain including a cancelled first slot. `NoWriteFailure` requires
+  shutdown with both slots outstanding, one cancelled and an active request
+  still unsent. Controls admit an early response, drop a shutdown outcome
+  or leak a permit.
+
+[ConnectionBackpressureTest](../../kotlin/org/connectbot/sshlib/client/ConnectionBackpressureTest.kt)
+also cancels a sent request, completes rekey and fails the next transport
+write. It compares the two registrations, write attempts, receipt, cancellation
+and failure in order. The cancelled slot must remain active until teardown
+and both deferreds must fail. The model also checks permit accounting. This test does not observe every internal
+transition of the product. The separate writer and request recordings remain
+necessary.
+
+### Generated Kotlin inputs
+
+[SystemReplay](../../kotlin/org/connectbot/sshlib/protocol/SystemReplay.kt)
+consumes steps from handwritten specifications without consulting the
+generated transition tables. Keep each projection explicit.
+
+| Witness | Required observation in Kotlin | Boundary |
+|---|---|---|
+| [Transport](TransportWitness.tla) | Strict initial KEX, failed authentication followed by retry, restoration of an outstanding authentication across rekey, eventual success, and strict rejection after earlier traffic. Probe disabled authentication, rekey and NEWKEYS commands. Compare phase, pending flag, exchange flag, strict mode, callback effects and reset arguments. | ECDH reply path with callback doubles. Packet contents, trust decisions and installation of protection remain outside this replay. |
+| [Channel](ChannelWitness.tla) | Reach all seven phases from OPENING. Rebuild the prefix in a fresh machine for every command. Compare acceptance, destination and the exact effect set of the single callback. A refusal must leave state unchanged without a callback. | Thirteen operations per phase. Connection-owned creation and disconnection are separate. |
+| [Window](WindowWitness.tla) | Exhaust four bytes, consume, advertise and reuse credit. Probe one byte over capacity. Resume a five-byte send from one byte with two grants. Check chunk sizes, remote balance, zero and overflowing adjustments. | The local helper restores credit when it returns the adjustment. The model adds it at advertisement. Compare available plus due between these events. |
+| [SFTP](SftpWitness.tla) | Open, read and close one file. Check wire request types, handle bytes, returned data and status through the client and dispatcher. Inject an unrelated response before the matching one. Require a protocol error for HANDLE in place of DATA. | Two abstract request slots can be reused. The fake session echoes actual wire IDs. The wrong-kind trace ends at refusal, with no claim about retaining the pending slot. |
+
+A disabled operation and an accepted transition to a protocol error are
+different outcomes. For example, early strict negotiation consumes KEXINIT
+and enters Disconnected. A second authentication attempt with an outstanding
+request must be refused without another request callback.
+
+### Forwarding ownership and concurrent credit
+
+[SshForwarding](SshForwarding.tla) checks a locally initiated direct channel
+followed by a remote forwarded channel sharing one remote recipient number.
+Local numbers remain distinct. A pending confirmation can arrive after
+cancellation. Registration can roll back, and an old delivery worker can
+retire after the replacement takes ownership. Cancellation before handoff
+excludes delivery. Only a current handoff or live channel may own the number.
+
+Two single-byte writers compete for one initial credit. Two independent
+one-byte releases can both await adjustment. During live operation the
+remaining credit plus completed writes equals initial credit plus grants,
+and pending plus advertised adjustments equals releases. Close discards
+pending work. Weak fairness on finite work and cleanup requires eventual
+closure and retirement. `NoReuse` requires overlapping worker lifetimes,
+cancellation, both writers and both adjustments pending. Controls clear the
+new mapping, deliver after cancellation, lose credit or write for free.
+
+The forwarding test reuses a remote number with an old blocked writer,
+observes the replacement's two bytes and checks the delivery ledger.
+The abstract releases stress possible overlap. The test does not establish
+that two adjustments can be pending in the same forwarding worker. This
+model omits listener configuration, byte streams, agent channels and ID wrap.
+
+### Progress under sustained load
+
+[SshSustained](SshSustained.tla) has cycles. Two busy producers each wait
+for their own reader to restore one credit. A third producer continuously
+refills eligible control traffic. The writer selects the earliest eligible
+packet. Repeated exchanges alternate the gate under weak fairness. Each
+blocked reader must eventually consume, with no bound on delay.
+
+`Progress` requires each producer's completion bit to take both values
+infinitely often. A single completion cannot satisfy it. Strong fairness
+on service while the gate is open ensures that recurring opportunities
+are eventually used. There is no per-producer fairness on selection.
+Weak fairness on the writer alone permits serving only control traffic
+during exchanges. The Livelock control demonstrates this schedule. Priority
+allows control traffic to jump the queue and Reader withholds one credit.
+All three must violate the temporal property. These results are conditional
+on the service assumptions. They establish neither JVM scheduler fairness
+nor throughput, latency or a bound on queue size in production.
+
 ## What justifies trusting a run
 
 ### Bounds and reductions
@@ -383,11 +495,11 @@ is defective. Keep them visible when describing coverage.
 
 | Question still open | Evidence needed to close it |
 |---|---|
-| Can every important premise actually occur? | Add positive witnesses for each critical branch, including strict negotiation after earlier traffic, each verification path, rekey restoration and rejection. The comparison now requires a strict disconnect after earlier traffic in the model. Add direct Kotlin witnesses for these paths and check the observable effects. |
-| Do the separate connection, writer, request and channel rules hold together? | Check a shared execution across registration, rekey, buffered dispatch, cancellation and shutdown. Include write failure between registration and transmission. Require each admitted operation to have exactly one terminal outcome and all resources to be reclaimed. |
-| Does flow control hold across concurrent workers and channel reuse? | Extend the bounded session checks to concurrent pending adjustments, cancellation during handoff, multiple writers, reused channel IDs, forwarding and agent channels. Compare the actual writer and wire observations with the same credit history. |
-| Does Kotlin implement all modeled transitions and rejections? | Expand generated input replay beyond global requests. Check both allowed and refused operations at connection, channel and SFTP boundaries, including outstanding IDs, wrong responses and cleanup. Compare state and outputs across alternative coroutine schedules. |
-| Does progress survive sustained load? | Model replenishment, nested or repeated rekeys and receiver backpressure. Specify the worker and peer guarantees needed to rule out starvation. Check a fair execution that makes progress and a deliberately stalled control. |
+| Which paths still lack positive witnesses? | Add independent success and rejection witnesses for other KEX methods, host verification outcomes and interrupted authentication methods beyond the ECDH retry trace. |
+| Does the composed execution match every Kotlin boundary? | Compare registration, actual wire delivery, buffered replies, writer receipts, deferrals and shutdown on one shared timeline. Include partially delivered batches and multiple rekeys. |
+| Does credit survive all worker schedules? | Observe concurrent adjustment callbacks and their wire order, stale callbacks after recipient reuse, listener replacement, cancellation during delivery and agent channels. |
+| Which refused inputs remain unchecked in Kotlin? | Expand SFTP replay to concurrent outstanding IDs, directory handles and cleanup after rejection. Vary coroutine schedules and observe downstream effects of accepted callbacks. |
+| Does production provide the service assumed under load? | Measure queue selection and exchange opportunities under repeated rekey, competing writers and delayed reads. Establish when the runtime guarantees service during an open gate. |
 | Are trust inputs and byte-level observations faithful? | Independently test parsing, negotiated algorithms, transcript construction, host trust decisions, key activation and packet protection at their real boundaries. Keep cryptographic correctness and interoperability evidence separate from the lifecycle result. |
 
 ## Change review checklist
