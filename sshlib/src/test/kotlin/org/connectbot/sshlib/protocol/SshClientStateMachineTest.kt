@@ -368,7 +368,7 @@ class SshClientStateMachineTest {
         assertTrue(machine.authenticationSuccess())
     }
 
-    private class RecordingCallbacks : SshClientCallbacks {
+    internal class RecordingCallbacks : SshClientCallbacks {
         val actions = mutableListOf<String>()
         var kexInitHook: suspend () -> Unit = {}
         var channelRequestHook: suspend () -> Unit = {}
@@ -515,7 +515,10 @@ class SshClientStateMachineTest {
         override suspend fun sendProtocolError(description: String) {
             actions += "sendProtocolError:$description"
         }
-        override fun onStateEnter(stateName: String) = Unit
+        var phase = "Unconnected"
+        override fun onStateEnter(stateName: String) {
+            phase = stateName
+        }
         override fun onStateExit(stateName: String) = Unit
     }
 }

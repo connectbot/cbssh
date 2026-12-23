@@ -586,6 +586,68 @@ class SftpClientImplTest {
         Unit
     }
 
+    internal suspend fun replayFile(rows: List<List<String>>) {
+        val token = byteArrayOf(17)
+        val data = byteArrayOf(42)
+        val steps = rows.iterator()
+        check(steps.next().first() == "Start")
+        check(steps.next().first() == "SendInit")
+        check(steps.next().first() == "ReceiveVersion")
+        lateinit var session: FakeSshSession
+        var request = emptyList<String>()
+        var reply = emptyList<String>()
+        session = FakeSshSession(responseFor = { type, payload ->
+            if (type != SSH_FXP_OPEN) {
+                assertContentEquals(stringPayload(token), payload.copyOfRange(0, 5))
+            }
+            // An unrelated response must not complete this caller.
+            session.enqueueRead(responsePacket(SSH_FXP_STATUS, -1, statusPayload(SftpStatusCode.FAILURE)))
+            assertEquals(request[1], reply[1])
+            when (reply[0]) {
+                "ReceiveHandle" -> response(SSH_FXP_HANDLE, stringPayload(token))
+                "ReceiveData" -> response(SSH_FXP_DATA, stringPayload(data))
+                "ReceiveStatus" -> response(SSH_FXP_STATUS, statusPayload(SftpStatusCode.OK))
+                else -> error(reply.toString())
+            }
+        })
+        val client = createClient(session)
+        var handle: SftpFileHandle? = null
+        try {
+            while (steps.hasNext()) {
+                request = steps.next()
+                reply = steps.next()
+                when (request[3]) {
+                    "SEND_OPEN_FILE" -> {
+                        handle = assertSuccess(client.open("/file", setOf(SftpOpenFlag.READ)))
+                        assertContentEquals(token, handle.handle)
+                        assertEquals(SSH_FXP_OPEN, session.requestTypes.last())
+                    }
+
+                    "SEND_READ" -> {
+                        val result = client.read(checkNotNull(handle), 0, 1)
+                        if (reply[3] == "Reject") {
+                            assertIs<SftpResult.ProtocolError>(result)
+                        } else {
+                            assertContentEquals(data, assertSuccess(result))
+                        }
+                        assertEquals(SSH_FXP_READ, session.requestTypes.last())
+                    }
+
+                    "SEND_CLOSE_HANDLE" -> {
+                        assertSuccess(client.close(checkNotNull(handle)))
+                        handle = null
+                        assertEquals(SSH_FXP_CLOSE, session.requestTypes.last())
+                    }
+
+                    else -> error(request.toString())
+                }
+            }
+            assertEquals(session.requestIds.size, session.requestIds.distinct().size)
+        } finally {
+            client.close()
+        }
+    }
+
     private suspend fun createClient(session: FakeSshSession): SftpClient {
         session.enqueueRead(packet(SSH_FXP_VERSION, ByteBuffer.allocate(4).putInt(3).array()))
         return assertSuccess(SftpClientImpl.create(session))
