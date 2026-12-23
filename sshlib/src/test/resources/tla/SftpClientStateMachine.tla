@@ -31,7 +31,7 @@ ClosedSessionClosesHandles ==
 HandleTypeOKAndOperationsGuarded ==
     /\ (event \in {"ReadFile", "WriteFile"} => activeHandle # 0 /\ previousHandles[activeHandle] = "OpenFile")
     /\ (event = "ReadDir" => activeHandle # 0 /\ previousHandles[activeHandle] = "OpenDir")
-    /\ (event = "CloseHandle" => activeHandle # 0 /\ previousHandles[activeHandle] \in {"PendingFile", "PendingDir", "OpenFile", "OpenDir"})
+    /\ (event = "CloseHandle" => activeHandle # 0 /\ previousHandles[activeHandle] \in {"OpenFile", "OpenDir"})
 
 \* Invariant 3: Handle Isolation
 \* Targeted handle operations alter only the intended handle, keeping siblings unchanged.

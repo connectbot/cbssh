@@ -44,6 +44,74 @@ a client. Peer behavior, transport outcomes and verification results are inputs.
    assumptions and evidence still needed. Keep an obligation open if its only
    evidence is a guard that assumes the desired result.
 
+## Comparing independent specifications with the generated models
+
+Run `./gradlew :sshlib:checkTlaComparisons`. The expected behavior lives in
+handwritten modules. They import no generated definitions. They use the same
+observable labels so that a reviewer can compare the two sides. Only the
+comparison modules import both sides. Keep this dependency direction when
+adding a protocol operation. Derive the expectation from the protocol or an
+explicit client policy before inspecting the generated transition.
+
+| Boundary | Independent decision | Comparison |
+|---|---|---|
+| [Transport and authentication](TransportReference.tla) | From the phase, saved state, pending authentication, strict negotiation and verification facts, compute legal inputs, their origins, resulting state and effects. Include protocol-error exits and rekey initiated locally, by a timer or by the peer. | [SshComparison](SshComparison.tla) observes the generated SSH `Next` relation. |
+| [Channel lifecycle](ChannelReference.tla) | Derive commands from the open handshake, directional EOF and close state. Distinguish connection-owned operations from direct attempts. Predict the updated slot vector and effects, including silent late packets and invalid IDs. | The same SSH comparison also checks the generated eligibility decision. An accepted late EOF and a refused attempt can both have empty effects. |
+| [Global requests](GlobalReference.tla) | Require authenticated dispatch and exact registration, transmission and completion effects. Derive outstanding obligations from submission history minus completed IDs. Cancellation never changes that difference. | SSH checks dispatch. [GlobalComparison](GlobalComparison.tla) compares the separate [request model](SshRequests.tla) with the history specification, including interleaved channel replies and shutdown. Kotlin replay supplies the implementation evidence. |
+| [SFTP v3](SftpReference.tla) | Compute commands from usable handles and free request IDs. Derive responses from pending request types and the original target. Predict session, handle and request tables, event origin and effect. | [SftpComparison](SftpComparison.tla) observes the generated SFTP `Next` relation for every reachable table. |
+
+### Why the comparison runs in both directions
+
+For a reachable implementation state, map its protocol fields to a reference
+state. Check the initial mapping first. Then enforce two independent obligations.
+
+- **`Allowed`** requires every implementation step to be permitted. The adapter
+  runs the actual `Next` and records whether the observed label, result and
+  post-state agree. A mismatch sets `agrees` to false. Never use agreement as a
+  guard on `Next`. That would silently remove the edge we want TLC to report.
+- **`Required`** asks whether every reference input has an enabled implementation
+  step, including the relevant origin or target IDs. The request comparison
+  asks for each permitted ledger outcome. `ENABLED` ranges over the entire
+  implementation `Next`, so deleting a branch while leaving its definition
+  intact fails. The diagnostic prints the missing label or outcome and TLC
+  reports the prefix that reached the state.
+
+For example, remove the authentication success branch. A rule about the
+previous state of successful authentications can still hold vacuously.
+`Required` fails in the authenticating phase. Conversely, if the branch exists
+but produces the wrong effects, `Allowed` fails on that edge. A rejected
+channel attempt has an explicit no-op representation. Most other prohibited
+inputs have no enabled step. A mandatory protocol error is a required step
+with disconnect effects, so silently dropping it also fails.
+
+The reference describes the **client's chosen behavior** within its input
+alphabet. A required step means that the client must support that input in
+that state. It does not require that the environment eventually choose it.
+The comparison checks immediate availability and safety. Fairness and
+eventual settlement are separate obligations. Sets of effects cannot establish
+ordering or multiplicity within a callback. Hostile packet injection, raw
+bytes, scheduler choices and the full product of dispatch with queue state
+remain outside these comparisons.
+
+### Bounds and regression controls
+
+The [SSH comparison](SshComparison.cfg) runs with one channel and a view
+retaining transport facts, channel slots and the agreement flag. Retaining
+the flag prevents an incorrect edge to an already seen state from disappearing.
+The extended job also checks one channel without the view and two with it.
+The [request comparison](GlobalComparison.cfg) uses two global IDs, three in
+the extended job, plus two local IDs. The [SFTP comparison](SftpComparison.cfg)
+uses two handles and two request IDs. Neither request nor SFTP comparison
+merges states using a view.
+
+The [comparison runner](../../python/check_tla.py) checks unmodified baselines
+first. It then mutates isolated generated files or the explicit request queue
+while holding the reference fixed. Removed inputs must violate `Required`.
+Unexpected transitions, changed results, discarded obligations and incorrect
+state updates must violate `Allowed`. Each replacement must have exactly one
+target. The older invariant mutations and implementation faults remain
+separate controls.
+
 ## Obligations by protocol boundary
 
 The names below refer to executable checks. The linked configurations determine
@@ -172,6 +240,14 @@ for packet semantics.
 | Guard file and directory operations by handle state. Promote exactly the mapped pending handle on a handle response and preserve siblings. Capture the target before clearing the mapping. | `HandleTypeOKAndOperationsGuarded`, `HandlePromotionSafety`, `HandleIsolation` |
 | Match each covered response type against the prior pending request. Clear that request and preserve other in-flight requests. | `ResponseSemanticMatching`, `RequestCorrelationAndNonInterference` |
 
+An open reserves a slot until the server returns a handle or STATUS.
+Only a confirmed file or directory can be closed. STATUS in response to an
+open releases the reservation, clears its request-to-handle mapping and
+allows reuse. The first independent comparison exposed both premature CLOSE
+and a dangling mapping after STATUS in the generator. Keep the
+`premature-close` and `retain-failed-open` controls. These findings concern
+the abstraction. They do not establish a corresponding runtime defect.
+
 ## What justifies trusting a run
 
 ### Bounds and reductions
@@ -227,7 +303,7 @@ is defective. Keep them visible when describing coverage.
 
 | Question still open | Evidence needed to close it |
 |---|---|
-| Can every important premise actually occur? | Add positive witnesses for each critical branch, including strict negotiation after earlier traffic, each verification path, rekey restoration and rejection. Check the converse of conditional assertions. For example, `StrictKexInitMustBeFirst` describes a disconnect when one occurs. By itself it cannot force a disconnect after earlier traffic. |
+| Can every important premise actually occur? | Add positive witnesses for each critical branch, including strict negotiation after earlier traffic, each verification path, rekey restoration and rejection. The comparison now requires a strict disconnect after earlier traffic in the model. Add direct Kotlin witnesses for these paths and check the observable effects. |
 | Do the separate connection, writer, request and channel rules hold together? | Check a shared execution across registration, rekey, buffered dispatch, cancellation and shutdown. Include write failure between registration and transmission. Require each admitted operation to have exactly one terminal outcome and all resources to be reclaimed. |
 | Does channel flow control preserve bytes and credit? | Model data sizes, window adjustments, bounded buffering, concurrent channels and identifier reuse. Check conservation, no overflow, no duplicate delivery and isolation for session, forwarding and agent paths. |
 | Does Kotlin implement all modeled transitions and rejections? | Expand generated input replay beyond global requests. Check both allowed and refused operations at connection, channel and SFTP boundaries, including outstanding IDs, wrong responses and cleanup. Compare state and outputs across alternative coroutine schedules. |
@@ -241,6 +317,8 @@ is defective. Keep them visible when describing coverage.
 - [ ] Update the Kotlin declarations and regenerate with
       `./gradlew :sshlib:generateTla` if applicable. Review the generated diff.
       Maintain handwritten rules independently.
+- [ ] Update the independent input, output and state rules. Check both allowed
+      and required steps, including a removed-branch control for new inputs.
 - [ ] Register each property in every relevant profile. Review the input
       alphabet, bounds, action constraints and view. Explain exclusions.
 - [ ] Show a reachable positive case and a fault that fails for the intended

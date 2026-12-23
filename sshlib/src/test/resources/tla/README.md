@@ -16,19 +16,43 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 | Gradle task in :sshlib | Checks |
 |---|---|
 | checkTla | PR suite including all existing SSH, SFTP and Terrapin profiles |
-| checkTlaReference | One channel with no state projection |
+| checkTlaReference | Run the existing SSH lifecycle invariants on one channel without state projection |
+| checkTlaComparisons | Check independent specifications against SSH, SFTP and request behavior in both directions, then run 16 comparison mutations |
 | checkTlaMutations | SSH and SFTP mutations with and without projection, plus writer and request mutations |
 | checkTlaProgress | Small writer and request models, success witnesses and stalled controls |
 | checkTlaTraces | Check packet, channel and receipt events from the regular test classes |
 | checkTlaCounterexamples | Generate six disabled global-request inputs with TLC and replay them in Kotlin |
 | checkTlaImplementation | Compare observed Kotlin states to the request and writer models, including seven seeded Kotlin faults |
-| checkTlaExtended | Separate PR and scheduled job with two channels unreduced, larger queues and overlapping rekeys |
+| checkTlaExtended | Separate PR and scheduled job with two channels unreduced, larger queues, expanded comparisons and overlapping rekeys |
 
 Run ./gradlew :sshlib:generateTla after changing runtime transition declarations.
 Unit tests compare the generated modules to the declarations. Keep the reference
 rules handwritten. Normal JVM tests do not require TLC. Generated scenarios,
 recordings and diagnostic logs live under sshlib/build/tla. Replay failures
 report a one-based event index matching the line in the corresponding trace.
+
+## Independent comparison checks
+
+Run `./gradlew :sshlib:checkTlaComparisons` to test for both extra and missing
+behavior. The [comparison strategy](PROOF_STRATEGY.md#comparing-independent-specifications-with-the-generated-models)
+describes the state mappings and the assumptions behind them. The comparison
+suite is included in `checkTla`. The separately named `checkTlaReference`
+predates the handwritten models and checks the original SSH invariants
+without a view.
+
+| Comparison | Examples that must fail `Required` | Examples that must fail `Allowed` |
+|---|---|---|
+| Global dispatch and reply queue | missing-global-send, missing-global-reply | global-wrong-result, discard-cancelled, early-global |
+| Channel lifecycle | missing-open | eof-wrong-direction, missing-late-eof |
+| Transport and authentication | missing-kex, missing-auth, missing-timer | wrong-resume |
+| SFTP lifecycle and requests | missing-read | premature-close, retain-failed-open, misroute-data |
+
+Inspect `sshlib/build/tla/Comparisons/<case>/result.log`. A missing step
+prints its input or expected outcome before the invariant failure. For an
+unexpected step, inspect the last two states, including the event, target IDs
+and effects. The isolated directory also contains the exact `check.cfg` and
+modules used by TLC. Change the handwritten rules only when the requirement
+changes. Regenerate only the implementation side.
 
 ## Evidence and bounds
 

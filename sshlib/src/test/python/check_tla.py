@@ -12,7 +12,8 @@ ROOT = Path("build/tla")
 CLIENT = "SshClientStateMachine"
 BASE = (SOURCE / (CLIENT + ".cfg")).read_text()
 profile, java, jar, *classpath = sys.argv[1:]
-if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces", "Implementation", "Counterexamples"}:
+if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces",
+                   "Implementation", "Counterexamples", "Comparisons"}:
     raise ValueError(f"Unknown profile {profile}")
 
 
@@ -98,6 +99,72 @@ CHECK_DEADLOCK FALSE
     path = work / "request.steps"
     path.write_text("\n".join(steps) + "\n")
     return path
+
+
+def comparisons(extended=False):
+    # Change only the implementation side. The reference and adapter stay
+    # byte-for-byte identical for each baseline and its negative controls.
+    def run(case):
+        model, name, *mutation = case
+        module = model + "Comparison"
+        config = (SOURCE / (module + ".cfg")).read_text()
+        if name == "SshComparisonFull":
+            config = config.replace("VIEW ComparisonView", "")
+        elif extended:
+            config = config.replace("MaxChannels = 1", "MaxChannels = 2")
+            config = config.replace("Capacity = 2", "Capacity = 3")
+        files = {}
+        expected = None
+        if mutation:
+            expected, before, after = mutation
+            filename = "SshRequests.tla" if model == "Global" else model + "ClientStateMachineGenerated.tla"
+            original = (SOURCE / filename).read_text()
+            if original.count(before) != 1:
+                raise ValueError(f"Stale comparison mutation {name}")
+            files[filename] = original.replace(before, after)
+        check(name, module, config, files=files, expected=expected)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        if extended:
+            list(pool.map(run, [("Ssh", "SshComparisonFull"), ("Ssh", "SshComparison"),
+                                ("Global", "GlobalComparison")]))
+            return
+        list(pool.map(run, [(m, m + "Comparison") for m in ("Ssh", "Global", "Sftp")]))
+        # Removing a disjunct leaves the action definition intact. Looking at
+        # the table or checking invariants only on taken steps would miss it.
+        cases = [
+            ("Global", "missing-global-reply", "Required",
+             r"~StallReply /\ i \in waiting", r"~StallReply /\ i \in waiting /\ i \in Local"),
+            ("Global", "discard-cancelled", "Allowed",
+             "UNCHANGED <<queue, waiting, done, closed, issued, replied>>",
+             "queue' = <<>> /\\ UNCHANGED <<waiting, done, closed, issued, replied>>"),
+            ("Ssh", "missing-global-send", "Required", r"    \/ SEND_GLOBAL_REQUEST" + "\n", ""),
+            ("Ssh", "global-wrong-result", "Allowed",
+             '{"CompleteGlobalRequestSuccess"}', '{"CompleteGlobalRequestFailure"}'),
+            ("Ssh", "missing-open", "Required", r"    \/ OPEN_CHANNEL" + "\n", ""),
+            ("Ssh", "eof-wrong-direction", "Allowed",
+             '<<"OPEN", "ReceiveEof", "REMOTE_EOF">>', '<<"OPEN", "ReceiveEof", "LOCAL_EOF">>'),
+            ("Ssh", "missing-late-eof", "Allowed",
+             '    <<"CLOSE_SENT", "ReceiveEof", "CLOSE_SENT">>,\n', ""),
+            ("Ssh", "missing-timer", "Required",
+             """origin' \\in {"LocalCommand", "ParsedPacket", "Timer"}""",
+             """origin' \\in {"LocalCommand", "ParsedPacket"}"""),
+            ("Ssh", "missing-kex", "Required", r"    \/ RECEIVE_KEX_DH_REPLY" + "\n", ""),
+            ("Ssh", "missing-auth", "Required", r"    \/ AUTHENTICATION_SUCCESS" + "\n", ""),
+            ("Ssh", "early-global", "Allowed",
+             "SEND_GLOBAL_REQUEST ==\n" + r'    /\ state \in {"Authenticated"}',
+             "SEND_GLOBAL_REQUEST ==\n" + r'    /\ state \in {"Authenticated","AuthenticationReady"}'),
+            ("Ssh", "wrong-resume", "Allowed", "state' = history", 'state\' = "AuthenticationReady"'),
+            ("Sftp", "missing-read", "Required", r"    \/ ReadFileOp" + "\n", ""),
+            ("Sftp", "premature-close", "Allowed",
+             'handles[activeHandle\'] \\in {"OpenFile", "OpenDir"}',
+             'handles[activeHandle\'] \\in {"PendingFile", "OpenFile", "OpenDir"}'),
+            ("Sftp", "retain-failed-open", "Allowed",
+             "requestHandles' = [requestHandles EXCEPT ![activeRequest'] = 0]", "requestHandles' = requestHandles"),
+            ("Sftp", "misroute-data", "Allowed",
+             'effects\' = {"DELIVER_DATA"}', 'effects\' = {"DELIVER_NAME"}'),
+        ]
+        list(pool.map(run, cases))
 
 
 def reference(size):
@@ -375,9 +442,12 @@ elif profile == "Implementation":
 
     for case in recordings(ROOT / profile, java, *classpath):
         refinement(*case)
+elif profile == "Comparisons":
+    comparisons()
 elif profile == "Reference":
     reference(1)
 elif profile == "Extended":
+    comparisons(extended=True)
     progress(3)
     reference(2)
 elif profile == "Mutations":

@@ -1,6 +1,6 @@
 ---- MODULE SftpClientStateMachineGenerated ----
 \* Generated from SftpStateMachine. Do not edit.
-\* Model SHA-256: 0e9d5989ec37d0c1235361988b2916d341dc9d8fadd772cd873487ec704ac1ca
+\* Model SHA-256: 4059522e97e3f37de0fbc31c5eb70f01618ee86e404c86b15a72717894c5694e
 EXTENDS Naturals
 
 CONSTANT MaxHandles, MaxRequests
@@ -8,9 +8,9 @@ CONSTANT MaxHandles, MaxRequests
 HandleIDs == 1..MaxHandles
 RequestIDs == 1..MaxRequests
 
-VARIABLES state, previousState, event, origin, effects, previousHandles, activeHandle, handles, previousPendingRequests, activeRequest, pendingRequests, requestHandles
+VARIABLES state, previousState, event, origin, effects, previousHandles, activeHandle, activeRequest, handles, previousPendingRequests, pendingRequests, requestHandles
 
-vars == <<state, previousState, event, origin, effects, previousHandles, activeHandle, handles, previousPendingRequests, activeRequest, pendingRequests, requestHandles>>
+vars == <<state, previousState, event, origin, effects, previousHandles, activeHandle, activeRequest, handles, previousPendingRequests, pendingRequests, requestHandles>>
 
 States == {"CLOSED", "READY", "UNINITIALIZED", "WAIT_VERSION"}
 Events == {"CloseHandle", "Disconnect", "OpenDir", "OpenFile", "ReadDir", "ReadFile", "ReceiveAttrs", "ReceiveData", "ReceiveHandle", "ReceiveName", "ReceiveStatus", "ReceiveVersion", "Request", "SendInit", "WriteFile"}
@@ -26,9 +26,9 @@ Init ==
     /\ effects = {}
     /\ previousHandles = [h \in HandleIDs |-> "Unallocated"]
     /\ activeHandle = 0
+    /\ activeRequest = 0
     /\ handles = [h \in HandleIDs |-> "Unallocated"]
     /\ previousPendingRequests = [r \in RequestIDs |-> "None"]
-    /\ activeRequest = 0
     /\ pendingRequests = [r \in RequestIDs |-> "None"]
     /\ requestHandles = [r \in RequestIDs |-> 0]
 
@@ -41,9 +41,9 @@ DISCONNECT_READY ==
     /\ effects' = {"DISCONNECT_SFTP"}
     /\ previousHandles' = handles
     /\ activeHandle' = 0
+    /\ activeRequest' = 0
     /\ handles' = [h \in HandleIDs |-> IF handles[h] = "Unallocated" THEN "Unallocated" ELSE "Closed"]
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' = 0
     /\ pendingRequests' = [r \in RequestIDs |-> "None"]
     /\ requestHandles' = [r \in RequestIDs |-> 0]
 
@@ -56,9 +56,9 @@ DISCONNECT_UNINITIALIZED ==
     /\ effects' = {"DISCONNECT_SFTP"}
     /\ previousHandles' = handles
     /\ activeHandle' = 0
+    /\ activeRequest' = 0
     /\ handles' = [h \in HandleIDs |-> IF handles[h] = "Unallocated" THEN "Unallocated" ELSE "Closed"]
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' = 0
     /\ pendingRequests' = [r \in RequestIDs |-> "None"]
     /\ requestHandles' = [r \in RequestIDs |-> 0]
 
@@ -71,9 +71,9 @@ DISCONNECT_WAIT_VERSION ==
     /\ effects' = {"DISCONNECT_SFTP"}
     /\ previousHandles' = handles
     /\ activeHandle' = 0
+    /\ activeRequest' = 0
     /\ handles' = [h \in HandleIDs |-> IF handles[h] = "Unallocated" THEN "Unallocated" ELSE "Closed"]
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' = 0
     /\ pendingRequests' = [r \in RequestIDs |-> "None"]
     /\ requestHandles' = [r \in RequestIDs |-> 0]
 
@@ -86,9 +86,9 @@ RECEIVE_VERSION_WAIT_VERSION ==
     /\ effects' = {"RECEIVE_VERSION"}
     /\ previousHandles' = handles
     /\ activeHandle' = 0
+    /\ activeRequest' = 0
     /\ handles' = handles
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' = 0
     /\ pendingRequests' = pendingRequests
     /\ requestHandles' = requestHandles
 
@@ -101,9 +101,9 @@ SEND_INIT_UNINITIALIZED ==
     /\ effects' = {"SEND_INIT"}
     /\ previousHandles' = handles
     /\ activeHandle' = 0
+    /\ activeRequest' = 0
     /\ handles' = handles
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' = 0
     /\ pendingRequests' = pendingRequests
     /\ requestHandles' = requestHandles
 
@@ -116,9 +116,9 @@ AllocateHandle ==
     /\ effects' = {"SEND_OPEN_FILE"}
     /\ previousHandles' = handles
     /\ activeHandle' \in HandleIDs
+    /\ activeRequest' \in RequestIDs
     /\ handles' = [handles EXCEPT ![activeHandle'] = "PendingFile"]
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' \in RequestIDs
     /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingOpen"]
     /\ requestHandles' = [requestHandles EXCEPT ![activeRequest'] = activeHandle']
     /\ handles[activeHandle'] = "Unallocated"
@@ -133,9 +133,9 @@ AllocateDirHandle ==
     /\ effects' = {"SEND_OPEN_DIR"}
     /\ previousHandles' = handles
     /\ activeHandle' \in HandleIDs
+    /\ activeRequest' \in RequestIDs
     /\ handles' = [handles EXCEPT ![activeHandle'] = "PendingDir"]
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' \in RequestIDs
     /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingOpen"]
     /\ requestHandles' = [requestHandles EXCEPT ![activeRequest'] = activeHandle']
     /\ handles[activeHandle'] = "Unallocated"
@@ -150,9 +150,9 @@ ReadFileOp ==
     /\ effects' = {"SEND_READ"}
     /\ previousHandles' = handles
     /\ activeHandle' \in HandleIDs
+    /\ activeRequest' \in RequestIDs
     /\ handles' = handles
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' \in RequestIDs
     /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingRead"]
     /\ requestHandles' = requestHandles
     /\ handles[activeHandle'] = "OpenFile"
@@ -167,9 +167,9 @@ WriteFileOp ==
     /\ effects' = {"SEND_WRITE"}
     /\ previousHandles' = handles
     /\ activeHandle' \in HandleIDs
+    /\ activeRequest' \in RequestIDs
     /\ handles' = handles
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' \in RequestIDs
     /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingWrite"]
     /\ requestHandles' = requestHandles
     /\ handles[activeHandle'] = "OpenFile"
@@ -184,9 +184,9 @@ ReadDirOp ==
     /\ effects' = {"SEND_READDIR"}
     /\ previousHandles' = handles
     /\ activeHandle' \in HandleIDs
+    /\ activeRequest' \in RequestIDs
     /\ handles' = handles
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' \in RequestIDs
     /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingReadDir"]
     /\ requestHandles' = requestHandles
     /\ handles[activeHandle'] = "OpenDir"
@@ -201,12 +201,12 @@ CloseHandleOp ==
     /\ effects' = {"SEND_CLOSE_HANDLE"}
     /\ previousHandles' = handles
     /\ activeHandle' \in HandleIDs
+    /\ activeRequest' \in RequestIDs
     /\ handles' = [handles EXCEPT ![activeHandle'] = "Closed"]
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' \in RequestIDs
     /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingClose"]
     /\ requestHandles' = requestHandles
-    /\ handles[activeHandle'] \in {"PendingFile", "PendingDir", "OpenFile", "OpenDir"}
+    /\ handles[activeHandle'] \in {"OpenFile", "OpenDir"}
     /\ pendingRequests[activeRequest'] = "None"
 
 RequestOp ==
@@ -218,9 +218,9 @@ RequestOp ==
     /\ effects' = {"SEND_REQUEST"}
     /\ previousHandles' = handles
     /\ activeHandle' = 0
+    /\ activeRequest' \in RequestIDs
     /\ handles' = handles
     /\ previousPendingRequests' = pendingRequests
-    /\ activeRequest' \in RequestIDs
     /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingRequest"]
     /\ requestHandles' = requestHandles
     /\ pendingRequests[activeRequest'] = "None"
@@ -251,9 +251,9 @@ FulfillResponse ==
        /\ effects' = {"DELIVER_DATA"}
        /\ previousHandles' = handles
        /\ activeHandle' = 0
+       /\ activeRequest' \in RequestIDs
        /\ handles' = handles
        /\ previousPendingRequests' = pendingRequests
-       /\ activeRequest' \in RequestIDs
        /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "None"]
        /\ requestHandles' = requestHandles
        /\ pendingRequests[activeRequest'] = "PendingRead"
@@ -265,9 +265,9 @@ FulfillResponse ==
        /\ effects' = {"DELIVER_NAME"}
        /\ previousHandles' = handles
        /\ activeHandle' = 0
+       /\ activeRequest' \in RequestIDs
        /\ handles' = handles
        /\ previousPendingRequests' = pendingRequests
-       /\ activeRequest' \in RequestIDs
        /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "None"]
        /\ requestHandles' = requestHandles
        /\ pendingRequests[activeRequest'] = "PendingReadDir"
@@ -279,11 +279,11 @@ FulfillResponse ==
        /\ effects' = {"DELIVER_STATUS"}
        /\ previousHandles' = handles
        /\ activeHandle' = 0
-       /\ handles' = handles
-       /\ previousPendingRequests' = pendingRequests
        /\ activeRequest' \in RequestIDs
+       /\ handles' = IF requestHandles[activeRequest'] = 0 THEN handles ELSE [handles EXCEPT ![requestHandles[activeRequest']] = "Unallocated"]
+       /\ previousPendingRequests' = pendingRequests
        /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "None"]
-       /\ requestHandles' = requestHandles
+       /\ requestHandles' = [requestHandles EXCEPT ![activeRequest'] = 0]
        /\ pendingRequests[activeRequest'] # "None"
     \/ /\ state = "READY"
        /\ state' = "READY"
@@ -293,9 +293,9 @@ FulfillResponse ==
        /\ effects' = {"DELIVER_ATTRS"}
        /\ previousHandles' = handles
        /\ activeHandle' = 0
+       /\ activeRequest' \in RequestIDs
        /\ handles' = handles
        /\ previousPendingRequests' = pendingRequests
-       /\ activeRequest' \in RequestIDs
        /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "None"]
        /\ requestHandles' = requestHandles
        /\ pendingRequests[activeRequest'] = "PendingRequest"
