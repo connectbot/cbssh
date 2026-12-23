@@ -6,7 +6,7 @@ conditions. A change that preserves the names of the states can still lose a
 reply, deliver data to a sibling channel, or acknowledge an unwritten packet.
 Those outcomes are part of the specification.
 
-This is the requirements register for the models. The [verification guide](README.md)
+This guide explains the [requirements register](requirements.tsv). The [verification guide](README.md)
 maps requirements to Kotlin classes, commands, fixtures and negative controls.
 Use both when changing a transition, callback, packet handler, queue or observer.
 
@@ -16,6 +16,126 @@ Replay compares selected Kotlin executions with those models in both directions.
 There is no general refinement proof for the JVM implementation, no proof for
 arbitrary bounds and no end-to-end proof of SSH security. The library models
 a client. Peer behavior, transport outcomes and verification results are inputs.
+
+## Measuring critical requirements
+
+Our release target is L4 for **every row** in the
+[critical requirements register](requirements.tsv), detection of every
+[registered control](controls.tsv), and an explanation for every changed or
+retired baseline row. Count requirements, including newly identified gaps.
+Never use states explored, test counts or a percentage of lines as the
+denominator. One weakly covered obligation blocks the target even if a
+different subsystem has thousands of checks.
+
+### Scope and applicability
+
+A row covers one client behavior whose failure could admit an unauthorized
+operation, corrupt or misroute a message, lose data or a reply, strand a
+caller, leak ownership or prevent progress under promised service conditions.
+The initial inventory has 55 rows. It groups related inputs that share a
+single decision and lists the evidence for each. Audit the inventory when
+adding a feature, changing an assumption or investigating a defect.
+
+| IDs | Source and applicability |
+|---|---|
+| WIRE, KEX | [SSH transport](https://www.rfc-editor.org/rfc/rfc4253.html), the client handshake deadline, configured trust and algorithm policy, strict KEX, OpenSSH certificates and host updates. Check ordering, acceptance, rejection and effects. |
+| EXT, AUTH | [Extension negotiation](https://www.rfc-editor.org/rfc/rfc8308.html), [user authentication](https://www.rfc-editor.org/rfc/rfc4252.html), [interactive challenges](https://www.rfc-editor.org/rfc/rfc4256.html) and ping correlation. Include failed, repeated, interrupted and partial attempts. |
+| CHAN, FLOW, REQ | [SSH connection protocol](https://www.rfc-editor.org/rfc/rfc4254.html) and client delivery contracts. Include pending work, wrong recipients, both stream directions, backpressure, cancellation and close. |
+| WRITE, LIVE | Client writer ownership, shutdown and conditional service under replenishment. Include both queue admission and receipt. |
+| FWD, AGENT | Direct and forwarded TCP channels, dynamic forwarding admission, delivery workers and constrained forwarded agent access. |
+| SFTP | [SFTP v3](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02), local frame limits, handle promotion, concurrent request correlation, deadlines and teardown. |
+
+This is an initial inventory of critical client contracts. Completeness is
+a human judgment. CI cannot discover a missing requirement from its absence
+in the register. The scope excludes server implementations, unsupported
+protocol versions, UI and configuration ergonomics, and throughput targets.
+Cryptographic algorithms, peer validity, time, randomness and trust decisions
+are external inputs to these models. We check how the client uses those
+inputs. Mathematical security, external provider behavior and arbitrary
+wire encodings require separate assurance. Do not exclude a client-side
+guard just because its input comes from a cryptographic provider.
+
+### Evidence levels
+
+| Level | Evidence for one obligation |
+|---|---|
+| L0 | Identified with a stable ID, source and observable contract. |
+| L1 | An executable expectation independent of the implementation. Review the property itself and its scope. |
+| L2 | All listed positive model runs completed and included the named properties. |
+| L3 | A named reachability witness or validated concrete recording exercises the premise. Each required fault is detected at its intended property. |
+| L4 | All named positive and adverse Kotlin observations also passed. For concurrency include representative competing schedules and identify the completion boundary. |
+| L5 | A general refinement proof under explicit assumptions. Outside this gate. |
+
+Each level requires the previous level. The automated gate awards no credit
+for a missing model result. It cannot decide independence, whether assertions
+are sufficiently strong or whether a test still exercises the intended
+boundary. Review those links against the actual code. Evidence at L4 can be
+direct Kotlin assertions, model-driven replay and observed histories.
+A single test with multiple outcomes can supplement the two distinct
+positive and adverse tests. A finite run cannot establish scheduler fairness.
+
+For example, SFTP-04 checks isolation with two abstract handles and request
+IDs. The Kotlin scenario opens two files, replies in reverse order, checks
+the returned handle bytes, sends a wrong-kind response to one read and
+verifies its sibling remains pending until its own DATA arrives. The fake
+session parses every complete frame in a transport write. The handles are
+opaque in Kotlin. The abstract file and directory types describe legal
+operations, with no claim that arbitrary user-supplied handles are validated
+locally or that server resources disappear when a client disconnects.
+
+### Additional bounded contracts
+
+* [SshAdmission](SshAdmission.tla) enumerates finite decision tables. It
+  checks banner length with the terminator, SSH and SFTP frame limits,
+  completeness and integrity, host proof before consultation, authorization
+  before activation, revocation, secondary host proofs, constrained agent
+  access, authentication factors, forwarding setup and deadline decisions.
+  A separate predicate checks the allowed output for each input. Nested
+  parser correctness is represented by a validity flag. Kotlin tests supply
+  concrete malformed and valid packets. One-step decisions do not model a
+  byte stream.
+* [SshServices](SshServices.tla) interleaves up to three advertisements,
+  one ping, one open with cancellation, two exit reports and closure. The
+  first advertisement controls ping support. A foreign pong cannot complete
+  a probe. The first exit report wins. The model assumes weak fairness of
+  a matching reply or open resolution while pending. It does not impose a
+  network latency guarantee.
+* [SshAgentWorker](SshAgentWorker.tla) follows one forwarded request through
+  the provider and the reply write. Provider failure must produce a failure
+  reply if written. A write failure must close the connection. Closing can
+  cancel the request before either outcome. Progress assumes weak fairness
+  of the provider and writer. This abstraction treats each callback as atomic.
+* [SftpSettlement](SftpSettlement.tla) separates two callers, admissions, receipts,
+  arrivals, cancellation and stop. A sender can wait behind an outstanding
+  frame. Shutdown must release it. A response may arrive before its write
+  receipt. Delivery requires both, for the same ID. Pending callers must
+  finish under weak fairness of the finite worker actions. Failure or stop
+  may terminate outstanding work. Kotlin tests cover cancellation before
+  and after a receipt, reordered replies and malformed sibling responses.
+  Request ID wrap and arbitrary outstanding depths remain outside the bound.
+* The replenished writer test alternates the delayed producer over eight
+  rekey gates per run. It checks actual packet selection and receipts under
+  a deterministic schedule. The simultaneous stream adjustment test holds
+  two receipts, resolves them in reverse order and also closes with both
+  outstanding. These are specific schedules for the sustained and credit
+  obligations. Neither test establishes the assumptions for all JVM schedules.
+
+### Regression policy
+
+Each control run has a case ID, a model and the expected violation. Count
+projected and full runs separately because a projection can hide a defect.
+The count includes seeded Kotlin faults, corrupted observations and
+deliberately stalled progress. A witness search that intentionally falsifies
+a test-only invariant is excluded. A surviving fault, different failure,
+missing case, duplicate ID or unrelated tool error fails verification.
+A green baseline is required independently of the controls.
+
+Compare the register and control list with the PR base or previous push.
+Each edited or removed row needs a change-specific rationale in
+[coverage-changes.tsv](coverage-changes.tsv). The checker reports the digest
+of the ID, previous row and replacement. Review the explanation with the
+diff. A rationale cannot waive missing current evidence. A base predating
+the register establishes an initial baseline only. Report that distinction.
 
 ## How to establish a claim
 
@@ -387,7 +507,7 @@ generated transition tables. Keep each projection explicit.
 
 | Witness | Required observation in Kotlin | Boundary |
 |---|---|---|
-| [Transport](TransportWitness.tla) | Strict initial KEX, failed authentication followed by retry, restoration of an outstanding authentication across rekey, eventual success, and strict rejection after earlier traffic. Probe disabled authentication, rekey and NEWKEYS commands. Compare phase, pending flag, exchange flag, strict mode, callback effects and reset arguments. | ECDH reply path with callback doubles. Packet contents, trust decisions and installation of protection remain outside this replay. |
+| [Transport](TransportWitness.tla) | Strict initial KEX, failed authentication followed by retry, restoration of an outstanding authentication across rekey, eventual success, and strict rejection after earlier traffic. Probe disabled authentication, rekey and NEWKEYS commands. Compare phase, pending flag, exchange flag, strict mode, callback effects and reset arguments. | ECDH retry and strict initial exchange using fixed-group DH and group exchange with callback doubles. Packet contents, trust decisions and installation of protection remain outside this replay. |
 | [Channel](ChannelWitness.tla) | Reach all seven phases from OPENING. Rebuild the prefix in a fresh machine for every command. Compare acceptance, destination and the exact effect set of the single callback. A refusal must leave state unchanged without a callback. | Thirteen operations per phase. Connection-owned creation and disconnection are separate. |
 | [Window](WindowWitness.tla) | Exhaust four bytes, consume, advertise and reuse credit. Probe one byte over capacity. Resume a five-byte send from one byte with two grants. Check chunk sizes, remote balance, zero and overflowing adjustments. | The local helper restores credit when it returns the adjustment. The model adds it at advertisement. Compare available plus due between these events. |
 | [SFTP](SftpWitness.tla) | Open, read and close one file. Check wire request types, handle bytes, returned data and status through the client and dispatcher. Inject an unrelated response before the matching one. Require a protocol error for HANDLE in place of DATA. | Two abstract request slots can be reused. The fake session echoes actual wire IDs. The wrong-kind trace ends at refusal, with no claim about retaining the pending slot. |
@@ -495,11 +615,11 @@ is defective. Keep them visible when describing coverage.
 
 | Question still open | Evidence needed to close it |
 |---|---|
-| Which paths still lack positive witnesses? | Add independent success and rejection witnesses for other KEX methods, host verification outcomes and interrupted authentication methods beyond the ECDH retry trace. |
+| Which paths still lack positive witnesses? | Extend rejection and retry replay across methods. Include interrupted authentication, host verification and trust changes in one trace. |
 | Does the composed execution match every Kotlin boundary? | Compare registration, actual wire delivery, buffered replies, writer receipts, deferrals and shutdown on one shared timeline. Include partially delivered batches and multiple rekeys. |
-| Does credit survive all worker schedules? | Observe concurrent adjustment callbacks and their wire order, stale callbacks after recipient reuse, listener replacement, cancellation during delivery and agent channels. |
-| Which refused inputs remain unchecked in Kotlin? | Expand SFTP replay to concurrent outstanding IDs, directory handles and cleanup after rejection. Vary coroutine schedules and observe downstream effects of accepted callbacks. |
-| Does production provide the service assumed under load? | Measure queue selection and exchange opportunities under repeated rekey, competing writers and delayed reads. Establish when the runtime guarantees service during an open gate. |
+| Does credit survive all worker schedules? | Extend the two-receipt schedules to wire order, stale callbacks after recipient reuse, listener replacement, cancellation during delivery and agent channels. |
+| Which refused inputs remain unchecked in Kotlin? | Extend the concurrent SFTP Kotlin cases to model-driven replay with directory handles, ID wrap and cleanup after rejection. Vary coroutine schedules and observe downstream effects of accepted callbacks. |
+| Does production provide the service assumed under load? | Extend the eight-round rekey schedule to delayed reads and arbitrary producer interleavings. Establish when the runtime guarantees service during an open gate. |
 | Are trust inputs and byte-level observations faithful? | Independently test parsing, negotiated algorithms, transcript construction, host trust decisions, key activation and packet protection at their real boundaries. Keep cryptographic correctness and interoperability evidence separate from the lifecycle result. |
 
 ## Change review checklist
@@ -517,7 +637,10 @@ is defective. Keep them visible when describing coverage.
       reason. Include cancellation, failure and shutdown where applicable.
 - [ ] Connect the claim to an observable Kotlin effect or document the gap.
       Add a replay, snapshot comparison or direct Kotlin test as appropriate.
-- [ ] Update this register and the [coverage matrix](README.md#verification-coverage-matrix).
+- [ ] Update [requirements.tsv](requirements.tsv) and [controls.tsv](controls.tsv).
+      Verify each linked test still asserts the stated behavior. Review lost
+      coverage and document each changed or retired baseline row.
+- [ ] Update this guide and the [coverage matrix](README.md#verification-coverage-matrix).
       Record any remaining assumptions and what would discharge them.
 - [ ] Run relevant Kotlin tests and `:sshlib:checkTla`. Run
       `:sshlib:checkTlaExtended` for the larger bounds and overlapping rekey

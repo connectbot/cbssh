@@ -15,7 +15,10 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 
 | Gradle task in :sshlib | Checks |
 |---|---|
-| checkTla | PR suite including all existing SSH, SFTP and Terrapin profiles |
+| checkTla, formalVerificationCoverage | PR suite and L4 report for all registered requirements and controls |
+| checkTlaContracts | Admission decisions, service races and concurrent SFTP settlement |
+| formalKotlin | Kotlin observations for the register, including both generation checks |
+| testFormalCoverage | Unit tests for the coverage gate |
 | checkTlaReference | Run the existing SSH lifecycle invariants on one channel without state projection |
 | checkTlaComparisons | Check independent specifications against SSH, SFTP and request behavior in both directions, then run 16 comparison mutations |
 | checkTlaMutations | SSH and SFTP mutations with and without projection, plus writer and request mutations |
@@ -32,6 +35,35 @@ Unit tests compare the generated modules to the declarations. Keep the reference
 rules handwritten. Normal JVM tests do not require TLC. Generated scenarios,
 recordings and diagnostic logs live under sshlib/build/tla. Replay failures
 report a one-based event index matching the line in the corresponding trace.
+
+## Critical requirement coverage
+
+Run the full gate from the repository root with the comparison commit available locally.
+
+```bash
+FORMAL_BASE="$(git rev-parse origin/main)" ./gradlew :sshlib:formalVerificationCoverage
+```
+
+The [coverage checker](../../python/formal_coverage.py) reads successful
+profile manifests under `sshlib/build/tla/evidence` and JUnit XML from
+`formalKotlin` and `recordSshTraces`. The main profiles clear old evidence
+before running. Use the aggregate task to produce a complete report in
+`sshlib/build/tla/coverage/coverage.md` and `coverage.json`. A failed
+prerequisite can prevent report generation. The CI job supplies the PR
+base or previous push and publishes the report when available. Without
+`FORMAL_BASE` the local run checks current evidence only.
+
+Use one tab-separated row per stable ID in [requirements.tsv](requirements.tsv).
+After the source and obligation, list model properties (`Profile/case.Property`
+or `Configuration.Property`), witnesses, controls, positive Kotlin tests
+and adverse Kotlin tests. Separate multiple required references in a cell
+with `;`. Test names use `ClassName.JUnit display name` without trailing
+parentheses. For each negative run record the case, module and intended
+violation in [controls.tsv](controls.tsv). When revising an existing row,
+review the reported change and put its digest and a specific reason on a
+tab-separated line in [coverage-changes.tsv](coverage-changes.tsv).
+See the [evidence levels and limits](PROOF_STRATEGY.md#measuring-critical-requirements)
+before adding or retiring obligations.
 
 ## Independent comparison checks
 
@@ -158,6 +190,10 @@ handle and environment abstractions still require independent review.
 
 | Requirement and source | Kotlin boundary | TLC check | Bound or assumption | Negative controls |
 |---|---|---|---|---|
+| Input, trust and policy decisions | Packet IO, handshake, agent and forwarding tests | [SshAdmission](SshAdmission.tla) | Finite input classes and external validity predicates | Accept invalid frames or unverified hosts |
+| Extension, probe, open and exit races | Client and session tests | [SshServices](SshServices.tla) | One probe and one open | Accept foreign pong or overwrite first exit |
+| Forwarded agent request | Agent channel, protocol and worker tests | [SshAgentWorker](SshAgentWorker.tla) | One request, fair provider and write | Ignore provider or transport failure |
+| SFTP completion | Dispatcher and client tests | [SftpSettlement](SftpSettlement.tla) | Two slots, independent receipts and replies | Deliver before receipt |
 | [Key exchange order and activation](https://www.rfc-editor.org/rfc/rfc4253.html#section-7) | SshClientStateMachine, SshConnection | KexEventsAreStrictlySequenced, NewKeysRequiresVerifiedTranscript, ValidEvent | Verification outcomes are inputs. One recorded connection observes activation in each direction | no-kex-init, missing-transport, missing-InboundKeys, missing-OutboundKeys |
 | Strict KEX extension and sequence reset | SshClientStateMachine, PacketIO | StrictKexProtectionSwitchesResetSequenceNumbers, StrictInitialKexRejectsNonKexPackets, SshTerrapin.NoTerrapin | Separate server-to-client prefix model with one injected packet and a sequence range of 0 to 2 | no-reset, strict-ignore, late-strict, non-strict Terrapin profile |
 | [Rekey and traffic gating](https://www.rfc-editor.org/rfc/rfc4253.html#section-9) | SshConnection, PacketWriter | RekeyStartIsWellFormed, RekeyCompletionIsWellFormed, RekeyTransitionsPreserveChannels, SshWriter.Safety | One rekey in the writer model. Buffered and overlapping runs are finite traces | rekey, wrong-resume, rekey-overwrite, data-during-kex, gate-bypass |
