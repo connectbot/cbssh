@@ -44,6 +44,50 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class PacketWriterTest {
     @Test
+    fun `replenished writers progress across repeated gates and delayed credit`() = runTest {
+        for (slow in listOf(94, 95)) {
+            val io = mockk<PacketIO>()
+            val sent = mutableListOf<Int>()
+            coEvery { io.writePacket(any(), any()) } coAnswers { sent += firstArg<Int>() }
+            val writer = PacketWriter(backgroundScope, StandardTestDispatcher(testScheduler), io, { throw it }, capacity = 2)
+            val fast = if (slow == 94) 95 else 94
+            // A producer cannot refill until its previous byte is consumed.
+            val credits = Channel<Unit>(1)
+            val delayed = backgroundScope.async {
+                repeat(8) {
+                    credits.receive()
+                    writer.writePacket(slow)
+                }
+            }
+            writer.beginKex()
+            val refill = Channel<Unit>(1)
+            val busy = backgroundScope.async {
+                repeat(8) {
+                    refill.receive()
+                    repeat(2) { writer.writePacket(fast) }
+                }
+            }
+            repeat(8) { round ->
+                refill.send(Unit)
+                runCurrent()
+                credits.send(Unit)
+                runCurrent()
+                val start = sent.size
+                writer.writePacket(2)
+                writer.writePacket(21, afterWrite = writer::completeKex)
+                runCurrent()
+                assertEquals(listOf(2, 21, fast, slow), sent.drop(start).take(4))
+                assertEquals(round + 1, sent.count { it == slow })
+                if (round < 7) writer.beginKex()
+            }
+            busy.await()
+            delayed.await()
+            assertEquals(16, sent.count { it == fast })
+            writer.close()
+        }
+    }
+
+    @Test
     fun `confined and cross dispatcher effects preserve queue order and actual receipts`() = runTest {
         for (confined in listOf(true, false)) {
             val bytes = ByteArrayTransport()

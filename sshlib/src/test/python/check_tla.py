@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -13,8 +14,17 @@ CLIENT = "SshClientStateMachine"
 BASE = (SOURCE / (CLIENT + ".cfg")).read_text()
 profile, java, jar, *classpath = sys.argv[1:]
 if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces",
-                   "Implementation", "Counterexamples", "Comparisons", "ChannelFlow", "System"}:
+                   "Implementation", "Counterexamples", "Comparisons", "ChannelFlow", "System", "Contracts"}:
     raise ValueError(f"Unknown profile {profile}")
+
+
+# Publish only after the entire profile passes, including Java replay and
+# counterexample location checks. Old TLC directories are diagnostic only.
+evidence = ROOT / "evidence" / (profile + ".json")
+evidence.parent.mkdir(parents=True, exist_ok=True)
+evidence.unlink(missing_ok=True)
+results = {}
+result_lock = Lock()
 
 
 def check(name, module, config, *, expected=None, files=None, event_index=None, dump=False):
@@ -57,6 +67,14 @@ def check(name, module, config, *, expected=None, files=None, event_index=None, 
         raise SystemExit(f"{name} expected {expected or 'success'}, exit {run.returncode}\n{out[-6000:]}")
     print(*re.findall(r"^(?:\d+ states generated|Finished in|Error:).*", out, re.M), sep="\n")
 
+    kind = "model"
+    if expected:
+        kind = "witness" if dump or expected == "NoDrain" else "control"
+    with result_lock:
+        if name in results:
+            raise ValueError(f"Duplicate TLC case {profile}/{name}")
+        results[name] = dict(kind=kind, module=module, expected=expected,
+                             properties=re.findall(r"^(?:INVARIANTS?|PROPERTY) (.+)$", config, re.M))
     return out
 
 
@@ -515,6 +533,75 @@ def lifecycle_controls(events):
     replay("lifecycle", swapped(events, "Data"), "-packet-id", "ValidEvent", event_index=first + 1)
 
 
+def mutant(name, module, config, original, replacement, invariant):
+    source = (SOURCE / (module + ".tla")).read_text()
+    if source.count(original) != 1:
+        raise ValueError(f"Missing or ambiguous mutation site for {name}")
+    check(name, module, config, files={module + ".tla": source.replace(original, replacement)},
+          expected=invariant)
+
+
+def contracts():
+    decisions = """INIT Init
+NEXT Next
+INVARIANTS DeadlineSafety ForwardSafety BannerSafety CertificateSafety FrameSafety TrustSafety AgentSafety FactorSafety
+CHECK_DEADLOCK FALSE
+"""
+    check("admission", "SshAdmission", decisions)
+    for goal in ("NoForward", "NoUnlimited", "NoBanner", "NoCertificate", "NoFrame", "NoSftpFrame", "NoTrust", "NoAgent", "NoFactor"):
+        check(goal, "SshAdmission", decisions + "INVARIANT " + goal, expected=goal, dump=True)
+    for name, before, after, prop in [
+        ("revoked-cert", r"revoked \/ ~ca", "~ca", "CertificateSafety"),
+        ("premature-ack", r"cancelled \/ ~confirmed", "cancelled", "ForwardSafety"),
+        ("deadline-disabled", r"finite /\ expired", "expired", "DeadlineSafety"),
+        ("long-version", "total <= 255", "total <= 256", "BannerSafety"),
+        ("oversize-frame", "6..35000", "6..35001", "FrameSafety"),
+        ("oversize-sftp", "1..262144", "1..262145", "FrameSafety"),
+        ("skip-integrity", r"~intact \/ ~fields", "~fields", "FrameSafety"),
+        ("skip-possession", "IF ~proof", "IF FALSE", "TrustSafety"),
+        ("ignore-policy", r"~common \/ ~allowed", "~common", "TrustSafety"),
+        ("unproven-update", "update /\\ updateProof", "update", "TrustSafety"),
+        ("unbound-agent", r"~hostbound \/ ~matches", "~hostbound", "AgentSafety"),
+        ("hidden-key", r"~exposed \/ ~path", "~path", "AgentSafety"),
+        ("withdrawn-factor", r"~offered \/ ~configured", "~configured", "FactorSafety"),
+        ("answer-aborted", "IF aborted", "IF FALSE", "FactorSafety"),
+    ]:
+        mutant(name, "SshAdmission", decisions, before, after, prop)
+
+    services = "SPECIFICATION Spec\nINVARIANT Safety\nCHECK_DEADLOCK FALSE\n"
+    check("services", "SshServices", services + "PROPERTY Progress")
+    for goal in ("NoSession", "NoLate"):
+        check(goal, "SshServices", services + "INVARIANT " + goal, expected=goal, dump=True)
+    mutant("overwrite-exit", "SshServices", services, "IF exit = 0", "IF TRUE", "Safety")
+    mutant("overwrite-ext", "SshServices", services, "IF offers = <<>> THEN b", "IF TRUE THEN b", "Safety")
+    mutant("foreign-pong", "SshServices", services, "matched' = same", "matched' = TRUE", "Safety")
+    mutant("late-open", "SshServices", services + "PROPERTY Progress",
+           'IF link = "Cancelled" THEN "Retired"', 'IF FALSE THEN "Retired"', "Progress")
+
+    check("agent", "SshAgentWorker", services + "PROPERTY Progress")
+    for goal in ("NoAnswer", "NoFailure", "NoCancel"):
+        check(goal, "SshAgentWorker", services + "INVARIANT " + goal, expected=goal, dump=True)
+    mutant("agent-after-close", "SshAgentWorker", services,
+           'THEN stage ELSE "Cancelled"', 'THEN stage ELSE stage', "Safety")
+    mutant("agent-ignore-failure", "SshAgentWorker", services, "IF providerFailed", "IF FALSE", "Safety")
+    mutant("agent-write-failure", "SshAgentWorker", services, "closed' = failure", "closed' = FALSE", "Safety")
+
+    check("service-cycle", "SshSustained",
+          'SPECIFICATION Spec\nCONSTANT Fault = "None"\nINVARIANTS Safety NoService',
+          expected="NoService", dump=True)
+
+    settlement = "SPECIFICATION Spec\nINVARIANT Correlation\nCHECK_DEADLOCK FALSE\n"
+    check("sftp", "SftpSettlement", settlement + "PROPERTY Progress")
+    for goal in ("NoOverlap", "NoBuffered", "NoBlocked"):
+        check(goal, "SftpSettlement", settlement + "INVARIANT " + goal, expected=goal, dump=True)
+    mutant("sftp-waiter", "SftpSettlement", settlement, "waiting' = {}", "waiting' = waiting", "Correlation")
+    mutant("sftp-early", "SftpSettlement", settlement, r"i \in written /\ inbox[i]", "inbox[i]", "Correlation")
+    mutant("sftp-late", "SftpSettlement", settlement, r"IF i \in Pending THEN [inbox",
+           "IF TRUE THEN [inbox", "Correlation")
+    mutant("sftp-stall", "SftpSettlement", settlement + "PROPERTY Progress",
+           "Deliver(i) == i", "Deliver(i) == FALSE /\\ i", "Progress")
+
+
 def system_models():
     pipeline = """SPECIFICATION Run
 CONSTANTS Capacity = 2 StallReply = FALSE AllowFailure = TRUE
@@ -522,13 +609,6 @@ CHECK_DEADLOCK FALSE
 INVARIANTS Consistent Outcomes
 """
     forwarding = "SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\nINVARIANT Safety\n"
-
-    def mutant(name, module, config, original, replacement, invariant):
-        source = (SOURCE / (module + ".tla")).read_text()
-        if source.count(original) != 1:
-            raise ValueError(f"Missing or ambiguous mutation site for {name}")
-        check(name, module, config, files={module + ".tla": source.replace(original, replacement)},
-              expected=invariant)
 
     def composition():
         check("pipeline", "SshPipeline", pipeline + "PROPERTY Drain")
@@ -561,7 +641,7 @@ INVARIANTS Consistent Outcomes
 def system_inputs():
     work = ROOT / profile
     goals = {
-        "Transport": ("NoRetry", "NoStrictError"),
+        "Transport": ("NoRetry", "NoStrictError", "NoDH", "NoGEX"),
         "Channel": ("NoLocal", "NoRemote", "NoBoth", "NoClose", "NoClosed"),
         "Window": ("NoRecovery", "NoResume"),
         "Sftp": ("NoFile", "NoRefusal"),
@@ -570,6 +650,9 @@ def system_inputs():
     def witness(pair):
         kind, goal = pair
         config = "INIT Start\nNEXT Next\n"
+        if kind == "Transport":
+            method = {"NoDH": "DH", "NoGEX": "GEX"}.get(goal, "ECDH")
+            config += f'CONSTANT Method = "{method}"\n'
         if kind == "Window":
             config = ('INIT Start\nNEXT Step\nCONSTANTS Direction = "Inbound" MaxInputs = 3 Stall = FALSE\n'
                       'INVARIANT ReceiveSafety\n')
@@ -590,6 +673,8 @@ def system_replay():
     directory = ROOT / profile
     paths = []
     covered = set()
+    commands = None
+    counts = {True: 0, False: 0}
 
     def csv(values):
         return ",".join(sorted(values)) or "-"
@@ -604,7 +689,13 @@ def system_replay():
                 if state["phase"] in covered:
                     continue
                 covered.add(state["phase"])
+                menu = {item[0] for item in state["menu"]}
+                if commands is None:
+                    commands = menu
+                if len(menu) != 13 or commands != menu or len(state["menu"]) != len(menu):
+                    raise ValueError(f"Incomplete channel menu for {state['phase']}")
                 for op, accepted, phase, effects in state["menu"]:
+                    counts[accepted] += 1
                     rows.append((",".join(prefix) or "-", state["phase"], op, accepted, phase, csv(effects)))
             elif kind == "Transport":
                 op, effects = state["label"]
@@ -621,6 +712,8 @@ def system_replay():
         path = directory / f"{kind}-{index}.steps"
         path.write_text("".join(" ".join(map(str, row)) + "\n" for row in rows))
         paths.append(path)
+    if counts != {True: 42, False: 49}:
+        raise ValueError(f"Review changed channel acceptance coverage {counts}")
     if covered != {"OPENING", "OPEN", "REMOTE_EOF", "LOCAL_EOF", "BOTH_EOF", "CLOSE_SENT", "CLOSED"}:
         raise ValueError(f"Missing channel phases in {covered}")
     subprocess.run([java, "-cp", classpath[0], "org.connectbot.sshlib.protocol.SystemReplay",
@@ -634,6 +727,8 @@ if profile == "Counterexamples":
     subprocess.run([java, "-cp", classpath[0], "org.connectbot.sshlib.client.GlobalRequestReplay",
                     *paths], check=True, timeout=60)
 
+elif profile == "Contracts":
+    contracts()
 elif profile == "System":
     system_replay()
     system_models()
@@ -686,3 +781,7 @@ if profile in ("Traces", "Extended"):
             j = next(i for i, line in enumerate(events) if line.startswith("Receipt "))
             altered[i], altered[j] = altered[j], altered[i]
             replay(scenario, altered, "-reordered", "ValidEvent")
+
+if not results:
+    raise ValueError(f"No checks in {profile}")
+evidence.write_text(json.dumps(results, indent=2, sort_keys=True) + "\n")

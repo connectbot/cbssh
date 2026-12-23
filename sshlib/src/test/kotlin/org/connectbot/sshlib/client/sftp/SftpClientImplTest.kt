@@ -41,6 +41,7 @@ import org.connectbot.sshlib.SftpResult
 import org.connectbot.sshlib.SftpStatusCode
 import org.connectbot.sshlib.SshSession
 import org.connectbot.sshlib.protocol.SftpCopyData
+import org.connectbot.sshlib.protocol.SftpFrameHeader
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -586,6 +587,40 @@ class SftpClientImplTest {
         Unit
     }
 
+    @Test
+    fun `reversed handle replies preserve sibling ownership after a failed read`() = runTest {
+        val session = FakeSshSession(respondAutomatically = false)
+        session.enqueueRead(packet(SSH_FXP_VERSION, ByteBuffer.allocate(4).putInt(3).array()))
+        val client = assertSuccess(SftpClientImpl.create(session, SftpPacketIO(session), backgroundScope))
+        try {
+            val first = async { client.open("/a", setOf(SftpOpenFlag.READ)) }
+            val second = async { client.open("/b", setOf(SftpOpenFlag.READ)) }
+            runCurrent()
+            assertEquals(listOf(SSH_FXP_OPEN, SSH_FXP_OPEN), session.requestTypes)
+            val (a, b) = session.requestIds
+            assertTrue(a != b)
+            session.enqueueRead(responsePacket(SSH_FXP_HANDLE, b, stringPayload(byteArrayOf(2))))
+            runCurrent()
+            assertFalse(first.isCompleted)
+            val secondHandle = assertSuccess(second.await())
+            assertContentEquals(byteArrayOf(2), secondHandle.handle)
+            session.enqueueRead(responsePacket(SSH_FXP_HANDLE, a, stringPayload(byteArrayOf(1))))
+            val firstHandle = assertSuccess(first.await())
+            assertContentEquals(byteArrayOf(1), firstHandle.handle)
+            val bad = async { client.read(firstHandle, 0, 1) }
+            val good = async { client.read(secondHandle, 0, 1) }
+            runCurrent()
+            assertEquals(4, session.requestIds.distinct().size)
+            session.enqueueRead(responsePacket(SSH_FXP_HANDLE, session.requestIds[2], stringPayload(byteArrayOf(3))))
+            assertIs<SftpResult.ProtocolError>(bad.await())
+            assertFalse(good.isCompleted)
+            session.enqueueRead(responsePacket(SSH_FXP_DATA, session.requestIds[3], stringPayload(byteArrayOf(4))))
+            assertContentEquals(byteArrayOf(4), assertSuccess(good.await()))
+        } finally {
+            client.close()
+        }
+    }
+
     internal suspend fun replayFile(rows: List<List<String>>) {
         val token = byteArrayOf(17)
         val data = byteArrayOf(42)
@@ -792,18 +827,20 @@ class SftpClientImplTest {
             if (writes == 1) return
             failAfterHandshake?.let { throw it }
 
-            val body = ByteBuffer.wrap(data)
-            val length = body.int
-            val type = body.get().toInt() and 0xFF
-            val payload = ByteArray(length - 1)
-            body.get(payload)
-            val requestId = ByteBuffer.wrap(payload, 0, 4).int
-            val requestPayload = payload.copyOfRange(4, payload.size)
-            requestTypes += type
-            requestIds += requestId
-            if (!respondAutomatically) return
-            val response = responseFor(type, requestPayload)
-            enqueueRead(responsePacket(response.type, requestId, response.payload))
+            // The writer can batch several complete requests in a single write.
+            val frames = ByteBufferKaitaiStream(data)
+            while (!frames.isEof) {
+                val frame = SftpFrameHeader(frames).apply { _read() }
+                val body = ByteBufferKaitaiStream(frames.readBytes(frame.length()))
+                val type = SftpFrameHeader.BodyHeader(body).apply { _read() }.packetType()
+                val requestId = SftpFrameHeader.ResponseHeader(body).apply { _read() }.requestId().toInt()
+                requestTypes += type
+                requestIds += requestId
+                if (respondAutomatically) {
+                    val response = responseFor(type, body.readBytesFull())
+                    enqueueRead(responsePacket(response.type, requestId, response.payload))
+                }
+            }
         }
 
         override suspend fun read(): ByteArray? = reads.receiveCatching().getOrNull()

@@ -90,6 +90,38 @@ class SessionChannelTest {
     }
 
     @Test
+    fun `both stream credits remain owned until their independent receipts settle`() = runTest {
+        for (closeFirst in listOf(false, true)) {
+            val conn = mockk<SshConnection>(relaxed = true)
+            val receipts = mutableListOf<CompletableDeferred<Unit>>()
+            coEvery { conn.sendWindowAdjust(1, 64) } coAnswers {
+                val receipt = CompletableDeferred<Unit>()
+                receipts += receipt
+                currentCoroutineContext()[DeferredIo]!!.add(receipt)
+            }
+            val (channel, _) = createChannel(conn, initialWindowSize = 128, connectionScope = backgroundScope)
+            channel.onData(ByteArray(64))
+            channel.onExtendedData(1, ByteArray(64))
+            assertEquals(64, channel.stdout.receive().size)
+            assertEquals(64, channel.stderr.receive().size)
+            runCurrent()
+            assertEquals(2, receipts.size)
+            if (closeFirst) channel.close()
+            for (receipt in receipts.asReversed()) {
+                assertTrue(receipt.complete(Unit))
+                runCurrent()
+            }
+            if (!closeFirst) {
+                channel.onData(ByteArray(128))
+                assertFailsWith<SshException> { channel.onData(byteArrayOf(1)) }
+                channel.close()
+            }
+            coVerify(exactly = 2) { conn.sendWindowAdjust(1, 64) }
+            coVerify(exactly = 0) { conn.transportFailed(any()) }
+        }
+    }
+
+    @Test
     fun `failed window update closes stdout with its cause instead of escaping the worker`() = runTest {
         for (buffered in listOf(false, true)) {
             val conn = mockk<SshConnection>(relaxed = true)

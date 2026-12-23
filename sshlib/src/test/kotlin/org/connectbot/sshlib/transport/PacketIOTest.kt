@@ -187,7 +187,7 @@ class PacketIOTest {
         assertEquals(bannerLine + "\r", parsedBanner.protoVersion())
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}]")
     @ValueSource(strings = ["\n", "\r\n", "\r\r\n"])
     fun `legacy banner preserves the following KEXINIT packet`(ending: String) = runBlocking {
         val kex = SshMsgKexinit().apply {
@@ -260,7 +260,7 @@ class PacketIOTest {
         assertEquals("Malformed SSH identification", error.message)
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}]")
     @ValueSource(strings = ["\n", "\r\n"])
     fun `banner length limit includes its terminator`(ending: String) = runBlocking {
         val prefix = "SSH-2.0-OpenSSH_3.7.1p2 "
@@ -271,7 +271,7 @@ class PacketIOTest {
         assertEquals("Banner too long", error.message)
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}]")
     @ValueSource(strings = ["SSH-2.0-OpenSSH_3.7.1p2", "SSH-2.0-OpenSSH_3.7.1p2\r", "", "\n", "BAD-2.0-Test\r\n"])
     fun `readBanner rejects truncated or malformed input`(wire: String) = runBlocking {
         val error = assertFailsWith<TransportException> { PacketIO(ByteArrayTransport(wire.toByteArray())).readBanner() }
