@@ -59,6 +59,8 @@ jobs:
     steps: &tla-steps
       - uses: actions/checkout@v7.0.1
         with:
+          # Compare the register with the PR base or previous push.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@v6.3.0
         with:
@@ -85,7 +87,28 @@ jobs:
           echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
 
       - name: Check TLA+ models
+        env:
+          FORMAL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: ./gradlew ":sshlib:$TLA_TASK"
+
+      - name: Summarize formal coverage
+        if: always() && env.TLA_TASK == 'checkTla'
+        run: |
+          report=sshlib/build/tla/coverage/coverage.md
+          if test -f "$report"; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Formal verification did not produce a complete evidence report.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Preserve formal coverage
+        if: always() && env.TLA_TASK == 'checkTla'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: formal-coverage
+          path: sshlib/build/tla/coverage/
+          retention-days: 14
 
       - name: Preserve TLC diagnostics
         if: failure()
@@ -96,6 +119,7 @@ jobs:
             sshlib/build/tla/**/result.log
             sshlib/build/tla/Implementation/*.steps
             sshlib/build/tla/ChannelFlow/*.steps
+            sshlib/build/tla/Contracts/*/trace.json
             sshlib/build/tla/System/*.steps
             sshlib/build/tla/System/*/trace.json
             sshlib/build/tla/Counterexamples/*/trace.json
