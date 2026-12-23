@@ -266,20 +266,6 @@ tasks.register("generateTla") {
     dependsOn("generateSshStateMachineTla", "generateSftpStateMachineTla")
 }
 
-val formalVerificationCoverage = tasks.register<Exec>("formalVerificationCoverage") {
-    group = "verification"
-    description = "Check critical protocol obligations and publish formal coverage"
-    commandLine("python3", "-B", "src/test/python/formal_coverage.py")
-    dependsOn(
-        "checkSshStateMachineTla",
-        "checkSshStateMachineOnPathTla",
-        "checkSshStateMachineHostilePeerTla",
-        "checkSshStateMachineUnsafeProofTla",
-        "checkSftpStateMachineTla",
-        "checkSshTerrapinTla",
-    )
-}
-
 java {
     withSourcesJar()
     toolchain {
@@ -434,7 +420,7 @@ val verificationJava = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(17))
 }
 listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamples", "Comparisons", "ChannelFlow", "System", "Contracts").forEach { profile ->
-    val task = tasks.register<Exec>("checkTla$profile") {
+    tasks.register<Exec>("checkTla$profile") {
         group = "verification"
         description = "Runs isolated SSH TLC $profile checks"
         val runtime = sourceSets.test.get().runtimeClasspath
@@ -452,7 +438,6 @@ listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamp
             if (replayKotlin) args(runtime.asPath)
         }
     }
-    if (profile != "Extended") formalVerificationCoverage.configure { dependsOn(task) }
 }
 
 val recordSshTraces = tasks.register<Test>("recordSshTraces") {
@@ -524,7 +509,45 @@ val testFormalCoverage = tasks.register<Exec>("testFormalCoverage") {
     commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_formal_coverage.py")
 }
 
-formalVerificationCoverage.configure { dependsOn(checkTlaImplementation, formalKotlin, testFormalCoverage) }
+// CI runs these groups in separate workspaces. Keep the local aggregate on
+// the same task graph so every profile contributes evidence in both modes.
+val tlaModels = tasks.register("checkTlaModels") {
+    group = "verification"
+    description = "Check protocol models, comparisons, progress and mutations"
+    dependsOn(
+        "checkSshStateMachineTla",
+        "checkSshStateMachineOnPathTla",
+        "checkSshStateMachineUnsafeProofTla",
+        "checkSftpStateMachineTla",
+        "checkSshTerrapinTla",
+        "checkTlaReference",
+        "checkTlaComparisons",
+        "checkTlaMutations",
+        "checkTlaProgress",
+        "checkTlaContracts",
+    )
+}
+
+val tlaKotlin = tasks.register("checkTlaKotlin") {
+    group = "verification"
+    description = "Check implementation correspondence, replay and Kotlin observations"
+    dependsOn(
+        "checkTlaCounterexamples",
+        "checkTlaChannelFlow",
+        "checkTlaSystem",
+        "checkTlaTraces",
+        checkTlaImplementation,
+        formalKotlin,
+        testFormalCoverage,
+    )
+}
+
+val formalVerificationCoverage = tasks.register<Exec>("formalVerificationCoverage") {
+    group = "verification"
+    description = "Check critical protocol obligations and publish formal coverage"
+    commandLine("python3", "-B", "src/test/python/formal_coverage.py")
+    dependsOn("checkSshStateMachineHostilePeerTla", tlaModels, tlaKotlin)
+}
 
 tasks.register("checkTla") {
     group = "verification"

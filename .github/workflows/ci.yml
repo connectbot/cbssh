@@ -49,18 +49,26 @@ jobs:
       - name: Check workflow syntax
         run: mise exec -- actionlint
 
-  tla:
-    name: TLA+ model checks
+  tla-shard:
+    name: TLA+ / ${{ matrix.group }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: Hostile peer
+            task: checkSshStateMachineHostilePeerTla
+          - group: Protocol models
+            task: checkTlaModels
+          - group: Kotlin correspondence
+            task: checkTlaKotlin
     needs: vendored-sources
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      TLA_TASK: checkTla
+      TLA_TASK: ${{ matrix.task }}
     steps: &tla-steps
       - uses: actions/checkout@v7.0.1
         with:
-          # Compare the register with the PR base or previous push.
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@v6.3.0
         with:
@@ -87,34 +95,36 @@ jobs:
           echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
 
       - name: Check TLA+ models
-        env:
-          FORMAL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: ./gradlew ":sshlib:$TLA_TASK"
 
-      - name: Summarize formal coverage
-        if: always() && env.TLA_TASK == 'checkTla'
+      - name: Collect verification evidence
+        if: env.TLA_TASK != 'checkTlaExtended'
+        working-directory: sshlib/build
         run: |
-          report=sshlib/build/tla/coverage/coverage.md
-          if test -f "$report"; then
-            cat "$report" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'Formal verification did not produce a complete evidence report.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+          mkdir -p shard/tla
+          cp -R tla/evidence shard/tla/
+          if [[ "$TLA_TASK" == checkTlaKotlin ]]; then
+            for suite in formalKotlin recordSshTraces; do
+              mkdir -p "shard/test-results/$suite"
+              cp "test-results/$suite"/TEST-*.xml "shard/test-results/$suite/"
+            done
           fi
 
-      - name: Preserve formal coverage
-        if: always() && env.TLA_TASK == 'checkTla'
+      - name: Upload verification evidence
+        if: env.TLA_TASK != 'checkTlaExtended'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: formal-coverage
-          path: sshlib/build/tla/coverage/
-          retention-days: 14
+          name: tla-evidence-${{ env.TLA_TASK }}
+          path: sshlib/build/shard/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
       - name: Preserve TLC diagnostics
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: tla-diagnostics-${{ github.job }}
+          name: tla-diagnostics-${{ env.TLA_TASK }}
           path: |
             sshlib/build/tla/**/result.log
             sshlib/build/tla/Implementation/*.steps
@@ -126,6 +136,54 @@ jobs:
             sshlib/build/tla/Counterexamples/*/request.steps
             sshlib/build/tla/recordings/*.trace
           retention-days: 7
+
+  tla:
+    name: TLA+ model checks
+    needs: tla-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all verification groups
+        if: needs.tla-shard.result != 'success'
+        run: exit 1
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          # Compare the register with the PR base or previous push.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: tla-evidence-*
+          merge-multiple: true
+          path: sshlib/build/
+
+      - name: Check formal coverage
+        working-directory: sshlib
+        env:
+          FORMAL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 -B src/test/python/formal_coverage.py
+
+      - name: Summarize formal coverage
+        if: always()
+        run: |
+          report=sshlib/build/tla/coverage/coverage.md
+          if test -f "$report"; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Formal verification did not produce a complete evidence report.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Preserve formal coverage
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: formal-coverage
+          path: sshlib/build/tla/coverage/
+          retention-days: 14
 
   extended-tla:
     name: Extended SSH verification
