@@ -49,13 +49,14 @@ jobs:
       - name: Check workflow syntax
         run: mise exec -- actionlint
 
-  extended-tla:
-    name: Extended SSH verification
-    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+  tla:
+    name: TLA+ model checks
     needs: vendored-sources
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    steps:
+    env:
+      TLA_TASK: checkTla
+    steps: &tla-steps
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -64,9 +65,12 @@ jobs:
           distribution: zulu
           java-version: 17
       - uses: gradle/actions/setup-gradle@v6.5.0
+        with:
+          dependency-graph: disabled
+          validate-wrappers: true
       - name: Set up TLA+ tools
         uses: jdx/mise-action@v5.6.2
-        with: &tla-mise
+        with:
           install: true
           install_args: github:tlaplus/tlaplus
           # Keep the JDK selected by actions/setup-java.
@@ -75,12 +79,14 @@ jobs:
           export_path: false
 
       - name: Locate TLA+ tools
-        run: &tla-jar |
+        run: |
           jar="$(mise where github:tlaplus/tlaplus)/tla2tools.jar"
           test -s "$jar"
           echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
 
-      - run: ./gradlew :sshlib:checkTlaExtended
+      - name: Check TLA+ models
+        run: ./gradlew ":sshlib:$TLA_TASK"
+
       - name: Preserve TLC diagnostics
         if: failure()
         uses: actions/upload-artifact@v7.0.2
@@ -88,8 +94,21 @@ jobs:
           name: tla-diagnostics-${{ github.job }}
           path: |
             sshlib/build/tla/**/result.log
+            sshlib/build/tla/Implementation/*.steps
+            sshlib/build/tla/Counterexamples/*/trace.json
+            sshlib/build/tla/Counterexamples/*/request.steps
             sshlib/build/tla/recordings/*.trace
           retention-days: 7
+
+  extended-tla:
+    name: Extended SSH verification
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+    needs: vendored-sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TLA_TASK: checkTlaExtended
+    steps: *tla-steps
 
   build:
     name: Build and test
@@ -128,32 +147,6 @@ jobs:
           dependency-graph: disabled
           validate-wrappers: true
 
-      - name: Set up TLA+ tools
-        if: matrix.java == '17'
-        uses: jdx/mise-action@v5.6.2
-        with: *tla-mise
-
-      - name: Locate TLA+ tools
-        if: matrix.java == '17'
-        run: *tla-jar
-
-      - name: Check TLA+ models
-        if: matrix.java == '17'
-        run: ./gradlew :sshlib:checkTla
-
-      - name: Preserve TLC diagnostics
-        if: failure() && matrix.java == '17'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: tla-diagnostics-${{ github.job }}
-          path: |
-            sshlib/build/tla/**/result.log
-            sshlib/build/tla/Implementation/*.steps
-            sshlib/build/tla/Counterexamples/*/trace.json
-            sshlib/build/tla/Counterexamples/*/request.steps
-            sshlib/build/tla/recordings/*.trace
-          retention-days: 7
-
       - name: Configure Docker mirror
         run: |
           echo '{"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee /etc/docker/daemon.json
@@ -189,7 +182,7 @@ jobs:
 
   publication:
     name: Attested Maven publication
-    needs: [vendored-sources, workflow-tests, build]
+    needs: [vendored-sources, workflow-tests, build, tla]
     if: >-
       github.repository == 'connectbot/cbssh' && github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') ||
