@@ -135,6 +135,12 @@ internal object SystemReplay {
                 machine.receiveKexInit(SshMsgKexinit())
             }
 
+            "ReceiveKex.DhReply" -> machine.receiveKexDhReply(SshMsgKexdhReply())
+
+            "ReceiveKex.DhGexGroup" -> machine.receiveKexDhGexGroup(SshMsgKexDhGexGroup())
+
+            "ReceiveKex.DhGexReply" -> machine.receiveKexDhGexReply(SshMsgKexDhGexReply())
+
             "ReceiveKex.EcdhReply" -> machine.receiveKexEcdhReply(SshMsgKexEcdhReply())
 
             "HostKeyVerified" -> machine.hostKeyVerified()

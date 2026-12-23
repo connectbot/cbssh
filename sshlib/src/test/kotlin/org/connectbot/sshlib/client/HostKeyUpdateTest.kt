@@ -131,7 +131,7 @@ internal class HostKeyUpdateTest {
         }
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}]")
     @ValueSource(strings = ["failure", "missing", "extra", "truncated", "wrong-session", "wrong-key", "reordered", "corrupt"])
     fun `bad proofs never add or retire keys`(mode: String) = runTest {
         val pairs = List(2) { KeyPairGenerator.getInstance("Ed25519").generateKeyPair() }

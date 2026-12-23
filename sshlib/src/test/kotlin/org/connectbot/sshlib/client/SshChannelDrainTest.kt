@@ -236,7 +236,7 @@ class SshChannelDrainTest {
         }
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}]")
     @ValueSource(booleans = [false, true])
     fun `cancelled stdout consumer does not poison stderr or another session`(buffered: Boolean) = runTest {
         fixture { connection, server ->

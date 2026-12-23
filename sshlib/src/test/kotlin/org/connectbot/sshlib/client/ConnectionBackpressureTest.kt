@@ -510,7 +510,7 @@ class ConnectionBackpressureTest {
         }
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}]")
     @ValueSource(booleans = [true, false])
     fun `unsolicited global response closes the connection`(success: Boolean) = runTest {
         fixture(ignoreTransportErrors = true) { connection, server, transport ->

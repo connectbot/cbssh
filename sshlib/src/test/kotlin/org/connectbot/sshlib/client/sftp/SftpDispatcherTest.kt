@@ -39,6 +39,33 @@ import kotlin.test.assertTrue
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SftpDispatcherTest {
     @Test
+    fun `late cancelled responses cannot steal another request before or after receipt`() = runTest {
+        for (beforeReceipt in listOf(false, true)) {
+            val transport = FakePacketTransport()
+            val receipt = CompletableDeferred<SftpResult<Unit>>()
+            transport.queuedReceipt = receipt
+            val dispatcher = SftpDispatcher(transport)
+            dispatcher.startReadLoop(backgroundScope)
+            val first = async { dispatcher.request(5, byteArrayOf(1)) }
+            val second = async { dispatcher.request(5, byteArrayOf(2)) }
+            runCurrent()
+            val ids = transport.writes.map { ByteBuffer.wrap(it.payload).int }
+            assertEquals(2, ids.distinct().size)
+            if (!beforeReceipt) receipt.complete(SftpResult.Success(Unit))
+            runCurrent()
+            first.cancel()
+            first.join()
+            transport.enqueue(SftpResult.Success(packet(103, ids[0], byteArrayOf(1))))
+            runCurrent()
+            assertTrue(!second.isCompleted)
+            transport.enqueue(SftpResult.Success(packet(103, ids[1], byteArrayOf(2))))
+            if (beforeReceipt) receipt.complete(SftpResult.Success(Unit))
+            assertContentEquals(byteArrayOf(2), assertIs<SftpResult.Success<SftpRawPacket>>(second.await()).value.payload)
+            dispatcher.stop()
+        }
+    }
+
+    @Test
     fun `next request queues before first transport receipt and awaits its own reply`() = runTest {
         val transport = FakePacketTransport()
         val receipt = CompletableDeferred<SftpResult<Unit>>()

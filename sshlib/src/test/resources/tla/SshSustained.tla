@@ -34,4 +34,5 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Exchange)
 Safety == /\ {q[j] : j \in DOMAIN q} = Producers \ blocked
           /\ \A i,j \in DOMAIN q : q[i] = q[j] => i = j
 Progress == \A i \in Producers : ([]<>tick[i]) /\ ([]<>(~tick[i]))
+NoService == ~(kex /\ blocked = {} /\ (\A i \in Producers : tick[i]))
 ====

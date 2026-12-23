@@ -37,7 +37,7 @@ import java.security.KeyPairGenerator
 import kotlin.test.assertIs
 
 class SshMultiFactorAuthTest {
-    @ParameterizedTest
+    @ParameterizedTest(name = "{displayName} [{index}]")
     @ValueSource(strings = ["password", "keyboard-interactive", "publickey"])
     fun `key success continues with the newly advertised factor`(secondMethod: String) = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
