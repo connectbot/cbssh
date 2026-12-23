@@ -96,6 +96,8 @@ jobs:
             sshlib/build/tla/**/result.log
             sshlib/build/tla/Implementation/*.steps
             sshlib/build/tla/ChannelFlow/*.steps
+            sshlib/build/tla/System/*.steps
+            sshlib/build/tla/System/*/trace.json
             sshlib/build/tla/Counterexamples/*/trace.json
             sshlib/build/tla/Counterexamples/*/request.steps
             sshlib/build/tla/recordings/*.trace

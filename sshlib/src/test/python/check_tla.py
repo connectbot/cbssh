@@ -13,7 +13,7 @@ CLIENT = "SshClientStateMachine"
 BASE = (SOURCE / (CLIENT + ".cfg")).read_text()
 profile, java, jar, *classpath = sys.argv[1:]
 if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces",
-                   "Implementation", "Counterexamples", "Comparisons", "ChannelFlow"}:
+                   "Implementation", "Counterexamples", "Comparisons", "ChannelFlow", "System"}:
     raise ValueError(f"Unknown profile {profile}")
 
 
@@ -515,6 +515,118 @@ def lifecycle_controls(events):
     replay("lifecycle", swapped(events, "Data"), "-packet-id", "ValidEvent", event_index=first + 1)
 
 
+def system_models():
+    pipeline = """SPECIFICATION Run
+CONSTANTS Capacity = 2 StallReply = FALSE AllowFailure = TRUE
+CHECK_DEADLOCK FALSE
+INVARIANTS Consistent Outcomes
+"""
+    forwarding = "SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\nINVARIANT Safety\n"
+
+    def mutant(name, module, config, original, replacement, invariant):
+        source = (SOURCE / (module + ".tla")).read_text()
+        if source.count(original) != 1:
+            raise ValueError(f"Missing or ambiguous mutation site for {name}")
+        check(name, module, config, files={module + ".tla": source.replace(original, replacement)},
+              expected=invariant)
+
+    def composition():
+        check("pipeline", "SshPipeline", pipeline + "PROPERTY Drain")
+        for goal in ("NoBufferedCancel", "NoWriteFailure"):
+            check(goal, "SshPipeline", pipeline + "INVARIANT " + goal, expected=goal, dump=True)
+        mutant("early-reply", "SshPipeline", pipeline, r"i \in sent \cap Global",
+               r"i \in W!Members(issued)", "Consistent")
+        mutant("leaked-permit", "SshPipeline", pipeline, r"permits + Cardinality(failed' \cap Global)",
+               "permits", "Outcomes")
+        mutant("lost-outcome", "SshPipeline", pipeline, "rejected' = waiting",
+               r"rejected' = waiting \ {2}", "Outcomes")
+
+    def resources():
+        check("forwarding", "SshForwarding", forwarding + "PROPERTY Progress")
+        check("reuse", "SshForwarding", forwarding + "INVARIANT NoReuse", expected="NoReuse", dump=True)
+        mutant("stale-retirement", "SshForwarding", forwarding, "owner' = owner", "owner' = 0", "Safety")
+        mutant("cancelled-handoff", "SshForwarding", forwarding,
+               r'phase = "Handoff" /\ id \notin cancelled', 'phase = "Handoff"', "Safety")
+        mutant("lost-adjustment", "SshForwarding", forwarding, "sent' = sent \\cup {j}", "sent' = sent", "Safety")
+        mutant("free-write", "SshForwarding", forwarding, "credit' = credit - 1", "credit' = credit", "Safety")
+        for fault in ("None", "Priority", "Reader", "Livelock"):
+            check("sustained-" + fault, "SshSustained",
+                  f'SPECIFICATION Spec\nCONSTANT Fault = "{fault}"\nINVARIANT Safety\nPROPERTY Progress',
+                  expected=None if fault == "None" else "Progress")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda run: run(), (composition, resources)))
+
+
+def system_inputs():
+    work = ROOT / profile
+    goals = {
+        "Transport": ("NoRetry", "NoStrictError"),
+        "Channel": ("NoLocal", "NoRemote", "NoBoth", "NoClose", "NoClosed"),
+        "Window": ("NoRecovery", "NoResume"),
+        "Sftp": ("NoFile", "NoRefusal"),
+    }
+
+    def witness(pair):
+        kind, goal = pair
+        config = "INIT Start\nNEXT Next\n"
+        if kind == "Window":
+            config = ('INIT Start\nNEXT Step\nCONSTANTS Direction = "Inbound" MaxInputs = 3 Stall = FALSE\n'
+                      'INVARIANT ReceiveSafety\n')
+            if goal == "NoResume":
+                config = config.replace("Step", "Outbound").replace("Inbound", "Outbound").replace("ReceiveSafety", "SendSafety")
+        check(goal, kind + "Witness", config + f"CHECK_DEADLOCK FALSE\nINVARIANT {goal}",
+              expected=goal, dump=True)
+        trace = json.loads((work / goal / "trace.json").read_text())["counterexample"]["state"]
+        if len(trace) < 2:
+            raise ValueError(f"{goal}: expected a nonempty witness")
+        return kind, [s for _, s in trace]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return list(pool.map(witness, [(k, g) for k in goals for g in goals[k]]))
+
+
+def system_replay():
+    directory = ROOT / profile
+    paths = []
+    covered = set()
+
+    def csv(values):
+        return ",".join(sorted(values)) or "-"
+
+    for index, (kind, states) in enumerate(system_inputs()):
+        rows = []
+        prefix = []
+        for state in states:
+            if kind == "Channel":
+                if state["op"] != "Start":
+                    prefix.append(state["op"])
+                if state["phase"] in covered:
+                    continue
+                covered.add(state["phase"])
+                for op, accepted, phase, effects in state["menu"]:
+                    rows.append((",".join(prefix) or "-", state["phase"], op, accepted, phase, csv(effects)))
+            elif kind == "Transport":
+                op, effects = state["label"]
+                t = state["t"]
+                rows.append((op, t["phase"], t["pending"], t["exchange"], t["strict"],
+                             csv(effects), csv(state["denied"])))
+            elif kind == "Window":
+                rx = state["rx"]
+                rows.append((*state["op"], rx["available"], rx["due"], state["tx"]["remote"]))
+            elif kind == "Sftp":
+                rows.append(state["label"])
+        if not rows:
+            raise ValueError(f"No inputs for {kind}")
+        path = directory / f"{kind}-{index}.steps"
+        path.write_text("".join(" ".join(map(str, row)) + "\n" for row in rows))
+        paths.append(path)
+    if covered != {"OPENING", "OPEN", "REMOTE_EOF", "LOCAL_EOF", "BOTH_EOF", "CLOSE_SENT", "CLOSED"}:
+        raise ValueError(f"Missing channel phases in {covered}")
+    subprocess.run([java, "-cp", classpath[0], "org.connectbot.sshlib.protocol.SystemReplay",
+                    *paths], check=True, timeout=60)
+
+
 if profile == "Counterexamples":
     scenarios = ("unsolicited", "duplicate", "cancelled", "late", "closed", "double-close")
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -522,6 +634,9 @@ if profile == "Counterexamples":
     subprocess.run([java, "-cp", classpath[0], "org.connectbot.sshlib.client.GlobalRequestReplay",
                     *paths], check=True, timeout=60)
 
+elif profile == "System":
+    system_replay()
+    system_models()
 elif profile == "Implementation":
     from kotlin_refinement import recordings
 

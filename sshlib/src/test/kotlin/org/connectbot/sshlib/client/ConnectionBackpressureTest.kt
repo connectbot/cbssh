@@ -18,6 +18,7 @@
 package org.connectbot.sshlib.client
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -113,6 +114,36 @@ class ConnectionBackpressureTest {
             assertIs<TransportException>(withTimeout(1_000) { disconnected.await() })
             runCurrent()
             assertTrue(transport.closed.isCompleted)
+        }
+    }
+
+    @Test
+    fun `forwarding writers share credit across a reused remote recipient`() = runTest {
+        fixture { connection, server, _ ->
+            val old = ForwardingChannel(connection, backgroundScope, 1, 100, 1, 0)
+            connection.registerForwardingChannel(old)
+            val abandoned = backgroundScope.async { runCatching { old.sendData(byteArrayOf(9)) } }
+            runCurrent()
+            assertFalse(abandoned.isCompleted)
+            old.onClose()
+            val next = ForwardingChannel(connection, backgroundScope, 2, 100, 1, 1)
+            connection.registerForwardingChannel(next)
+            val first = backgroundScope.async { next.sendData(byteArrayOf(1)) }
+            val second = backgroundScope.async { next.sendData(byteArrayOf(2)) }
+            withTimeout(5_000) {
+                assertTrue(abandoned.await().isFailure)
+                first.await()
+                assertContentEquals(byteArrayOf(1), server.awaitChannelData().data().data())
+                assertFalse(second.isCompleted)
+                server.sendChannelWindowAdjust(2, 1)
+                second.await()
+                val packet = server.awaitChannelData()
+                assertEquals(100L, packet.recipientChannel())
+                assertContentEquals(byteArrayOf(2), packet.data().data())
+            }
+            next.onClose()
+            runCurrent()
+            assertEquals(0, connection.deliveryResources.size)
         }
     }
 
@@ -489,6 +520,54 @@ class ConnectionBackpressureTest {
             withTimeout(1_000) {
                 transport.closed.await()
                 assertTrue(assertNotNull(disconnected.await()).message.orEmpty().contains("no pending global request"))
+            }
+        }
+    }
+
+    @Test
+    fun `write failure after rekey drains cancelled and outstanding global requests`() = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            val slots = mutableListOf<Deferred<*>>()
+            val events = mutableListOf<String>()
+            val packets = mutableSetOf<Int>()
+            connection.protocolTrace = object : SshProtocolTraceSink {
+                private var next = 0
+                override fun nextId() = ++next
+                override fun requestId(token: Any): Int {
+                    val slot = token as Deferred<*>
+                    if (slot !in slots) slots += slot
+                    return slots.indexOf(slot) + 1
+                }
+
+                override fun record(kind: String, id: Int, value: Int) {
+                    if (kind == "Enqueued" && value == SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt()) {
+                        packets += id
+                    }
+                    if (kind.startsWith("Global") || id in packets) events += kind
+                }
+            }
+            val first = backgroundScope.async { connection.sendTcpipForwardRequest("localhost", 2222) }
+            server.awaitGlobalRequest()
+            first.cancelAndJoin()
+            assertTrue(slots.single().isActive)
+            server.initiateRekey()
+            withTimeout(5_000) { server.rekeyCount.first { it == 1 } }
+            runCurrent()
+            transport.failWrite = true
+            val second = backgroundScope.async { runCatching { connection.sendTcpipForwardRequest("localhost", 2223) } }
+            withTimeout(5_000) {
+                transport.closed.await()
+                assertTrue(second.await().isFailure)
+                assertEquals(2, slots.size)
+                for (slot in slots) {
+                    slot.join()
+                    assertNotNull(slot.getCompletionExceptionOrNull())
+                }
+                assertEquals(
+                    listOf("Global", "Enqueued", "Write", "Written", "Receipt", "GlobalCancelled", "Global", "Enqueued", "Write", "Failed"),
+                    events,
+                )
+                assertTrue(first.isCancelled)
             }
         }
     }
