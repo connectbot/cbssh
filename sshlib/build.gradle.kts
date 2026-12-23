@@ -420,7 +420,7 @@ tasks.named("check") {
 val verificationJava = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(17))
 }
-listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamples").forEach { profile ->
+listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamples", "Comparisons").forEach { profile ->
     val task = tasks.register<Exec>("checkTla$profile") {
         group = "verification"
         description = "Runs isolated SSH TLC $profile checks"

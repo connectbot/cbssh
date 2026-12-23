@@ -175,7 +175,7 @@ internal class SftpStateMachineFormalModel(
                     handles = "[handles EXCEPT ![activeHandle'] = \"Closed\"]",
                 ),
                 variables,
-                "handles[activeHandle'] \\in {\"PendingFile\", \"PendingDir\", \"OpenFile\", \"OpenDir\"}",
+                "handles[activeHandle'] \\in {\"OpenFile\", \"OpenDir\"}",
                 "pendingRequests[activeRequest'] = \"None\"",
             )
             appendLine()
@@ -220,8 +220,16 @@ internal class SftpStateMachineFormalModel(
                     appendLine("           /\\ pendingRequests' = [pendingRequests EXCEPT ![r] = \"None\"]")
                     appendLine("           /\\ requestHandles' = [requestHandles EXCEPT ![r] = 0]")
                 } else {
+                    val status = transition.eventId == SftpEventId.RECEIVE_STATUS
                     val step = FormalStep(
                         transition = transition,
+                        handles = if (status) {
+                            "IF requestHandles[activeRequest'] = 0 THEN handles ELSE " +
+                                "[handles EXCEPT ![requestHandles[activeRequest']] = \"Unallocated\"]"
+                        } else {
+                            "handles"
+                        },
+                        requestHandles = if (status) "[requestHandles EXCEPT ![activeRequest'] = 0]" else "requestHandles",
                         pendingRequests = "[pendingRequests EXCEPT ![activeRequest'] = \"None\"]",
                         activeRequest = "activeRequest' \\in RequestIDs",
                     )
@@ -297,9 +305,10 @@ internal class SftpStateMachineFormalModel(
         variable("effects", "{}") { renderSet(it.transition.effects.map(SftpEffect::name)) },
         variable("previousHandles", "[h \\in HandleIDs |-> \"Unallocated\"]") { "handles" },
         FormalVariable("activeHandle", "0", FormalStep::activeHandle),
+        // STATUS may release the handle reserved by the selected open request.
+        FormalVariable("activeRequest", "0", FormalStep::activeRequest),
         variable("handles", "[h \\in HandleIDs |-> \"Unallocated\"]", FormalStep::handles),
         variable("previousPendingRequests", "[r \\in RequestIDs |-> \"None\"]") { "pendingRequests" },
-        FormalVariable("activeRequest", "0", FormalStep::activeRequest),
         variable("pendingRequests", "[r \\in RequestIDs |-> \"None\"]", FormalStep::pendingRequests),
         variable("requestHandles", "[r \\in RequestIDs |-> 0]", FormalStep::requestHandles),
     )
