@@ -19,11 +19,12 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 | checkTlaReference | Run the existing SSH lifecycle invariants on one channel without state projection |
 | checkTlaComparisons | Check independent specifications against SSH, SFTP and request behavior in both directions, then run 16 comparison mutations |
 | checkTlaMutations | SSH and SFTP mutations with and without projection, plus writer and request mutations |
+| checkTlaChannelFlow | Check receive and send credit, conditional progress and seven Kotlin session recordings |
 | checkTlaProgress | Small writer and request models, success witnesses and stalled controls |
 | checkTlaTraces | Check packet, channel and receipt events from the regular test classes |
 | checkTlaCounterexamples | Generate six disabled global-request inputs with TLC and replay them in Kotlin |
 | checkTlaImplementation | Compare observed Kotlin states to the request and writer models, including seven seeded Kotlin faults |
-| checkTlaExtended | Separate PR and scheduled job with two channels unreduced, larger queues, expanded comparisons and overlapping rekeys |
+| checkTlaExtended | Separate PR and scheduled job with two channels unreduced, larger queues, expanded comparisons, duplex flow control and overlapping rekeys |
 
 Run ./gradlew :sshlib:generateTla after changing runtime transition declarations.
 Unit tests compare the generated modules to the declarations. Keep the reference
@@ -87,6 +88,22 @@ Failure-free profiles exclude shutdown as a way of satisfying progress.
 Stalled profiles require a temporal counterexample. NoDrain must be falsified
 by a successful execution.
 
+### Channel flow control
+
+Run `./gradlew :sshlib:checkTlaChannelFlow` for the [flow obligations](PROOF_STRATEGY.md#channel-flow-control).
+The task runs in the standalone TLA+ CI job. Inspect `sshlib/build/tla/ChannelFlow/*.steps`
+and the matching case's `result.log`. Each row records operation, stream,
+packet ID or send offset, and byte count. A dash denotes no stream.
+For `CanStep` failures the offending input is line `pc + 1`.
+
+| Recording | Required observation |
+|---|---|
+| drain | Cancel a blocked read, exhaust the shared window, reject excess stderr, combine two reads into one adjustment, reuse credit and drain after EOF |
+| peer-close, abort | Preserve unread stdout and stderr on peer close, discard them on local close |
+| resume | Stall a write, replenish receive credit independently, accept peer EOF, resume with two grants and finish with a short chunk |
+| cancel | Cancel a partially admitted write and observe no further send on a later grant |
+| eof, closed | Release a blocked writer with failure on local EOF or peer CLOSE |
+
 ### From TLC to Kotlin
 
 Run `./gradlew :sshlib:checkTlaCounterexamples` to generate and replay
@@ -137,6 +154,8 @@ handle and environment abstractions still require independent review.
 | [Peer authentication and packet roles](https://www.rfc-editor.org/rfc/rfc4253.html#section-7) | SshClientStateMachine | HostileKexReplyRequiresPossessionProof, ProtectedHostilePacketsRequireTransportAuthentication, HostileClientRolePacketsNeverAdvance | Connection only. On-path and hostile-peer profiles differ in host-key ownership. No cryptographic computation | UnsafeProof profile, invalid-transport, wrong-role, ignored-rejection |
 | [User authentication](https://www.rfc-editor.org/rfc/rfc4252.html#section-5) | SshClientStateMachine, SshConnection | AuthenticationRequestIsGuarded, AuthenticationSuccessIsGuarded, AuthenticationRequestResponseClearsPending, ValidEvent | Password denial followed by success in lifecycle recording | pending-auth, early-auth-success, uncleared-auth, missing-Authenticated |
 | [Channel isolation and termination](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.3) | SshChannelStateMachine, SessionChannel | ChannelIsolation, IndependentChannelRules, InboundTerminationClosesStreams, DisconnectedClosesChannels | Two channel slots, including late EOF after local close | sibling, ignored-eof, early-close, missed-close, disconnect |
+| [Receive window](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.2) | SessionChannel, LocalChannelWindow | ReceiveSafety, Progress, CanStep, Complete | Shared stdout/stderr credit, bounded packets, fair drain | free-data, double-credit, lose-tail, drain-wrong-head, drain-early-credit, flow-inbound-stall |
+| [Send window](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.2) | SessionChannel.write, onWindowAdjust | SendSafety, Progress, CanStep, Complete | One writer, bounded grants, fair peer | overgrant, reuse-credit, oversize, stuck-writer, resume-oversize, cancel-late-write, flow-outbound-stall |
 | [Session data routing](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.2) | PacketIO, SshConnection, SessionChannel | SshTraceReplay.ValidEvent | Messages 94 and 95, two open sessions followed by one closed sibling | wrong-open, wrong-closed, dropped, duplicate, packet-id, missing-Recipient |
 | [Global request outcomes](https://www.rfc-editor.org/rfc/rfc4254.html#section-4) | SshClientStateMachine, GlobalRequestStateMachine | GlobalRequestEffects, StateMatches | Authenticated sends and replies. Empty success, peer refusal and exceptional teardown have distinct outcomes | inverted-global, requests-deny-success, requests-accept-failure |
 | [Global reply FIFO](https://www.rfc-editor.org/rfc/rfc4254.html#section-4) and caller cancellation | GlobalRequestStateMachine, SshConnection.requestGlobalReply | SshRequests.Safety, StateMatches, CanStep, ValidEvent | Two or three global slots. Two overlapping forwarding requests in the trace, first caller cancelled | lifo, drop-cancelled, requests-lifo, disconnect-drop-cancelled, lifecycle-lifo |

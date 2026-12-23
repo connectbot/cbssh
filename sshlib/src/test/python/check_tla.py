@@ -13,7 +13,7 @@ CLIENT = "SshClientStateMachine"
 BASE = (SOURCE / (CLIENT + ".cfg")).read_text()
 profile, java, jar, *classpath = sys.argv[1:]
 if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces",
-                   "Implementation", "Counterexamples", "Comparisons"}:
+                   "Implementation", "Counterexamples", "Comparisons", "ChannelFlow"}:
     raise ValueError(f"Unknown profile {profile}")
 
 
@@ -165,6 +165,91 @@ def comparisons(extended=False):
              'effects\' = {"DELIVER_DATA"}', 'effects\' = {"DELIVER_NAME"}'),
         ]
         list(pool.map(run, cases))
+
+
+def flow_models(extended=False):
+    module = "SshChannelFlow"
+    base = (SOURCE / (module + ".cfg")).read_text()
+    if extended:
+        check("flow-inbound-4", module, base.replace("MaxInputs = 3", "MaxInputs = 4"))
+        duplex = base.replace('"Inbound"', '"Duplex"').replace("MaxInputs = 3", "MaxInputs = 2")
+        check("flow-duplex", module, duplex)
+        return
+
+    def direction(side):
+        config = base.replace('"Inbound"', f'"{side}"')
+        name = "flow-" + side.lower()
+        check(name, module, config)
+        check(name + "-stall", module, config.replace("Stall = FALSE", "Stall = TRUE"), expected="Progress")
+        check(name + "-witness", module, config + "INVARIANT NoDrain\n", expected="NoDrain")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(direction, ("Inbound", "Outbound")))
+
+    source = (SOURCE / (module + ".tla")).read_text()
+    for name, side, before, after, claim in [
+        ("free-data", "Inbound", "!.available = @ - n", "!.available = @", "ReceiveSafety"),
+        ("double-credit", "Inbound", "!.advertised = @ + n", "!.advertised = @ + n + n", "ReceiveSafety"),
+        ("lose-tail", "Inbound", "!.queued = IF discard", "!.queued = IF sealed", "ReceiveSafety"),
+        ("overgrant", "Outbound", "tx.remote + n <= MaxRemote", "TRUE", "SendSafety"),
+        ("reuse-credit", "Outbound", "!.remote = @ - n", "!.remote = @", "SendSafety"),
+        ("oversize", "Outbound", "Min(Packet,Min(", "Min(WriteSize,Min(", "SendSafety"),
+        ("stuck-writer", "Outbound", '!.status = "Failed"', '!.status = "Waiting"', "SendSafety"),
+    ]:
+        if source.count(before) != 1:
+            raise ValueError(f"Stale flow mutation {name}")
+        config = base.replace('"Inbound"', f'"{side}"').replace("PROPERTY Progress", "")
+        check(name, module, config, files={module + ".tla": source.replace(before, after)}, expected=claim)
+
+
+def flow_replay():
+    work = ROOT / profile
+    scenarios = ("drain", "peer-close", "abort", "resume", "cancel", "eof", "closed")
+    for scenario in scenarios:
+        (work / (scenario + ".steps")).unlink(missing_ok=True)
+    subprocess.run([java, "-cp", classpath[0], "org.connectbot.sshlib.client.ChannelFlowRecording", work],
+                   check=True, timeout=90)
+
+    def run(scenario, steps, suffix="", expected_pc=None):
+        rows = []
+        for line in steps:
+            if not re.fullmatch(r"[A-Za-z]+ (Out|Err|-) [0-9]+ [0-9]+", line):
+                raise ValueError(f"Invalid channel flow observation {line}")
+            op, stream, token, size = line.split()
+            rows.append(f'<<"{op}","{stream}",{token},{size}>>')
+        module = ("---- MODULE FlowRecording ----\nEXTENDS SshChannelFlowReplay\n"
+                  + "Recorded == <<\n" + ",\n".join(rows) + "\n>>\n====\n")
+        config = f"""INIT Start
+NEXT Advance
+CONSTANT Steps <- Recorded
+CONSTANT Scenario = "{scenario}"
+CONSTANT MaxInputs = 4
+CONSTANT Direction = "Replay"
+CONSTANT Stall = FALSE
+INVARIANT ReceiveSafety
+INVARIANT SendSafety
+INVARIANT CanStep
+INVARIANT Complete
+CHECK_DEADLOCK FALSE
+"""
+        out = check(scenario + suffix, "FlowRecording", config, files={"FlowRecording.tla": module},
+                    expected="CanStep" if expected_pc is not None else None)
+        if expected_pc is not None and int(re.findall(r"\bpc = (\d+)", out)[-1]) != expected_pc:
+            raise ValueError(f"{scenario + suffix}: expected rejection at {steps[expected_pc]}")
+
+    for scenario in scenarios:
+        rows = (work / (scenario + ".steps")).read_text().splitlines()
+        run(scenario, rows)
+        if scenario == "drain":
+            i = rows.index("Read Out 1 1")
+            run(scenario, rows[:i] + ["Read Out 3 2"] + rows[i + 1:], "-wrong-head", i)
+            run(scenario, rows[:i + 1] + ["Credit - 0 1"] + rows[i + 1:], "-early-credit", i + 1)
+        if scenario == "resume":
+            i = rows.index("Chunk - 1 2")
+            run(scenario, rows[:i] + ["Chunk - 1 3"] + rows[i + 1:], "-oversize", i)
+        if scenario == "cancel":
+            i = rows.index("Grant - 0 3") + 1
+            run(scenario, rows[:i] + ["Chunk - 1 2"] + rows[i:], "-late-write", i)
 
 
 def reference(size):
@@ -442,11 +527,15 @@ elif profile == "Implementation":
 
     for case in recordings(ROOT / profile, java, *classpath):
         refinement(*case)
+elif profile == "ChannelFlow":
+    flow_replay()
+    flow_models()
 elif profile == "Comparisons":
     comparisons()
 elif profile == "Reference":
     reference(1)
 elif profile == "Extended":
+    flow_models(extended=True)
     comparisons(extended=True)
     progress(3)
     reference(2)
