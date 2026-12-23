@@ -102,6 +102,10 @@ listOf(
 }
 
 // TLC 1.8 writes trace exploration modules beside the checked specification.
+val clearFormalEvidence = tasks.register<Delete>("clearFormalEvidence") {
+    delete(layout.buildDirectory.dir("tla/evidence"), layout.buildDirectory.dir("tla/coverage"))
+}
+
 val prepareTlaModels = tasks.register<Sync>("prepareTlaModels") {
     from(tlaModelDirectory)
     into(layout.buildDirectory.dir("tla/models"))
@@ -118,7 +122,7 @@ fun TaskContainer.registerTlcCheck(
     group = "verification"
     this.description = description
     mainClass.set("tlc2.TLC")
-    dependsOn(prepareTlaModels)
+    dependsOn(prepareTlaModels, clearFormalEvidence)
     workingDir(prepareTlaModels.map { it.destinationDir })
 
     val metaDir = if (stateSubdir != null) {
@@ -147,6 +151,14 @@ fun TaskContainer.registerTlcCheck(
     }
 
     configure?.invoke(this)
+    // Counterexample tasks validate their exit code and named failure first.
+    val marker = layout.buildDirectory.file("tla/evidence/$configFile")
+    doLast {
+        marker.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(workingDir.resolve(configFile).readText())
+        }
+    }
 }
 
 fun TaskContainer.registerTlcCounterexampleCheck(
@@ -177,7 +189,7 @@ fun TaskContainer.registerTlcCounterexampleCheck(
             val output = outputStream.toString(Charsets.UTF_8)
             logger.lifecycle(output)
             val exitValue = executionResult.get().exitValue
-            if (exitValue == 0 || expectedViolation !in output) {
+            if (exitValue != 12 || expectedViolation !in output || "State 1:" !in output) {
                 throw GradleException("$failureMessage; exit=$exitValue")
             }
             logger.lifecycle(successMessage)
@@ -254,9 +266,10 @@ tasks.register("generateTla") {
     dependsOn("generateSshStateMachineTla", "generateSftpStateMachineTla")
 }
 
-tasks.register("checkTla") {
+val formalVerificationCoverage = tasks.register<Exec>("formalVerificationCoverage") {
     group = "verification"
-    description = "Checks all TLA+ formal models (SSH and SFTP) with TLC"
+    description = "Check critical protocol obligations and publish formal coverage"
+    commandLine("python3", "-B", "src/test/python/formal_coverage.py")
     dependsOn(
         "checkSshStateMachineTla",
         "checkSshStateMachineOnPathTla",
@@ -420,11 +433,12 @@ tasks.named("check") {
 val verificationJava = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(17))
 }
-listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamples", "Comparisons", "ChannelFlow", "System").forEach { profile ->
+listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamples", "Comparisons", "ChannelFlow", "System", "Contracts").forEach { profile ->
     val task = tasks.register<Exec>("checkTla$profile") {
         group = "verification"
         description = "Runs isolated SSH TLC $profile checks"
         val runtime = sourceSets.test.get().runtimeClasspath
+        if (profile != "Extended") dependsOn(clearFormalEvidence)
         val replayKotlin = profile in setOf("Counterexamples", "ChannelFlow", "System")
         if (replayKotlin) dependsOn(tasks.testClasses)
         doFirst {
@@ -438,7 +452,7 @@ listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamp
             if (replayKotlin) args(runtime.asPath)
         }
     }
-    if (profile != "Extended") tasks.named("checkTla") { dependsOn(task) }
+    if (profile != "Extended") formalVerificationCoverage.configure { dependsOn(task) }
 }
 
 val recordSshTraces = tasks.register<Test>("recordSshTraces") {
@@ -462,7 +476,7 @@ tasks.named("checkTlaExtended") { dependsOn(recordSshTraces) }
 val checkTlaImplementation = tasks.register<Exec>("checkTlaImplementation") {
     group = "verification"
     description = "Checks Kotlin transition snapshots and seeded implementation defects against TLC"
-    dependsOn(tasks.testClasses)
+    dependsOn(tasks.testClasses, clearFormalEvidence)
     val compiler = configurations.named("kotlinCompilerClasspath")
     val runtime = sourceSets.test.get().runtimeClasspath
     val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
@@ -480,4 +494,40 @@ val checkTlaImplementation = tasks.register<Exec>("checkTlaImplementation") {
         )
     }
 }
-tasks.named("checkTla") { dependsOn(checkTlaImplementation) }
+val formalKotlin = tasks.register<Test>("formalKotlin") {
+    group = "verification"
+    description = "Run Kotlin witnesses for the formal requirements register"
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    javaLauncher.set(verificationJava)
+    filter {
+        // PacketWriterTest and ConnectionBackpressureTest already run in recordSshTraces.
+        listOf(
+            "SshStateMachineFormalModelTest", "GlobalRequestStateMachineTest",
+            "SshClientStateMachineTest", "SshChannelStateMachineTest", "SftpStateMachineTest",
+            "SshConnectionFlowTest", "SshConnectionCloseTest", "SshConnectionHandshakeTimeoutTest",
+            "SshMultiFactorAuthTest", "ExtInfoNegotiationTest", "PingConnectionTest",
+            "CryptoPolicyEnforcementTest", "KnownHostsVerifierTest", "HostKeyUpdateTest",
+            "SshCertificateTest", "SshKeyRevocationListTest", "Socks5HandlerTest",
+            "PacketIOTest", "PacketIOEtmTest", "KaitaiLengthValidationTest",
+            "SessionChannelTest", "ChannelDeliveryRaceTest", "SshChannelRegistryTest",
+            "ForwardingChannelTest", "ForwardingListenerTest", "SshChannelDrainTest",
+            "AgentChannelTest", "AgentProtocolTest", "AgentDestinationConstraintTest",
+            "SftpDispatcherTest", "SftpPacketIOTest", "SftpClientImplTest",
+        ).forEach { includeTestsMatching("*.$it") }
+    }
+}
+
+val testFormalCoverage = tasks.register<Exec>("testFormalCoverage") {
+    group = "verification"
+    commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_formal_coverage.py")
+}
+
+formalVerificationCoverage.configure { dependsOn(checkTlaImplementation, formalKotlin, testFormalCoverage) }
+
+tasks.register("checkTla") {
+    group = "verification"
+    description = "Checks all TLA+ formal models and their Kotlin evidence"
+    dependsOn(formalVerificationCoverage)
+}
