@@ -16,6 +16,9 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 | Gradle task in :sshlib | Checks |
 |---|---|
 | checkTla, formalVerificationCoverage | PR suite and L4 report for all registered requirements and controls |
+| checkSshStateMachineHostilePeerTla | CI group for the hostile-peer search |
+| checkTlaModels | CI group for the remaining baseline models, comparisons, contracts, progress and mutations |
+| checkTlaKotlin | CI group for replay, trace recording, implementation checks, Kotlin tests and coverage gate tests |
 | checkTlaContracts | Admission decisions, service races and concurrent SFTP settlement |
 | formalKotlin | Kotlin observations for the register, including both generation checks |
 | testFormalCoverage | Unit tests for the coverage gate |
@@ -52,6 +55,14 @@ before running. Use the aggregate task to produce a complete report in
 prerequisite can prevent report generation. The CI job supplies the PR
 base or previous push and publishes the report when available. Without
 `FORMAL_BASE` the local run checks current evidence only.
+
+CI runs the three groups in isolated workspaces. Each uploads its own
+`tla/evidence` files. The Kotlin group also supplies the JUnit XML for both
+test tasks. The required **TLA+ model checks** job combines those artifacts
+from this workflow run and runs the same Python checker as the local
+aggregate. A failed group or a missing manifest fails the gate. Locally
+use `:sshlib:checkTla` in one invocation because separate invocations
+clear earlier evidence. The extended job runs independently.
 
 Use one tab-separated row per stable ID in [requirements.tsv](requirements.tsv).
 After the source and obligation, list model properties (`Profile/case.Property`
@@ -124,7 +135,7 @@ by a successful execution.
 ### Channel flow control
 
 Run `./gradlew :sshlib:checkTlaChannelFlow` for the [flow obligations](PROOF_STRATEGY.md#channel-flow-control).
-The task runs in the standalone TLA+ CI job. Inspect `sshlib/build/tla/ChannelFlow/*.steps`
+The task runs in the Kotlin correspondence group. Inspect `sshlib/build/tla/ChannelFlow/*.steps`
 and the matching case's `result.log`. Each row records operation, stream,
 packet ID or send offset, and byte count. A dash denotes no stream.
 For `CanStep` failures the offending input is line `pc + 1`.

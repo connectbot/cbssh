@@ -645,6 +645,7 @@ is defective. Keep them visible when describing coverage.
 - [ ] Run relevant Kotlin tests and `:sshlib:checkTla`. Run
       `:sshlib:checkTlaExtended` for the larger bounds and overlapping rekey
       scenario. The [CI workflow](../../../../../.github/workflows/ci.yml)
-      runs the main suite in a dedicated Java 17 job alongside the build and
-      test matrix. Publication requires both to pass. PRs and scheduled runs
-      also run the extended suite in a separate job.
+      runs three Java 17 groups in parallel with the build matrix. The
+      coverage job requires all three and checks their combined evidence.
+      Publication requires the coverage job and the build matrix to pass.
+      PRs and scheduled runs also run the extended suite separately.
