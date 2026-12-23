@@ -202,6 +202,86 @@ a refusal and B with the successful payload. A third reply must be rejected.
   Connection tests cover dispatch, pending requests across rekey and the real
   128-slot limit. Running out of model IDs must never count as a Kotlin rejection.
 
+### Channel flow control
+
+The [flow model](SshChannelFlow.tla) starts with one open session. Its
+[configuration](SshChannelFlow.cfg) and the [profile runner](../../python/check_tla.py)
+check the two directions of [RFC 4254 section 5.2](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.2).
+The model reuses the handwritten channel lifecycle rules for EOF and CLOSE.
+It tracks payload lengths and packet identities. It never imports the Kotlin
+window implementation or generated SSH transitions.
+
+**Receive credit.** Standard data and extended data share one receive window
+and have separate delivery queues. For each stream, the accepted packet IDs
+must equal the sequence of read IDs followed by queued IDs and any locally
+discarded tail. This permits stderr to drain before earlier stdout data.
+It forbids losing, duplicating or reordering a packet within one stream.
+`ReceiveSafety` recomputes byte totals from the accepted packets and checks
+both equations at every reachable state.
+
+```text
+initial window = available + queued + discarded + batched + due
+bytes read     = advertised + batched + due
+```
+
+Here `batched` counts consumed bytes still held back, including obsolete
+credit after termination. `due` is a pending adjustment. Only admission
+of WINDOW_ADJUST returns reusable credit to this model. A peer EOF or CLOSE
+seals ingress and permits the tail to drain without further adjustments.
+A local CLOSE can discard remaining data. Local EOF leaves receipt enabled.
+
+**Send credit.** The caller starts a five-byte write with one byte of remote
+credit. Each chunk must fit the remaining write, the peer window and the
+packet limit. `SendSafety` reconstructs offsets and byte counts from the
+outbound slices, checks contiguous coverage and requires
+
+```text
+initial remote credit + peer grants = remaining remote credit + bytes sent
+```
+
+The remaining credit must stay within the modeled range. A successful write
+covers exactly the requested bytes. A cancelled write keeps its admitted
+prefix. A later grant cannot restart it. Local EOF or either CLOSE fails a
+pending write. Peer EOF leaves sending enabled. A send here means admission
+to the connection callback. Writer receipts are checked separately.
+
+**Progress and bounds.** The main task explores three incoming packets of
+one or two bytes across two streams, with a four-byte receive window and
+a two-byte adjustment threshold. A separate run explores a writer with a
+two-byte packet limit, a scaled credit ceiling of six and up to seven bytes
+of total peer grants in increments of one to three. This lets TLC try a grant
+above the ceiling. Actual unsigned 32-bit edge cases remain Kotlin tests.
+The extended task increases the incoming workload to four packets and also
+interleaves both directions with up to two incoming packets.
+
+`Progress` requires queued input and due adjustments eventually to clear and
+waiting writes eventually to finish, fail or be cancelled. It assumes weak
+fairness of the reader/adjustment worker, send worker and eligible peer grants
+in the directions under test. The worklists are finite. A permanently idle
+reader or silent peer invalidates these assumptions. Each direction has a
+stalled control and a `NoDrain` counterexample showing successful work across
+peer EOF. These witnesses prevent teardown from being the only successful path.
+
+**Kotlin correspondence.** [ChannelFlowRecording](../../kotlin/org/connectbot/sshlib/client/ChannelFlowRecording.kt)
+drives real SessionChannel instances with a mocked connection on a deterministic
+scheduler. It labels read results using returned bytes and observes adjustment
+amounts and write ranges at the connection callbacks. A second channel has
+exhausted both windows. Its writer must stay blocked, its full receive window
+must reject more bytes, and its original stdout and stderr must remain intact.
+[SshChannelFlowReplay](SshChannelFlowReplay.tla) requires each observed step
+to be enabled (`CanStep`) and checks scenario-specific outcomes at `End`
+(`Complete`). The mixed trace checks that advertising receive credit does
+not wake a writer waiting for send credit.
+
+**Limits.** The model serializes consumption while an adjustment is due.
+The Kotlin window can restore internal capacity before the callback runs.
+Replay compares observations at the callback boundary. It does not establish
+wire delivery, arbitrary scheduling between concurrent delivery workers, or
+the behavior of a peer racing an in-flight adjustment. The reader cancellation
+fixture cancels a suspended read before delivery. It does not cover every
+cancellation during handoff. The model checks one session, and the sibling
+check covers particular executions only.
+
 ### Writer and progress
 
 [Writer safety](SshWriter.tla) requires that wire traffic obey the exchange
@@ -305,7 +385,7 @@ is defective. Keep them visible when describing coverage.
 |---|---|
 | Can every important premise actually occur? | Add positive witnesses for each critical branch, including strict negotiation after earlier traffic, each verification path, rekey restoration and rejection. The comparison now requires a strict disconnect after earlier traffic in the model. Add direct Kotlin witnesses for these paths and check the observable effects. |
 | Do the separate connection, writer, request and channel rules hold together? | Check a shared execution across registration, rekey, buffered dispatch, cancellation and shutdown. Include write failure between registration and transmission. Require each admitted operation to have exactly one terminal outcome and all resources to be reclaimed. |
-| Does channel flow control preserve bytes and credit? | Model data sizes, window adjustments, bounded buffering, concurrent channels and identifier reuse. Check conservation, no overflow, no duplicate delivery and isolation for session, forwarding and agent paths. |
+| Does flow control hold across concurrent workers and channel reuse? | Extend the bounded session checks to concurrent pending adjustments, cancellation during handoff, multiple writers, reused channel IDs, forwarding and agent channels. Compare the actual writer and wire observations with the same credit history. |
 | Does Kotlin implement all modeled transitions and rejections? | Expand generated input replay beyond global requests. Check both allowed and refused operations at connection, channel and SFTP boundaries, including outstanding IDs, wrong responses and cleanup. Compare state and outputs across alternative coroutine schedules. |
 | Does progress survive sustained load? | Model replenishment, nested or repeated rekeys and receiver backpressure. Specify the worker and peer guarantees needed to rule out starvation. Check a fair execution that makes progress and a deliberately stalled control. |
 | Are trust inputs and byte-level observations faithful? | Independently test parsing, negotiated algorithms, transcript construction, host trust decisions, key activation and packet protection at their real boundaries. Keep cryptographic correctness and interoperability evidence separate from the lifecycle result. |
