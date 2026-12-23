@@ -20,6 +20,7 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 | checkTlaComparisons | Check independent specifications against SSH, SFTP and request behavior in both directions, then run 16 comparison mutations |
 | checkTlaMutations | SSH and SFTP mutations with and without projection, plus writer and request mutations |
 | checkTlaChannelFlow | Check receive and send credit, conditional progress and seven Kotlin session recordings |
+| checkTlaSystem | Compose requests and writer, replay independent witnesses and check forwarding ownership and sustained load |
 | checkTlaProgress | Small writer and request models, success witnesses and stalled controls |
 | checkTlaTraces | Check packet, channel and receipt events from the regular test classes |
 | checkTlaCounterexamples | Generate six disabled global-request inputs with TLC and replay them in Kotlin |
@@ -125,6 +126,15 @@ authentication guards are covered separately by connection tests.
 Each directory under `sshlib/build/tla/Counterexamples/` contains TLC's
 `trace.json` and the corresponding `request.steps` replay input.
 
+Run `./gradlew :sshlib:checkTlaSystem` for [system checks and generated witnesses](PROOF_STRATEGY.md#system-checks-and-generated-witnesses).
+Under `sshlib/build/tla/System/`, inspect each case's `result.log` and the
+witness `trace.json`. The numbered `*.steps` files are inputs to SystemReplay.
+Transport rows include refused commands and expected effects. Channel rows
+give the prefix, source, attempted command, acceptance, destination and
+effects. Window rows give the operation, size and balances. SFTP rows give
+the operation, abstract request and handle slots and expected effect.
+The CI failure artifact includes these files.
+
 ### From Kotlin to TLC
 
 The dedicated verification tasks install in-memory test sinks. A row contains
@@ -161,6 +171,10 @@ handle and environment abstractions still require independent review.
 | [Global reply FIFO](https://www.rfc-editor.org/rfc/rfc4254.html#section-4) and caller cancellation | GlobalRequestStateMachine, SshConnection.requestGlobalReply | SshRequests.Safety, StateMatches, CanStep, ValidEvent | Two or three global slots. Two overlapping forwarding requests in the trace, first caller cancelled | lifo, drop-cancelled, requests-lifo, disconnect-drop-cancelled, lifecycle-lifo |
 | [Channel request replies](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.4) | SshChannelStateMachine, SshConnection | ChannelRequestsWithReplyAreAnswered, ChannelRequestsWithoutReplyAreSilent, ValidEvent | One local pending request per channel. Inbound reply obligation checked at effect generation | lost-reply, extra-reply, cancel-wrong-reply |
 | Writer receipts and shutdown (library contract) | PacketWriter, PacketIO | SshWriter.Safety, StateMatches, CanStep, ValidEvent, Complete | Two-packet batch, bounded queues, transport return precedes receipt | batch-reversed, batch-permit-leak, batch-early-completion, batch-gate-bypass, shutdown-lost-failure |
+| Registration through teardown | GlobalRequestStateMachine, PacketWriter, SshConnection | SshPipeline.Consistent, Outcomes, Drain | Two global slots, one exchange, fair finite work | early-reply, lost-outcome, leaked-permit |
+| Forwarding ownership and credit | SshChannelRegistry, ForwardingChannel, ChannelDeliveryResources | SshForwarding.Safety, Progress | Two local IDs sharing one remote number in succession, two writers and two adjustments | stale-retirement, cancelled-handoff, free-write, lost-adjustment |
+| Sustained progress | PacketWriter selection and peer credit | SshSustained.Safety, Progress | Two readers, one control producer, recurring service outside KEX | sustained-Priority, sustained-Reader, sustained-Livelock |
+| Independent witness replay | SshClientStateMachine, SshChannelStateMachine, LocalChannelWindow, SftpClientImpl | TransportWitness, ChannelWitness, WindowWitness, SftpWitness | Selected reachable paths and channel command menus | Disabled calls, excess credit, early strict negotiation and wrong SFTP response |
 | Eventual completion (library contract) | PacketWriter, SshConnection | SshWriter.Progress, SshRequests.Progress | Finite worklists and weak fairness as described above | Both stall profiles. Both NoDrain witnesses require a successful path |
 | [SFTP v3 initialization and handles](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-4) | SftpStateMachine, SftpClientImpl | NoOperationsBeforeInitialization, ClosedSessionClosesHandles, HandleTypeOKAndOperationsGuarded, HandleIsolation, HandlePromotionSafety | Two handles. ReceiveHandle snapshots the target before clearing its request mapping | premature-open, leak-handle, read-directory, wrong-handle, no-promotion |
 | [SFTP response correlation](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-7) | SftpStateMachine, SftpClientImpl | RequestCorrelationAndNonInterference, ResponseSemanticMatching | Two request IDs and abstract response types | wrong-request, wrong-response |
