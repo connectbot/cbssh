@@ -46,6 +46,7 @@ import org.connectbot.sshlib.protocol.ChannelRequestExitSignal
 import org.connectbot.sshlib.protocol.ChannelRequestExitStatus
 import org.connectbot.sshlib.protocol.InvalidMessage
 import org.connectbot.sshlib.protocol.SshEnums
+import org.connectbot.sshlib.protocol.SshMsgChannelClose
 import org.connectbot.sshlib.protocol.SshMsgChannelData
 import org.connectbot.sshlib.protocol.SshMsgChannelEof
 import org.connectbot.sshlib.protocol.SshMsgChannelFailure
@@ -116,11 +117,15 @@ class FakeSshServer(
 
     private val rekeyRequestChannel = Channel<Unit>(Channel.UNLIMITED)
 
+    internal var observeChannel: (String) -> Unit = {}
     internal var observeAuth: (String) -> Unit = {}
+    internal var onPing: ((ByteArray) -> Unit)? = null
     var advertisePing: Boolean = false
     var advertiseExtInfo: Boolean = false
     var initialExtensions: Map<String, ByteArray> = emptyMap()
     var kexAlgorithms: String? = null
+    internal var initialIgnore = false
+    internal var strictExchange = false
     var encryptionAlgorithm: String = "aes128-ctr"
 
     private val kexHashAlgorithm: String
@@ -151,6 +156,7 @@ class FakeSshServer(
     private val receivedUnimplemented = Channel<SshMsgUnimplemented>(Channel.UNLIMITED)
     private val receivedGlobalRequests = Channel<SshMsgGlobalRequest>(Channel.UNLIMITED)
     suspend fun awaitGlobalRequest(): SshMsgGlobalRequest = receivedGlobalRequests.receive()
+    internal fun pollGlobalRequest(): SshMsgGlobalRequest? = receivedGlobalRequests.tryReceive().getOrNull()
     fun signHostKeyData(data: ByteArray): ByteArray = SshSigning.signWithKeyPair("ssh-ed25519", hostKeyPair, data)
     val sessionIdentifier: ByteArray get() = requireNotNull(sessionId).copyOf()
 
@@ -268,11 +274,16 @@ class FakeSshServer(
                             return@onReceiveCatching true
                         }
 
-                        SshEnums.MessageType.SSH_MSG_CHANNEL_CLOSE -> receivedClosingPackets.trySend(msgType)
+                        SshEnums.MessageType.SSH_MSG_CHANNEL_CLOSE -> {
+                            val msg = SshMsgChannelClose(ByteBufferKaitaiStream(rawBytes.copyOfRange(1, rawBytes.size))).apply { _read() }
+                            observeChannel("close" + msg.recipientChannel())
+                            receivedClosingPackets.trySend(msgType)
+                        }
 
                         SshEnums.MessageType.SSH_MSG_CHANNEL_EOF -> {
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val eof = SshMsgChannelEof(ByteBufferKaitaiStream(bodyBytes)).apply { _read() }
+                            observeChannel("eof" + eof.recipientChannel())
                             receivedChannelEofs.trySend(eof)
                         }
 
@@ -306,6 +317,7 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val request = SshMsgChannelOpen(ByteBufferKaitaiStream(bodyBytes))
                             request._read()
+                            observeChannel("open" + request.channelType().value() + request.senderChannel())
                             receivedChannelOpens.trySend(request)
                         }
 
@@ -313,6 +325,7 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val request = SshMsgChannelRequest(ByteBufferKaitaiStream(bodyBytes))
                             request._read()
+                            observeChannel("request" + request.requestType().value() + request.recipientChannel() + "." + request.wantReply())
                             receivedChannelRequests.trySend(request)
                         }
 
@@ -327,6 +340,7 @@ class FakeSshServer(
                                 SshMsgChannelFailure(ByteBufferKaitaiStream(body))
                                     .apply { _read() }.recipientChannel()
                             }
+                            observeChannel("reply" + msgType.id() + "." + recipient)
                             receivedChannelReplies.trySend(msgType to recipient)
                         }
 
@@ -334,6 +348,7 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val confirmation = SshMsgChannelOpenConfirmation(ByteBufferKaitaiStream(bodyBytes))
                             confirmation._read()
+                            observeChannel("accept" + confirmation.recipientChannel() + "." + confirmation.senderChannel())
                             receivedChannelOpenConfirmations.trySend(confirmation)
                         }
 
@@ -341,6 +356,7 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val failure = SshMsgChannelOpenFailure(ByteBufferKaitaiStream(bodyBytes))
                             failure._read()
+                            observeChannel("reject" + failure.recipientChannel() + "." + failure.reasonCode())
                             receivedChannelOpenFailures.trySend(failure)
                         }
 
@@ -348,6 +364,7 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val data = SshMsgChannelData(ByteBufferKaitaiStream(bodyBytes))
                             data._read()
+                            observeChannel("bytes" + data.recipientChannel() + "." + data.data().data().toHexString())
                             receivedChannelData.trySend(data)
                         }
 
@@ -355,6 +372,7 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val adjust = SshMsgChannelWindowAdjust(ByteBufferKaitaiStream(bodyBytes))
                             adjust._read()
+                            observeChannel("credit" + adjust.recipientChannel() + "." + adjust.bytesToAdd())
                             receivedChannelWindowAdjusts.trySend(adjust)
                         }
 
@@ -362,6 +380,11 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val pingMsg = SshMsgPing(ByteBufferKaitaiStream(bodyBytes))
                             pingMsg._read()
+                            val handler = onPing
+                            if (handler != null) {
+                                handler(pingMsg.data().data())
+                                return@onReceiveCatching false
+                            }
                             val pong = SshMsgPong()
                             pong.setData(createByteString(pingMsg.data().data()))
                             pong._check()
@@ -402,6 +425,13 @@ class FakeSshServer(
     }
 
     private suspend fun doFullKex(io: PacketIO) {
+        if (initialIgnore) {
+            val ignore = SshMsgIgnore().apply {
+                setData(createByteString(byteArrayOf()))
+                _check()
+            }
+            io.writePacket(SshEnums.MessageType.SSH_MSG_IGNORE.id().toInt(), ignore.toByteArray())
+        }
         val serverKexInitBytes = sendKexInit(io)
         val clientKexInitRaw = readPacketRaw(io)
         val clientKexInit = SshMsgKexinit(ByteBufferKaitaiStream(clientKexInitRaw.copyOfRange(1, clientKexInitRaw.size)))
@@ -465,10 +495,14 @@ class FakeSshServer(
     private suspend fun sendKexInit(io: PacketIO): ByteArray {
         val cookie = ByteArray(16).also { SecureRandom().nextBytes(it) }
 
-        val kexAlgs = kexAlgorithms ?: if (advertiseExtInfo) {
-            "curve25519-sha256,ext-info-s"
+        val kexAlgs = if (strictExchange && sessionId == null) {
+            "curve25519-sha256,kex-strict-s-v00@openssh.com"
         } else {
-            "curve25519-sha256"
+            kexAlgorithms ?: if (advertiseExtInfo) {
+                "curve25519-sha256,ext-info-s"
+            } else {
+                "curve25519-sha256"
+            }
         }
 
         val kexInit = SshMsgKexinit().apply {
@@ -599,6 +633,11 @@ class FakeSshServer(
 
         val receiveMac = macEntry.create(keys.integrityKeyClientToServer)
         val sendMac = macEntry.create(keys.integrityKeyServerToClient)
+
+        if (strictExchange) {
+            io.resetSendSequenceNumber()
+            io.resetReceiveSequenceNumber()
+        }
 
         // PacketIO.enableEncryption parameters (from client perspective):
         //   clientToServerCipher -> PacketIO.sendCipher

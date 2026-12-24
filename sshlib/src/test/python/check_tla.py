@@ -14,7 +14,7 @@ CLIENT = "SshClientStateMachine"
 BASE = (SOURCE / (CLIENT + ".cfg")).read_text()
 profile, java, jar, *classpath = sys.argv[1:]
 if profile not in {"Reference", "Extended", "Progress", "Mutations", "Traces",
-                   "Implementation", "Counterexamples", "Comparisons", "ChannelFlow", "System", "Contracts"}:
+                   "Implementation", "Counterexamples", "Comparisons", "ChannelFlow", "System", "Contracts", "Correspondence"}:
     raise ValueError(f"Unknown profile {profile}")
 
 
@@ -727,6 +727,9 @@ if profile == "Counterexamples":
     subprocess.run([java, "-cp", classpath[0], "org.connectbot.sshlib.client.GlobalRequestReplay",
                     *paths], check=True, timeout=60)
 
+elif profile == "Correspondence":
+    import correspondence
+    results.update(correspondence.run(check, ROOT / profile, java, *classpath))
 elif profile == "Contracts":
     contracts()
 elif profile == "System":

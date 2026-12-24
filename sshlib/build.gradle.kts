@@ -458,27 +458,30 @@ tasks.named("checkTlaExtended") { dependsOn(recordSshTraces) }
 
 // Compile instrumented copies outside all source sets. Only the child JVMs
 // launched by the refinement checker load them ahead of the library classes.
-val checkTlaImplementation = tasks.register<Exec>("checkTlaImplementation") {
-    group = "verification"
-    description = "Checks Kotlin transition snapshots and seeded implementation defects against TLC"
-    dependsOn(tasks.testClasses, clearFormalEvidence)
-    val compiler = configurations.named("kotlinCompilerClasspath")
-    val runtime = sourceSets.test.get().runtimeClasspath
-    val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
-    doFirst {
-        commandLine(
-            "python3",
-            "-B",
-            "src/test/python/check_tla.py",
-            "Implementation",
-            verificationJava.get().executablePath.asFile.absolutePath,
-            file(requireNotNull(tla2toolsJar.orNull) { "Set TLA2TOOLS_JAR" }).absolutePath,
-            compiler.get().asPath,
-            runtime.asPath,
-            mainClasses.get().asFile.absolutePath,
-        )
+listOf("Implementation", "Correspondence").forEach { profile ->
+    tasks.register<Exec>("checkTla$profile") {
+        group = "verification"
+        description = "Checks Kotlin $profile traces and seeded implementation defects against TLC"
+        dependsOn(tasks.testClasses, clearFormalEvidence)
+        val compiler = configurations.named("kotlinCompilerClasspath")
+        val runtime = sourceSets.test.get().runtimeClasspath
+        val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
+        doFirst {
+            commandLine(
+                "python3",
+                "-B",
+                "src/test/python/check_tla.py",
+                profile,
+                verificationJava.get().executablePath.asFile.absolutePath,
+                file(requireNotNull(tla2toolsJar.orNull) { "Set TLA2TOOLS_JAR" }).absolutePath,
+                compiler.get().asPath,
+                runtime.asPath,
+                mainClasses.get().asFile.absolutePath,
+            )
+        }
     }
 }
+
 val formalKotlin = tasks.register<Test>("formalKotlin") {
     group = "verification"
     description = "Run Kotlin witnesses for the formal requirements register"
@@ -506,7 +509,7 @@ val formalKotlin = tasks.register<Test>("formalKotlin") {
 
 val testFormalCoverage = tasks.register<Exec>("testFormalCoverage") {
     group = "verification"
-    commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_formal_coverage.py")
+    commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_*.py")
 }
 
 // CI runs these groups in separate workspaces. Keep the local aggregate on
@@ -536,7 +539,7 @@ val tlaKotlin = tasks.register("checkTlaKotlin") {
         "checkTlaChannelFlow",
         "checkTlaSystem",
         "checkTlaTraces",
-        checkTlaImplementation,
+        "checkTlaImplementation",
         formalKotlin,
         testFormalCoverage,
     )

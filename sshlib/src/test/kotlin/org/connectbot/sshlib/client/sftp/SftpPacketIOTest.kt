@@ -318,7 +318,7 @@ class SftpPacketIOTest {
         return packet.array()
     }
 
-    private class FakeSshSession : SshSession {
+    internal class FakeSshSession : SshSession {
         private val reads = Channel<ByteArray>(Channel.UNLIMITED)
         val writes = mutableListOf<ByteArray>()
         var writeGate: CompletableDeferred<Unit>? = null
