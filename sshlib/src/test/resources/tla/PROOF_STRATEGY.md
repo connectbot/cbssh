@@ -19,7 +19,7 @@ a client. Peer behavior, transport outcomes and verification results are inputs.
 
 ## Measuring critical requirements
 
-Our release target is L4 for **every row** in the
+Our release target is [L4+](#bounded-implementation-correspondence) for **every row** in the
 [critical requirements register](requirements.tsv), detection of every
 [registered control](controls.tsv), and an explanation for every changed or
 retired baseline row. Count requirements, including newly identified gaps.
@@ -64,6 +64,7 @@ guard just because its input comes from a cryptographic provider.
 | L2 | All listed positive model runs completed and included the named properties. |
 | L3 | A named reachability witness or validated concrete recording exercises the premise. Each required fault is detected at its intended property. |
 | L4 | All named positive and adverse Kotlin observations also passed. For concurrency include representative competing schedules and identify the completion boundary. |
+| L4+ | Every linked bounded schedule, state-machine command and observable effect matches independent expectations in Kotlin. All linked implementation mutations fail as specified. |
 | L5 | A general refinement proof under explicit assumptions. Outside this gate. |
 
 Each level requires the previous level. The automated gate awards no credit
@@ -82,6 +83,184 @@ session parses every complete frame in a transport write. The handles are
 opaque in Kotlin. The abstract file and directory types describe legal
 operations, with no claim that arbitrary user-supplied handles are validated
 locally or that server resources disappear when a client disconnects.
+
+## Bounded implementation correspondence
+
+L4+ asks a second question about each L4 row. Do the decisions, outcomes
+and observable effects of the running client agree with the independent
+contract for **every declared input and ordering**? A single missing
+observation or unexplained difference fails the run. There is no list of
+allowed divergences.
+
+### How to audit an obligation
+
+1. Choose a row in [requirements.tsv](requirements.tsv). Read the source,
+   inspect the Kotlin entry point and follow the code to a caller-visible
+   outcome, including failure, cancellation and cleanup. Write down what
+   the caller, other callers and peer should observe. Compare this list
+   with the registered claims before looking at the coverage number.
+2. Find its ID in [correspondence-requirements.tsv](correspondence-requirements.tsv).
+   Each row must name at least one bounded program family and one Kotlin
+   fault exercised in a linked family. Verify that each link tests the
+   specific obligation. CI can check the links and execution, while a
+   reviewer must judge their relevance and identify omitted paths.
+3. Read the independent [command menus](CorrespondenceMenus.tla) and the
+   relevant [schedule definitions](schedules.tsv). Inspect the rule for
+   each step in [CorrespondenceSchedules](CorrespondenceSchedules.tla) or
+   its imported modules. Check the bounds and ordering constraints against
+   the implementation. Removing a legal order can hide precisely the race
+   under investigation.
+4. Compare the rule with the [Kotlin probes](../../kotlin/org/connectbot/sshlib/client/verification).
+   An observer must read the actual state, emitted packet, effect or
+   completion. It must never fill in an expected outcome from the input.
+   Confirm that callbacks have the right arguments, order, multiplicity
+   and recipient, and that unexpected callbacks would be visible.
+5. Check the [fault location](../../python/correspondence_mutations.py)
+   and the [first required divergence](correspondence-mutations.tsv).
+   Try a variation that the model ought to reject. If it survives, review
+   the schedule, projection and assertion before adding it as a control.
+
+For example, follow SFTP-04 from a READ through admission, framing, the
+response router and the suspended caller. In `Wrap` the first request
+remains live while the test sets the next counter to the unsigned 32-bit
+maximum. The next three wire IDs must be 4294967295, 0 and 2. Distinct
+data bytes identify the correct caller even when replies arrive out of
+order. Overwriting ID 1 must be visible at allocation, before a later reply
+could conceal the missing slot.
+
+### What the gate counts
+
+| Reviewed denominator | Required observation |
+|---|---|
+| 55 critical rows | All L4 prerequisites and every mapped L4+ family and mutation pass. Unmapped rows, families and mutations fail. |
+| 5,435 command cases | Try each outgoing input from every reachable bounded menu node, including refusals, self-loops and returns to visited states. |
+| 121 Kotlin transitions and six constructor outcomes | Fire every declared protocol transition in the five machines. Match startup leaves and the commands triggering each transition. |
+| 1,661 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
+| 1,248 runnable choices | At each of the 813 distinct prefixes with runnable work, exercise every reported next coroutine. Check this independently on the TLC and JVM traces. |
+| 10,093 distinct steps | Compare 5,592 positive and 4,501 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
+| 2,470 effect slots and 8,516 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
+| 91 implementation mutations | Detect 84 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 270 registered control runs. |
+
+These counts describe the current [inventory](correspondence.tsv).
+The [report](README.md#critical-requirement-coverage) gives measured and
+declared totals per family. The unit of a step is a distinct command prefix
+within one family. If ten programs share their first three operations,
+those operations contribute three steps. **Every** occurrence is compared.
+One complete command path or schedule counts once. The SHA-256 digest pins
+the sorted full traces, including each command, acceptance, state and effect
+sequence. Equal counts cannot conceal a changed trace. The runner derives
+a second inventory from the actual JVM output and requires equality.
+
+### How inputs and observations are obtained
+
+**State machines.** TLC exports a complete finite graph from handwritten
+rules. The [runner](../../python/correspondence.py) chooses a shortest
+reaching prefix per node and appends each possible command in turn. This
+tests both required and forbidden inputs at those nodes. It does not
+enumerate all histories leading to a node. The client receives just the
+input sequence on a fresh fixture. Separate checks compare the command
+alphabet with Kotlin and attach a test listener to the actual machines.
+[TransitionCoverage](../../kotlin/org/connectbot/sshlib/client/verification/TransitionCoverage.kt)
+walks the hierarchy, including guarded and inherited transitions. It checks
+that every declared transition fired and records its triggering command in
+[kotlin-transitions.tsv](kotlin-transitions.tsv). Automatic framework startup
+has already run when the listener attaches. Observe its resulting leaf
+separately for each constructor, including local and remote channel opens.
+
+**Scheduling.** A plan specifies a fixed prefix, distinct racing operations,
+happens-before pairs and a fixed suffix. Alternatives represent separate
+input partitions. TLC retains the entire order in state and exports a trace
+for every completed plan. Python separately enumerates every permutation
+that respects the constraints and requires exactly that set of traces.
+An impossible plan, duplicated trace or omitted ordering fails. Most plans
+control external events and advance a coroutine test scheduler to quiescence
+between them. Timeout steps advance virtual time. This covers the stated
+suspension and service boundaries.
+
+Five families also choose the next runnable Kotlin continuation directly.
+[The dispatcher](../../kotlin/org/connectbot/sshlib/client/verification/ContinuationSchedules.kt)
+runs one named task at a time, including resumptions. Each step compares
+the real ready set with [the model](ContinuationSchedules.tla). Across the
+prefix tree every ready choice must have a child, and no run may leave
+runnable or suspended work behind. Count each pair of prefix and ready
+coroutine once, even when several complete runs choose the same successor.
+The following 443 programs are included in the schedule count.
+
+| Family | Orders | What becomes observable between resumptions |
+|---|---:|---|
+| ChannelTasks | 24 | Write receipt, cancellation, local EOF and remote close on one channel. |
+| SftpTasks | 16 | Two callers and the reader, including buffered replies, cancellation and a second suspension. |
+| GlobalTasks | 64 | Two FIFO slots settle on replies or disconnect. Cancellation can prevent the first caller from observing a successful result. |
+| OwnerTasks | 206 | Commands in the queue or handed to the worker, cancellation before execution, shutdown, caller return and worker cleanup. |
+| [WriterTasks](../../kotlin/org/connectbot/sshlib/client/verification/WriterSchedules.kt) | 133 | A two-packet batch reaches the transport, success or failure becomes available, then writer resumption, close, cancellation and caller return compete. |
+
+This exploration is exhaustive at those named choices within each fixture.
+It excludes JVM preemption inside one runnable task. Other families use
+fixed input cases or external event permutations.
+
+**Effects.** Compare every row in order, including unchanged state after
+refusal, terminal results, sibling state and empty effect lists. An empty
+channel transition callback and no callback have different observations.
+Only the members of a set-valued callback are sorted. A sequence of packets
+or callbacks retains order. The comparison uses the projection defined
+per family. A packet may contribute a tag, ID and selected payload fields,
+or a complete payload for the chosen example. It cannot establish equality
+of omitted fields, private state or arbitrary bytes.
+
+### Path and observation boundaries
+
+| Families | What to inspect |
+|---|---|
+| Transport, Channel, Global, HostUpdate, Sftp | Run the five real machines. Check transport phase and flags, callback arguments, channel effect sets, two FIFO promises, one-shot advertisement and two typed SFTP slots. |
+| Banner, Length, Protection, Handshake | Identification and trailing bytes, framing limits, packet outcomes and counters, negotiated policy, trust callback, key activation, rekey and handshake expiry. |
+| Authentication, Extensions, Certificate, Trust | Direct and strategy ownership, challenges, method changes and retry, extension retention, ping recipients, trust decisions, advertisement and update completion alongside forwarding requests. |
+| Opening, Sessions, Ownership, RemoteForward, Socks | Session and forwarding opens, cancellation, sibling traffic, EOF and exit notifications, local and remote ID reuse, forwarding handlers and SOCKS reply timing. |
+| SessionSend, ForwardSend, Streams, ChannelTasks | Window grants and debit, packet boundaries, stdout and stderr retention, blocked reads, local and remote close, EOF, cancellation and write resumption. |
+| Owner, OwnerTasks, Writer, WriterTasks, Sustained, Pipeline, Capacity, GlobalTasks | Protocol executor ownership, permits, selection, transport return, receipts, gate and shutdown, two outstanding global requests in the connection and the real 128-request boundary. |
+| Agent, Binding | Worker responses and close, agent access, session binding, destination constraints and sign outcomes. |
+| Dispatcher, FrameQueue, SftpTasks, Pending, Wrap | Two callers, receipts before or after replies, failure, timeout, cancellation, stale IDs, writer backpressure, teardown, wraparound and live-slot preservation. |
+| File, Handles, Subsystem | Nineteen SFTP operations crossed with thirteen response classes, malformed frames, file and directory handle routing, and the SFTP client on an SSH session through initialization, two reads, cancellation, rekey and close. |
+
+`Pipeline` and `Subsystem` compare composed executions. For example,
+a subsystem request must survive the SSH channel and writer, the peer's
+reply must pass through the session and SFTP parser, and the original
+caller must see the correct result. A green individual machine cannot
+replace that end-to-end observation.
+
+### Sensitivity and production isolation
+
+Run the complete unmodified suite first. Then compile selected production
+source copies under the build directory with named fault switches. Each
+anchor must still match the expected number of times in the original
+and edited source. Replay the targeted inputs on those classes once with
+all faults off, then with one fault selected per fresh fixture. Require
+the first difference on the reviewed path, one-based step, operation,
+field and wrong value. An empty value is written as `-`. Long values use
+a SHA-256 digest. A crash, missing observation, compilation error,
+different first failure or surviving mutation fails the check. Compare
+the independent snapshot controls separately.
+
+The replay dispatcher, observers, reflection, mutation compiler and
+coverage accounting run only in verification. Main classes are checked for
+the private fault switches and replay package references. The existing
+snapshot probes remain behind constant guards and are enabled only in
+private copies. Correctness fixes to ordinary protocol behavior can change
+execution costs. This isolation check says nothing about throughput.
+
+### Regressions to preserve
+
+The implementation checks exposed the following failure modes. Preserve
+the adverse histories when changing how the client represents ownership
+or schedules a callback.
+
+| Requirement | Behavior the regression must observe |
+|---|---|
+| WIRE-05 | Expiring a handshake while trust verification is suspended closes the transport. Releasing the verifier later cannot install keys. A zero deadline still permits the wait. |
+| AUTH-02, AUTH-04 | Direct and strategy-based authentication share one owner. An interactive challenge keeps the request pending. Closing the connection releases an outstanding result wait. |
+| AUTH-04 | A retained prompt response can send at most one answer. After cancellation or a new attempt, invoking it must produce no packet. |
+| REQ-05, WRITE-03 | Shutdown settles buffered commands and a command already handed to a worker that has yet to resume. None of these commands may run after shutdown wins. |
+| FWD-01 | A close callback from an old channel cannot retire a replacement with the same local and remote numbers. Inspect both indexes. |
+| SFTP-04, SFTP-05, SFTP-06 | Match response kind and ownership to the actual request ID. Out-of-order STATUS, stale replies and cancelled calls must leave each live sibling intact. |
 
 ### Additional bounded contracts
 
@@ -130,7 +309,8 @@ a test-only invariant is excluded. A surviving fault, different failure,
 missing case, duplicate ID or unrelated tool error fails verification.
 A green baseline is required independently of the controls.
 
-Compare the register and control list with the PR base or previous push.
+Compare the register, control list, family inventory, requirement links,
+Kotlin transitions and mutation expectations with the PR base or previous push.
 Each edited or removed row needs a change-specific rationale in
 [coverage-changes.tsv](coverage-changes.tsv). The checker reports the digest
 of the ID, previous row and replacement. Review the explanation with the
@@ -448,6 +628,17 @@ and a dangling mapping after STATUS in the generator. Keep the
 `premature-close` and `retain-failed-open` controls. These findings concern
 the abstraction. They do not establish a corresponding runtime defect.
 
+The running dispatcher records the expected response kind on the slot
+belonging to the allocated ID. NAME responses cover directory listings,
+REALPATH and READLINK. Attribute requests, status-only operations, opens,
+reads, writes and closes remain distinct. STATUS may settle any live
+request. A wrong-kind reply must fail the targeted caller and preserve
+its siblings. The reader, timeout, cancellation, queue failure and
+disconnect paths must retire the correct slot even when a response arrives
+before the write receipt. Test the actual map as well as the public result.
+A separate queue of expected kinds could accidentally consume another
+request on out-of-order delivery or retain a cancelled request indefinitely.
+
 ## System checks and generated witnesses
 
 Run `./gradlew :sshlib:checkTlaSystem`. The main `checkTla` task includes it.
@@ -589,6 +780,7 @@ nor throughput, latency or a bound on queue size in production.
 | [Event replay](SshTraceReplay.tla) | `ValidEvent` checks each observed step and its history. `Complete` checks terminal obligations for the scenario. Include packet identity, recipient, accepted enqueue, write attempt, return and receipt where relevant. | Unrecorded schedules, payload corruption, or failure after an application queue accepts data. |
 | [Writer](SshWriterRefinement.tla) and [request](SshRequestsRefinement.tla) snapshots | `CanStep` checks enabledness and final outcomes. `StateMatches` compares actual post-state. Check `Safety` too. A blocked model must not silently truncate the recording. | Unobserved intermediate states, other interleavings or behavior changed by instrumentation. |
 | Generated negative inputs | Find the requested test-only violation and replay every step against ordinary Kotlin classes. Compare outcomes after each step and probe for hidden state changes after rejection. | Disabled inputs outside the selected scenarios and higher-level dispatch behavior. |
+| [Bounded implementation correspondence](#bounded-implementation-correspondence) | Check exact observed state and effects at every input, each declared runnable choice, all menu cases, each Kotlin transition and constructor. | Omitted observations, larger input domains, unmodeled scheduling boundaries and histories reaching a node by a different route. |
 | Fault injection | The unmodified case must pass. The defective case must fail the named property, at the expected operation or event index where specified. | Defects unlike the seeded faults and properties missing from the register. |
 
 The [runner](../../python/check_tla.py) checks negative-control coverage for
@@ -615,12 +807,12 @@ is defective. Keep them visible when describing coverage.
 
 | Question still open | Evidence needed to close it |
 |---|---|
-| Which paths still lack positive witnesses? | Extend rejection and retry replay across methods. Include interrupted authentication, host verification and trust changes in one trace. |
-| Does the composed execution match every Kotlin boundary? | Compare registration, actual wire delivery, buffered replies, writer receipts, deferrals and shutdown on one shared timeline. Include partially delivered batches and multiple rekeys. |
-| Does credit survive all worker schedules? | Extend the two-receipt schedules to wire order, stale callbacks after recipient reuse, listener replacement, cancellation during delivery and agent channels. |
-| Which refused inputs remain unchecked in Kotlin? | Extend the concurrent SFTP Kotlin cases to model-driven replay with directory handles, ID wrap and cleanup after rejection. Vary coroutine schedules and observe downstream effects of accepted callbacks. |
+| What happens when independently checked paths overlap? | Combine interrupted authentication, repeated method changes, host verification and trust updates on a single connection. |
+| Does the composed execution match every Kotlin boundary? | Extend Pipeline and Subsystem to partially delivered batches, repeated overlapping rekeys and shutdown at each individual write receipt. |
+| Does credit survive all worker schedules? | Extend the named continuation scheduler to listener replacement during delivery, stale callbacks after recipient reuse and simultaneous agent traffic. |
+| Which histories remain unchecked? | Exercise more than two concurrent handle operations, delayed replies after actual ID reuse and repeated cancellation between framing and dispatch. Check longer paths to the same menu state. |
 | Does production provide the service assumed under load? | Extend the eight-round rekey schedule to delayed reads and arbitrary producer interleavings. Establish when the runtime guarantees service during an open gate. |
-| Are trust inputs and byte-level observations faithful? | Independently test parsing, negotiated algorithms, transcript construction, host trust decisions, key activation and packet protection at their real boundaries. Keep cryptographic correctness and interoperability evidence separate from the lifecycle result. |
+| Are trust inputs and byte-level observations faithful? | Extend the fixed framing, handshake and trust examples to more encodings and providers. Keep cryptographic correctness and interoperability evidence separate from the lifecycle result. |
 
 ## Change review checklist
 
@@ -640,12 +832,15 @@ is defective. Keep them visible when describing coverage.
 - [ ] Update [requirements.tsv](requirements.tsv) and [controls.tsv](controls.tsv).
       Verify each linked test still asserts the stated behavior. Review lost
       coverage and document each changed or retired baseline row.
+- [ ] Review the [L4+ mappings](correspondence-requirements.tsv), paths,
+      transition list and exact effect projections. Review new bounds and
+      first divergence expectations independently of the observed Kotlin output.
 - [ ] Update this guide and the [coverage matrix](README.md#verification-coverage-matrix).
       Record any remaining assumptions and what would discharge them.
 - [ ] Run relevant Kotlin tests and `:sshlib:checkTla`. Run
       `:sshlib:checkTlaExtended` for the larger bounds and overlapping rekey
       scenario. The [CI workflow](../../../../../.github/workflows/ci.yml)
-      runs three Java 17 groups in parallel with the build matrix. The
-      coverage job requires all three and checks their combined evidence.
+      runs four Java 17 groups in parallel with the build matrix. The
+      coverage job requires all four and checks their combined evidence.
       Publication requires the coverage job and the build matrix to pass.
       PRs and scheduled runs also run the extended suite separately.
