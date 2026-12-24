@@ -44,7 +44,7 @@ import kotlin.test.assertIs
 class SshConnectionHandshakeTimeoutTest {
     @Test
     fun `default deadline still expires after thirty seconds`() = runTest {
-        val connection = slowConnection().first
+        val (connection, transport) = slowConnection()
         try {
             val result = async { connection.connect() }
             runCurrent()
@@ -54,6 +54,7 @@ class SshConnectionHandshakeTimeoutTest {
             advanceTimeBy(1)
             runCurrent()
             assertEquals("Connection timed out", assertIs<ConnectResult.TransportError>(result.await()).cause.message)
+            assertFalse(transport.isConnected)
         } finally {
             connection.close()
         }

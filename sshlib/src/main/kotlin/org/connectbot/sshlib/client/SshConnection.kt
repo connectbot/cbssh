@@ -674,8 +674,12 @@ class SshConnection(
             if (handshakeTimeoutMs == 0L) {
                 deferred.await()
             } else {
-                withTimeoutOrNull(handshakeTimeoutMs) { deferred.await() }
-                    ?: ConnectResult.TransportError(Exception("Connection timed out"))
+                withTimeoutOrNull(handshakeTimeoutMs) { deferred.await() } ?: run {
+                    // A trust decision can outlive the caller's deadline. Stop the
+                    // verifier and the protocol owner before reporting expiry.
+                    close()
+                    ConnectResult.TransportError(Exception("Connection timed out"))
+                }
             }
         } catch (e: CancellationException) {
             close()
