@@ -1,4 +1,4 @@
-FROM alpine:edge
+FROM alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83
 
 # renovate: datasource=github-tags depName=openssh/openssh-portable extractVersion=^V_(?<major>\d+)_(?<minor>\d+)_P(?<patch>\d+)$ versioning=regex:^(?<major>\d+)\.(?<minor>\d+)p(?<patch>\d+)$
 ARG OPENSSH_VERSION=10.6p1
