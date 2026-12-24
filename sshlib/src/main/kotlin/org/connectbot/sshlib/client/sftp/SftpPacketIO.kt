@@ -32,6 +32,36 @@ import org.connectbot.sshlib.client.toByteArray
 import org.connectbot.sshlib.protocol.SftpFrameHeader
 import java.nio.ByteBuffer
 
+// SFTP message types
+internal const val SSH_FXP_INIT = 1
+internal const val SSH_FXP_VERSION = 2
+internal const val SSH_FXP_OPEN = 3
+internal const val SSH_FXP_CLOSE = 4
+internal const val SSH_FXP_READ = 5
+internal const val SSH_FXP_WRITE = 6
+internal const val SSH_FXP_LSTAT = 7
+internal const val SSH_FXP_FSTAT = 8
+internal const val SSH_FXP_SETSTAT = 9
+internal const val SSH_FXP_FSETSTAT = 10
+internal const val SSH_FXP_OPENDIR = 11
+internal const val SSH_FXP_READDIR = 12
+internal const val SSH_FXP_REMOVE = 13
+internal const val SSH_FXP_MKDIR = 14
+internal const val SSH_FXP_RMDIR = 15
+internal const val SSH_FXP_REALPATH = 16
+internal const val SSH_FXP_STAT = 17
+internal const val SSH_FXP_RENAME = 18
+internal const val SSH_FXP_READLINK = 19
+internal const val SSH_FXP_SYMLINK = 20
+
+internal const val SSH_FXP_STATUS = 101
+internal const val SSH_FXP_HANDLE = 102
+internal const val SSH_FXP_DATA = 103
+internal const val SSH_FXP_NAME = 104
+internal const val SSH_FXP_ATTRS = 105
+
+internal const val SSH_FXP_EXTENDED = 200
+
 /**
  * SFTP packet framing over an SSH session channel.
  *

@@ -21,7 +21,6 @@ import io.kaitai.struct.ByteBufferKaitaiStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -30,6 +29,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.connectbot.sshlib.SftpResult
 import org.connectbot.sshlib.Timeouts
 import org.connectbot.sshlib.protocol.SftpFrameHeader
+import org.connectbot.sshlib.protocol.SftpRequest
 import org.connectbot.sshlib.protocol.SftpStateMachine
 import org.slf4j.LoggerFactory
 import java.nio.ByteBuffer
@@ -45,106 +45,94 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 internal class SftpDispatcher(
     private val packetIO: SftpPacketTransport,
-    private val stateMachine: SftpStateMachine = SftpStateMachine(),
+    private val stateMachine: SftpStateMachine,
 ) {
+    private class Pending : SftpRequest() {
+        val response = CompletableDeferred<SftpRawPacket>()
+    }
+
+    private class UnexpectedResponse(val type: Int) : Exception()
+
     private val nextRequestId = AtomicInteger(1)
-    private val pending = ConcurrentHashMap<Int, CompletableDeferred<SftpRawPacket>>()
+    private val pending = ConcurrentHashMap<Int, Pending>()
     private val writeMutex = Mutex()
     private var readJob: Job? = null
 
-    /**
-     * Send an SFTP request and wait for the matching response.
-     *
-     * @param type SFTP message type
-     * @param payload Request payload (without request ID — it will be prepended)
-     * @param timeoutMs Maximum time to wait for a response; 0 waits until completion or disconnect
-     * @return The raw response packet
-     */
-    suspend fun request(type: Int, payload: ByteArray, timeoutMs: Long = Timeouts.DEFAULT_SFTP_REQUEST_TIMEOUT_MS): SftpResult<SftpRawPacket> = request(type, payload, timeoutMs) { action ->
-        action()
-        true
-    }
+    suspend fun request(type: Int, payload: ByteArray, timeoutMs: Long = Timeouts.DEFAULT_SFTP_REQUEST_TIMEOUT_MS): SftpResult<SftpRawPacket> = request(type, listOf(payload), timeoutMs)
 
-    /**
-     * Register the response waiter inside the state-machine action. Queue the write
-     * and await its response after releasing the lifecycle lock.
-     */
-    suspend fun request(
-        type: Int,
-        payload: ByteArray,
-        timeoutMs: Long = Timeouts.DEFAULT_SFTP_REQUEST_TIMEOUT_MS,
-        authorize: suspend (() -> Unit) -> Boolean,
-    ): SftpResult<SftpRawPacket> = request(type, listOf(payload), timeoutMs, authorize)
+    /** Register the ID inside the accepted transition, before a write can suspend. */
+    private suspend fun admit(type: Int, slot: Pending, register: () -> Unit): Boolean = when (type) {
+        SSH_FXP_OPEN -> stateMachine.openFile(slot, register)
+
+        SSH_FXP_OPENDIR -> stateMachine.openDir(slot, register)
+
+        SSH_FXP_READ -> stateMachine.readFile(slot, register)
+
+        SSH_FXP_WRITE -> stateMachine.writeFile(slot, register)
+
+        SSH_FXP_READDIR -> stateMachine.readDir(slot, register)
+
+        SSH_FXP_CLOSE -> stateMachine.closeHandle(slot, register)
+
+        SSH_FXP_REALPATH, SSH_FXP_READLINK -> stateMachine.requestName(slot, register)
+
+        SSH_FXP_STAT, SSH_FXP_FSTAT, SSH_FXP_LSTAT -> stateMachine.request(slot, register)
+
+        SSH_FXP_SETSTAT, SSH_FXP_FSETSTAT, SSH_FXP_REMOVE, SSH_FXP_MKDIR, SSH_FXP_RMDIR,
+        SSH_FXP_RENAME, SSH_FXP_SYMLINK, SSH_FXP_EXTENDED,
+        -> stateMachine.requestStatus(slot, register)
+
+        else -> false
+    }
 
     suspend fun request(
         type: Int,
         payload: List<ByteArray>,
         timeoutMs: Long = Timeouts.DEFAULT_SFTP_REQUEST_TIMEOUT_MS,
-        authorize: suspend (() -> Unit) -> Boolean,
     ): SftpResult<SftpRawPacket> {
         var requestId = 0
-        var deferred: CompletableDeferred<SftpRawPacket>? = null
-        var writeReceipt: Deferred<SftpResult<Unit>>? = null
-
-        // Serialize admission and framing together, but release the lifecycle lock before
-        // transport/window backpressure. Hold framing order only through bounded queue admission;
-        // await actual writes outside this lock. A response may arrive before the write receipt.
-        val authorized = writeMutex.withLock {
-            val accepted = authorize {
-                requestId = nextRequestId.getAndIncrement()
-                deferred = CompletableDeferred<SftpRawPacket>().also { pending[requestId] = it }
-            }
-            if (accepted) {
-                try {
-                    checkNotNull(deferred) { "Authorized SFTP request did not run its action" }
-                    writeReceipt = packetIO.queueRequest(type, requestId, payload)
-                } catch (failure: Throwable) {
-                    pending.remove(requestId)
-                    throw failure
+        val slot = Pending()
+        try {
+            // Release the lifecycle lock before queueing. Serialize the frames
+            // but let other requests proceed while waiting for this receipt.
+            val receipt = writeMutex.withLock {
+                val accepted = admit(type, slot) {
+                    do {
+                        requestId = nextRequestId.getAndIncrement()
+                    } while (pending.putIfAbsent(requestId, slot) != null)
                 }
+                if (!accepted) return SftpResult.ProtocolError("SFTP request not admitted")
+                packetIO.queueRequest(type, requestId, payload)
             }
-            accepted
+            when (val result = receipt.await()) {
+                is SftpResult.IoError -> return result
+                is SftpResult.ProtocolError -> return result
+                is SftpResult.ServerError -> return result
+                is SftpResult.Success -> Unit
+            }
+            return awaitResponse(slot, type, timeoutMs)
+        } finally {
+            // Failure, timeout and prompt cancellation retire the same slot.
+            // A wrapped ID may already have been assigned to a different caller.
+            pending.remove(requestId, slot)
         }
-        if (!authorized) {
-            return SftpResult.ProtocolError("SFTP session is not ready")
-        }
+    }
 
-        val response = deferred
-            ?: return SftpResult.ProtocolError("Authorized SFTP request did not run its action")
-        val result = try {
-            writeReceipt?.await()
-        } catch (failure: Throwable) {
-            pending.remove(requestId)
-            throw failure
-        }
-            ?: return SftpResult.ProtocolError("Authorized SFTP request did not produce a write result")
-        if (result is SftpResult.IoError) {
-            pending.remove(requestId)
-            return result
-        }
-        if (result is SftpResult.ProtocolError) {
-            pending.remove(requestId)
-            return result
-        }
-        if (result is SftpResult.ServerError) {
-            pending.remove(requestId)
-            return result
-        }
-
+    private suspend fun awaitResponse(slot: Pending, type: Int, timeoutMs: Long): SftpResult<SftpRawPacket> {
         return try {
             val packet = if (timeoutMs == 0L) {
-                response.await()
+                slot.response.await()
             } else {
-                withTimeoutOrNull(timeoutMs) { response.await() }
+                withTimeoutOrNull(timeoutMs) { slot.response.await() }
                     ?: return SftpResult.IoError(TimeoutException("SFTP request timed out"))
             }
             SftpResult.Success(packet)
+        } catch (e: UnexpectedResponse) {
+            SftpResult.ProtocolError("Unexpected SFTP response type ${e.type} for request type $type")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             SftpResult.IoError(e)
-        } finally {
-            pending.remove(requestId)
         }
     }
 
@@ -207,25 +195,31 @@ internal class SftpDispatcher(
                         continue
                     }
 
-                    // Notify state machine directly of incoming packet
-                    when (packet.type) {
-                        SSH_FXP_STATUS -> stateMachine.receiveStatus()
-                        SSH_FXP_HANDLE -> stateMachine.receiveHandle()
-                        SSH_FXP_DATA -> stateMachine.receiveData()
-                        SSH_FXP_NAME -> stateMachine.receiveName()
-                        SSH_FXP_ATTRS -> stateMachine.receiveAttrs()
-                    }
-
                     val header = SftpFrameHeader.ResponseHeader(ByteBufferKaitaiStream(responsePayload))
                     header._read()
                     val requestId = header.requestId().toInt()
-                    val responsePacket = SftpRawPacket(packet.type, responsePayload.apply { position(header._io().pos().toInt()) }.slice())
-
-                    val deferred = pending.remove(requestId)
-                    if (deferred != null) {
-                        deferred.complete(responsePacket)
-                    } else {
+                    val slot = pending[requestId]
+                    if (slot == null) {
                         logger.warn("SFTP response for unknown request ID {}", requestId)
+                        continue
+                    }
+
+                    // A stale ID cannot consume a different request's transition.
+                    val accepted = when (packet.type) {
+                        SSH_FXP_STATUS -> stateMachine.receiveStatus(slot)
+                        SSH_FXP_HANDLE -> stateMachine.receiveHandle(slot)
+                        SSH_FXP_DATA -> stateMachine.receiveData(slot)
+                        SSH_FXP_NAME -> stateMachine.receiveName(slot)
+                        SSH_FXP_ATTRS -> stateMachine.receiveAttrs(slot)
+                        else -> false
+                    }
+                    if (pending.remove(requestId, slot)) {
+                        if (accepted) {
+                            val body = responsePayload.apply { position(header._io().pos()) }.slice()
+                            slot.response.complete(SftpRawPacket(packet.type, body))
+                        } else {
+                            slot.response.completeExceptionally(UnexpectedResponse(packet.type))
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -246,18 +240,11 @@ internal class SftpDispatcher(
     }
 
     private fun failPending(cause: Throwable) {
-        pending.values.forEach { it.completeExceptionally(cause) }
+        pending.values.forEach { it.response.completeExceptionally(cause) }
         pending.clear()
     }
 
     companion object {
         private val logger = LoggerFactory.getLogger(SftpDispatcher::class.java)
-
-        private const val SSH_FXP_VERSION = 2
-        private const val SSH_FXP_STATUS = 101
-        private const val SSH_FXP_HANDLE = 102
-        private const val SSH_FXP_DATA = 103
-        private const val SSH_FXP_NAME = 104
-        private const val SSH_FXP_ATTRS = 105
     }
 }

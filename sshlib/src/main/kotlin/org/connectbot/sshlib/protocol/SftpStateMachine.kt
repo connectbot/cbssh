@@ -31,6 +31,7 @@ import ru.nsk.kstatemachine.state.transition
 import ru.nsk.kstatemachine.statemachine.ProcessingResult
 import ru.nsk.kstatemachine.statemachine.StateMachine
 import ru.nsk.kstatemachine.statemachine.createStdLibStateMachine
+import ru.nsk.kstatemachine.transition.UnitGuardedTransitionBuilder
 import ru.nsk.kstatemachine.transition.onTriggered
 
 /**
@@ -83,6 +84,8 @@ internal enum class SftpEventId(val tlaName: String) {
     READ_DIR("ReadDir"),
     CLOSE_HANDLE("CloseHandle"),
     REQUEST("Request"),
+    REQUEST_NAME("RequestName"),
+    REQUEST_STATUS("RequestStatus"),
     RECEIVE_HANDLE("ReceiveHandle"),
     RECEIVE_DATA("ReceiveData"),
     RECEIVE_NAME("ReceiveName"),
@@ -107,6 +110,8 @@ internal enum class SftpTransitionId {
     READ_DIR_READY,
     CLOSE_HANDLE_READY,
     REQUEST_READY,
+    REQUEST_NAME_READY,
+    REQUEST_STATUS_READY,
     RECEIVE_HANDLE_READY,
     RECEIVE_DATA_READY,
     RECEIVE_NAME_READY,
@@ -121,9 +126,19 @@ internal enum class SftpPendingRequest(val tlaName: String) {
     OPEN("PendingOpen"),
     READ("PendingRead"),
     WRITE("PendingWrite"),
-    READ_DIR("PendingReadDir"),
+    NAME("PendingName"),
+    STATUS("PendingStatus"),
     CLOSE("PendingClose"),
     REQUEST("PendingRequest"),
+}
+
+/**
+ * A single-use response slot. The dispatcher owns the ID-to-slot table.
+ * The state machine admits the request and checks the kind of that exact
+ * slot before accepting a reply, including out-of-order status replies.
+ */
+internal open class SftpRequest {
+    var kind: SftpPendingRequest? = null
 }
 
 internal data class SftpTransitionMeta(
@@ -236,6 +251,22 @@ internal class SftpStateMachine {
                 action,
             )
 
+        class RequestName(action: () -> Unit) :
+            SftpEvent(
+                SftpEventId.REQUEST_NAME,
+                setOf(SftpEffect.SEND_REQUEST),
+                SftpEventOrigin.LOCAL_COMMAND,
+                action,
+            )
+
+        class RequestStatus(action: () -> Unit) :
+            SftpEvent(
+                SftpEventId.REQUEST_STATUS,
+                setOf(SftpEffect.SEND_REQUEST),
+                SftpEventOrigin.LOCAL_COMMAND,
+                action,
+            )
+
         object ReceiveHandle :
             SftpEvent(
                 SftpEventId.RECEIVE_HANDLE,
@@ -281,15 +312,7 @@ internal class SftpStateMachine {
             )
     }
 
-    private enum class PendingRequestKind {
-        OPEN,
-        READ,
-        READ_DIR,
-        GENERIC,
-    }
-
     private val mutex = Mutex()
-    private val pendingRequests = mutableListOf<PendingRequestKind>()
 
     @Volatile
     private var activeState: SftpState = SftpState.UNINITIALIZED
@@ -319,96 +342,96 @@ internal class SftpStateMachine {
         ready.sftpTransition(
             SftpEvent.OpenFile {},
             SftpTransitionId.OPEN_FILE_READY,
-            onEffect = { pendingRequests.add(PendingRequestKind.OPEN) },
+            admits = SftpPendingRequest.OPEN,
         )
         ready.sftpTransition(
             SftpEvent.OpenDir {},
             SftpTransitionId.OPEN_DIR_READY,
-            onEffect = { pendingRequests.add(PendingRequestKind.OPEN) },
+            admits = SftpPendingRequest.OPEN,
         )
         ready.sftpTransition(
             SftpEvent.ReadFile {},
             SftpTransitionId.READ_FILE_READY,
-            onEffect = { pendingRequests.add(PendingRequestKind.READ) },
+            admits = SftpPendingRequest.READ,
         )
         ready.sftpTransition(
             SftpEvent.WriteFile {},
             SftpTransitionId.WRITE_FILE_READY,
-            onEffect = { pendingRequests.add(PendingRequestKind.GENERIC) },
+            admits = SftpPendingRequest.WRITE,
         )
         ready.sftpTransition(
             SftpEvent.ReadDir {},
             SftpTransitionId.READ_DIR_READY,
-            onEffect = { pendingRequests.add(PendingRequestKind.READ_DIR) },
+            admits = SftpPendingRequest.NAME,
         )
         ready.sftpTransition(
             SftpEvent.CloseHandle {},
             SftpTransitionId.CLOSE_HANDLE_READY,
-            onEffect = { pendingRequests.add(PendingRequestKind.GENERIC) },
+            admits = SftpPendingRequest.CLOSE,
         )
         ready.sftpTransition(
             SftpEvent.Request {},
             SftpTransitionId.REQUEST_READY,
-            onEffect = { pendingRequests.add(PendingRequestKind.GENERIC) },
+            admits = SftpPendingRequest.REQUEST,
+        )
+
+        ready.sftpTransition(
+            SftpEvent.RequestName {},
+            SftpTransitionId.REQUEST_NAME_READY,
+            admits = SftpPendingRequest.NAME,
+        )
+
+        ready.sftpTransition(
+            SftpEvent.RequestStatus {},
+            SftpTransitionId.REQUEST_STATUS_READY,
+            admits = SftpPendingRequest.STATUS,
         )
 
         ready.sftpTransition(
             SftpEvent.ReceiveHandle,
             SftpTransitionId.RECEIVE_HANDLE_READY,
             expectsPending = SftpPendingRequest.OPEN,
-            guard = { pendingRequests.contains(PendingRequestKind.OPEN) },
-            onEffect = { pendingRequests.remove(PendingRequestKind.OPEN) },
+            consumes = true,
         )
         ready.sftpTransition(
             SftpEvent.ReceiveData,
             SftpTransitionId.RECEIVE_DATA_READY,
             expectsPending = SftpPendingRequest.READ,
-            guard = { pendingRequests.contains(PendingRequestKind.READ) },
-            onEffect = { pendingRequests.remove(PendingRequestKind.READ) },
+            consumes = true,
         )
         ready.sftpTransition(
             SftpEvent.ReceiveName,
             SftpTransitionId.RECEIVE_NAME_READY,
-            expectsPending = SftpPendingRequest.READ_DIR,
-            guard = { pendingRequests.contains(PendingRequestKind.READ_DIR) },
-            onEffect = { pendingRequests.remove(PendingRequestKind.READ_DIR) },
+            expectsPending = SftpPendingRequest.NAME,
+            consumes = true,
         )
         ready.sftpTransition(
             SftpEvent.ReceiveAttrs,
             SftpTransitionId.RECEIVE_ATTRS_READY,
             expectsPending = SftpPendingRequest.REQUEST,
-            guard = { pendingRequests.contains(PendingRequestKind.GENERIC) },
-            onEffect = { pendingRequests.remove(PendingRequestKind.GENERIC) },
+            consumes = true,
         )
         ready.sftpTransition(
             SftpEvent.ReceiveStatus,
             SftpTransitionId.RECEIVE_STATUS_READY,
             expectsPending = null,
-            guard = { pendingRequests.isNotEmpty() },
-            onEffect = {
-                if (pendingRequests.isNotEmpty()) {
-                    pendingRequests.removeAt(0)
-                }
-            },
+            consumes = true,
         )
 
         uninitialized.sftpTransition(
             SftpEvent.Disconnect {},
             SftpTransitionId.DISCONNECT_UNINITIALIZED,
             target = closed,
-            onEffect = { pendingRequests.clear() },
         )
         waitVersion.sftpTransition(
             SftpEvent.Disconnect {},
             SftpTransitionId.DISCONNECT_WAIT_VERSION,
             target = closed,
-            onEffect = { pendingRequests.clear() },
         )
         ready.sftpTransition(
             SftpEvent.Disconnect {},
             SftpTransitionId.DISCONNECT_READY,
             target = closed,
-            onEffect = { pendingRequests.clear() },
         )
     }
 
@@ -416,18 +439,20 @@ internal class SftpStateMachine {
 
     suspend fun sendInit() = process(SftpEvent.SendInit)
     suspend fun receiveVersion() = process(SftpEvent.ReceiveVersion)
-    suspend fun openFile(action: () -> Unit) = process(SftpEvent.OpenFile(action))
-    suspend fun openDir(action: () -> Unit) = process(SftpEvent.OpenDir(action))
-    suspend fun readFile(action: () -> Unit) = process(SftpEvent.ReadFile(action))
-    suspend fun writeFile(action: () -> Unit) = process(SftpEvent.WriteFile(action))
-    suspend fun readDir(action: () -> Unit) = process(SftpEvent.ReadDir(action))
-    suspend fun closeHandle(action: () -> Unit) = process(SftpEvent.CloseHandle(action))
-    suspend fun request(action: () -> Unit) = process(SftpEvent.Request(action))
-    suspend fun receiveHandle() = process(SftpEvent.ReceiveHandle)
-    suspend fun receiveData() = process(SftpEvent.ReceiveData)
-    suspend fun receiveName() = process(SftpEvent.ReceiveName)
-    suspend fun receiveAttrs() = process(SftpEvent.ReceiveAttrs)
-    suspend fun receiveStatus() = process(SftpEvent.ReceiveStatus)
+    suspend fun openFile(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.OpenFile(action), slot)
+    suspend fun openDir(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.OpenDir(action), slot)
+    suspend fun readFile(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.ReadFile(action), slot)
+    suspend fun writeFile(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.WriteFile(action), slot)
+    suspend fun readDir(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.ReadDir(action), slot)
+    suspend fun closeHandle(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.CloseHandle(action), slot)
+    suspend fun request(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.Request(action), slot)
+    suspend fun requestName(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.RequestName(action), slot)
+    suspend fun requestStatus(slot: SftpRequest, action: () -> Unit) = process(SftpEvent.RequestStatus(action), slot)
+    suspend fun receiveHandle(slot: SftpRequest) = process(SftpEvent.ReceiveHandle, slot)
+    suspend fun receiveData(slot: SftpRequest) = process(SftpEvent.ReceiveData, slot)
+    suspend fun receiveName(slot: SftpRequest) = process(SftpEvent.ReceiveName, slot)
+    suspend fun receiveAttrs(slot: SftpRequest) = process(SftpEvent.ReceiveAttrs, slot)
+    suspend fun receiveStatus(slot: SftpRequest) = process(SftpEvent.ReceiveStatus, slot)
     suspend fun disconnect(action: () -> Unit) = process(SftpEvent.Disconnect(action))
 
     internal fun formalModel(): SftpFormalModel {
@@ -453,13 +478,8 @@ internal class SftpStateMachine {
         )
     }
 
-    private suspend fun process(event: SftpEvent): Boolean = mutex.withLock {
-        val result = stateMachine.processEvent(event)
-        if (result == ProcessingResult.PROCESSED) {
-            true
-        } else {
-            false
-        }
+    private suspend fun process(event: SftpEvent, slot: SftpRequest? = null): Boolean = mutex.withLock {
+        stateMachine.processEvent(event, slot) == ProcessingResult.PROCESSED
     }
 
     private fun bindState(state: IState, lifecycleState: SftpState) {
@@ -472,14 +492,12 @@ internal class SftpStateMachine {
         target: State? = null,
         effects: Set<SftpEffect> = event.effects,
         expectsPending: SftpPendingRequest? = null,
-        noinline guard: (() -> Boolean)? = null,
-        noinline onEffect: (() -> Unit)? = null,
+        admits: SftpPendingRequest? = null,
+        consumes: Boolean = false,
     ) {
         transition<E>(id.name) {
             targetState = target
-            if (guard != null) {
-                this.guard = { guard() }
-            }
+            guardRequest(admits, consumes, expectsPending)
             metaInfo = SftpTransitionMeta(
                 id = id,
                 eventId = event.id,
@@ -492,8 +510,24 @@ internal class SftpStateMachine {
                 expectsPending = expectsPending,
             )
         }.onTriggered {
-            onEffect?.invoke()
+            if (admits != null || consumes) (it.argument as SftpRequest).kind = admits
             it.event.action?.invoke()
+        }
+    }
+
+    // Only transition registration needs the reified event type.
+    private fun <E : SftpEvent> UnitGuardedTransitionBuilder<E>.guardRequest(
+        admits: SftpPendingRequest?,
+        consumes: Boolean,
+        expectsPending: SftpPendingRequest?,
+    ) {
+        if (admits != null) {
+            guard = { (argument as SftpRequest).kind == null }
+        } else if (consumes) {
+            guard = {
+                val pending = (argument as SftpRequest).kind
+                pending != null && (expectsPending == null || pending == expectsPending)
+            }
         }
     }
 }

@@ -110,7 +110,7 @@ class SftpStateMachineTest {
         val finishWrite = CountDownLatch(1)
 
         val request = async(Dispatchers.Default) {
-            machine.request {
+            machine.request(SftpRequest()) {
                 writeStarted.complete(Unit)
                 check(finishWrite.await(5, TimeUnit.SECONDS))
             }
@@ -143,21 +143,24 @@ class SftpStateMachineTest {
         assertTrue(machine.receiveVersion())
 
         // Issue OpenFile -> expect PendingOpen
-        assertTrue(machine.openFile { })
+        val open = SftpRequest()
+        assertTrue(machine.openFile(open) { })
 
         // ReceiveData is declined because no READ is pending
-        assertFalse(machine.receiveData())
+        assertFalse(machine.receiveData(open))
 
         // ReceiveHandle is accepted
-        assertTrue(machine.receiveHandle())
+        assertTrue(machine.receiveHandle(open))
 
         // Issue ReadFile -> expect PendingRead
-        assertTrue(machine.readFile { })
+        val read = SftpRequest()
+        assertTrue(machine.readFile(read) { })
 
         // ReceiveHandle is declined because no OPEN is pending
-        assertFalse(machine.receiveHandle())
+        assertFalse(machine.receiveHandle(read))
 
         // ReceiveData is accepted
-        assertTrue(machine.receiveData())
+        assertTrue(machine.receiveData(read))
+        assertFalse(machine.receiveData(read))
     }
 }

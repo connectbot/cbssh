@@ -10,8 +10,8 @@ TypeOK ==
     /\ handles \in [HandleIDs -> HandleStates]
     /\ previousHandles \in [HandleIDs -> HandleStates]
     /\ activeHandle \in 0..MaxHandles
-    /\ pendingRequests \in [RequestIDs -> {"None", "PendingOpen", "PendingRead", "PendingWrite", "PendingReadDir", "PendingClose", "PendingRequest"}]
-    /\ previousPendingRequests \in [RequestIDs -> {"None", "PendingOpen", "PendingRead", "PendingWrite", "PendingReadDir", "PendingClose", "PendingRequest"}]
+    /\ pendingRequests \in [RequestIDs -> {"None", "PendingOpen", "PendingRead", "PendingWrite", "PendingName", "PendingClose", "PendingRequest", "PendingStatus"}]
+    /\ previousPendingRequests \in [RequestIDs -> {"None", "PendingOpen", "PendingRead", "PendingWrite", "PendingName", "PendingClose", "PendingRequest", "PendingStatus"}]
     /\ activeRequest \in 0..MaxRequests
     /\ requestHandles \in [RequestIDs -> 0..MaxHandles]
 
@@ -59,7 +59,7 @@ ResponseSemanticMatching ==
           [] event = "ReceiveData" ->
                 previousPendingRequests[activeRequest] = "PendingRead"
           [] event = "ReceiveName" ->
-                previousPendingRequests[activeRequest] = "PendingReadDir"
+                previousPendingRequests[activeRequest] = "PendingName"
           [] event = "ReceiveAttrs" ->
                 previousPendingRequests[activeRequest] = "PendingRequest"
           [] event = "ReceiveStatus" ->
@@ -67,8 +67,9 @@ ResponseSemanticMatching ==
                     "PendingOpen",
                     "PendingRead",
                     "PendingWrite",
-                    "PendingReadDir",
+                    "PendingName",
                     "PendingClose",
+                    "PendingStatus",
                     "PendingRequest"
                 }
           [] OTHER -> FALSE

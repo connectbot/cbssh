@@ -1,6 +1,6 @@
 ---- MODULE SftpClientStateMachineGenerated ----
 \* Generated from SftpStateMachine. Do not edit.
-\* Model SHA-256: 4059522e97e3f37de0fbc31c5eb70f01618ee86e404c86b15a72717894c5694e
+\* Model SHA-256: f7715a62a4c42ef60695bca4fbb5f1f5039d87c8809d4e499f3c8ba8f149c75e
 EXTENDS Naturals
 
 CONSTANT MaxHandles, MaxRequests
@@ -13,7 +13,7 @@ VARIABLES state, previousState, event, origin, effects, previousHandles, activeH
 vars == <<state, previousState, event, origin, effects, previousHandles, activeHandle, activeRequest, handles, previousPendingRequests, pendingRequests, requestHandles>>
 
 States == {"CLOSED", "READY", "UNINITIALIZED", "WAIT_VERSION"}
-Events == {"CloseHandle", "Disconnect", "OpenDir", "OpenFile", "ReadDir", "ReadFile", "ReceiveAttrs", "ReceiveData", "ReceiveHandle", "ReceiveName", "ReceiveStatus", "ReceiveVersion", "Request", "SendInit", "WriteFile"}
+Events == {"CloseHandle", "Disconnect", "OpenDir", "OpenFile", "ReadDir", "ReadFile", "ReceiveAttrs", "ReceiveData", "ReceiveHandle", "ReceiveName", "ReceiveStatus", "ReceiveVersion", "Request", "RequestName", "RequestStatus", "SendInit", "WriteFile"}
 Origins == {"CONNECTION_CONTROL", "LOCAL_COMMAND", "PARSED_PACKET"}
 Effects == {"DELIVER_ATTRS", "DELIVER_DATA", "DELIVER_HANDLE", "DELIVER_NAME", "DELIVER_STATUS", "DISCONNECT_SFTP", "RECEIVE_VERSION", "SEND_CLOSE_HANDLE", "SEND_INIT", "SEND_OPEN_DIR", "SEND_OPEN_FILE", "SEND_READ", "SEND_READDIR", "SEND_REQUEST", "SEND_WRITE"}
 HandleStates == {"Closed", "OpenDir", "OpenFile", "PendingDir", "PendingFile", "Unallocated"}
@@ -187,7 +187,7 @@ ReadDirOp ==
     /\ activeRequest' \in RequestIDs
     /\ handles' = handles
     /\ previousPendingRequests' = pendingRequests
-    /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingReadDir"]
+    /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingName"]
     /\ requestHandles' = requestHandles
     /\ handles[activeHandle'] = "OpenDir"
     /\ pendingRequests[activeRequest'] = "None"
@@ -222,6 +222,38 @@ RequestOp ==
     /\ handles' = handles
     /\ previousPendingRequests' = pendingRequests
     /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingRequest"]
+    /\ requestHandles' = requestHandles
+    /\ pendingRequests[activeRequest'] = "None"
+
+RequestNameOp ==
+    /\ state = "READY"
+    /\ state' = "READY"
+    /\ previousState' = state
+    /\ event' = "RequestName"
+    /\ origin' = "LOCAL_COMMAND"
+    /\ effects' = {"SEND_REQUEST"}
+    /\ previousHandles' = handles
+    /\ activeHandle' = 0
+    /\ activeRequest' \in RequestIDs
+    /\ handles' = handles
+    /\ previousPendingRequests' = pendingRequests
+    /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingName"]
+    /\ requestHandles' = requestHandles
+    /\ pendingRequests[activeRequest'] = "None"
+
+RequestStatusOp ==
+    /\ state = "READY"
+    /\ state' = "READY"
+    /\ previousState' = state
+    /\ event' = "RequestStatus"
+    /\ origin' = "LOCAL_COMMAND"
+    /\ effects' = {"SEND_REQUEST"}
+    /\ previousHandles' = handles
+    /\ activeHandle' = 0
+    /\ activeRequest' \in RequestIDs
+    /\ handles' = handles
+    /\ previousPendingRequests' = pendingRequests
+    /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "PendingStatus"]
     /\ requestHandles' = requestHandles
     /\ pendingRequests[activeRequest'] = "None"
 
@@ -270,7 +302,7 @@ FulfillResponse ==
        /\ previousPendingRequests' = pendingRequests
        /\ pendingRequests' = [pendingRequests EXCEPT ![activeRequest'] = "None"]
        /\ requestHandles' = requestHandles
-       /\ pendingRequests[activeRequest'] = "PendingReadDir"
+       /\ pendingRequests[activeRequest'] = "PendingName"
     \/ /\ state = "READY"
        /\ state' = "READY"
        /\ previousState' = state
@@ -313,6 +345,8 @@ Next ==
     \/ ReadDirOp
     \/ CloseHandleOp
     \/ RequestOp
+    \/ RequestNameOp
+    \/ RequestStatusOp
     \/ FulfillResponse
 
 Spec == Init /\ [][Next]_vars

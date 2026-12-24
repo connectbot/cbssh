@@ -56,7 +56,11 @@ internal class SftpStateMachineFormalModel(
         val writeFile = model.transitionFor(SftpEventId.WRITE_FILE)
         val readDir = model.transitionFor(SftpEventId.READ_DIR)
         val closeHandle = model.transitionFor(SftpEventId.CLOSE_HANDLE)
-        val request = model.transitionFor(SftpEventId.REQUEST)
+        val requests = listOf(
+            model.transitionFor(SftpEventId.REQUEST) to SftpPendingRequest.REQUEST,
+            model.transitionFor(SftpEventId.REQUEST_NAME) to SftpPendingRequest.NAME,
+            model.transitionFor(SftpEventId.REQUEST_STATUS) to SftpPendingRequest.STATUS,
+        )
         val responseTransitions = listOf(
             SftpEventId.RECEIVE_HANDLE,
             SftpEventId.RECEIVE_DATA,
@@ -160,7 +164,7 @@ internal class SftpStateMachineFormalModel(
 
             appendTransition(
                 "ReadDirOp",
-                requestStep(readDir, "PendingReadDir"),
+                requestStep(readDir, "PendingName"),
                 variables,
                 "handles[activeHandle'] = \"OpenDir\"",
                 "pendingRequests[activeRequest'] = \"None\"",
@@ -180,17 +184,19 @@ internal class SftpStateMachineFormalModel(
             )
             appendLine()
 
-            appendTransition(
-                "RequestOp",
-                FormalStep(
-                    transition = request,
-                    pendingRequests = "[pendingRequests EXCEPT ![activeRequest'] = \"PendingRequest\"]",
-                    activeRequest = "activeRequest' \\in RequestIDs",
-                ),
-                variables,
-                "pendingRequests[activeRequest'] = \"None\"",
-            )
-            appendLine()
+            for ((request, kind) in requests) {
+                appendTransition(
+                    "${request.eventId.tlaName}Op",
+                    FormalStep(
+                        transition = request,
+                        pendingRequests = "[pendingRequests EXCEPT ![activeRequest'] = ${quote(kind.tlaName)}]",
+                        activeRequest = "activeRequest' \\in RequestIDs",
+                    ),
+                    variables,
+                    "pendingRequests[activeRequest'] = \"None\"",
+                )
+                appendLine()
+            }
 
             appendLine("FulfillResponse ==")
             responseTransitions.forEach { transition ->
@@ -252,7 +258,7 @@ internal class SftpStateMachineFormalModel(
             appendLine("    \\/ WriteFileOp")
             appendLine("    \\/ ReadDirOp")
             appendLine("    \\/ CloseHandleOp")
-            appendLine("    \\/ RequestOp")
+            requests.forEach { (request, _) -> appendLine("    \\/ ${request.eventId.tlaName}Op") }
             appendLine("    \\/ FulfillResponse")
             appendLine()
             appendLine("Spec == Init /\\ [][Next]_vars")
