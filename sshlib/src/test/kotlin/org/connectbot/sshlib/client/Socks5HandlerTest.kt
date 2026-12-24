@@ -30,7 +30,7 @@ import java.nio.ByteBuffer
 
 class Socks5HandlerTest {
 
-    private fun buildSocks5Connect(
+    internal fun buildSocks5Connect(
         host: String,
         port: Int,
         authMethods: ByteArray = byteArrayOf(0x00),

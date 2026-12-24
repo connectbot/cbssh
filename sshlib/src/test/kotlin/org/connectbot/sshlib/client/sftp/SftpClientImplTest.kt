@@ -690,7 +690,7 @@ class SftpClientImplTest {
 
     private fun response(type: Int, payload: ByteArray): SftpRawPacket = SftpRawPacket(type, payload)
 
-    private fun packet(type: Int, payload: ByteArray): ByteArray {
+    internal fun packet(type: Int, payload: ByteArray): ByteArray {
         val packet = ByteBuffer.allocate(4 + 1 + payload.size)
         packet.putInt(1 + payload.size)
         packet.put(type.toByte())
@@ -698,7 +698,7 @@ class SftpClientImplTest {
         return packet.array()
     }
 
-    private fun responsePacket(type: Int, requestId: Int, payload: ByteArray): ByteArray {
+    internal fun responsePacket(type: Int, requestId: Int, payload: ByteArray): ByteArray {
         val responsePayload = ByteBuffer.allocate(4 + payload.size)
         responsePayload.putInt(requestId)
         responsePayload.put(payload)
@@ -706,7 +706,7 @@ class SftpClientImplTest {
     }
 
     /** Builds a VERSION reply payload: 4-byte version int + name/data string pairs. */
-    private fun versionPayloadWithExtensions(version: Int, vararg extensions: Pair<String, String>): ByteArray {
+    internal fun versionPayloadWithExtensions(version: Int, vararg extensions: Pair<String, String>): ByteArray {
         val encodedPairs = extensions.map { (name, data) ->
             val nameBytes = name.toByteArray(Charsets.UTF_8)
             val dataBytes = data.toByteArray(Charsets.UTF_8)
@@ -723,14 +723,14 @@ class SftpClientImplTest {
         return payload.array()
     }
 
-    private fun stringPayload(data: ByteArray): ByteArray {
+    internal fun stringPayload(data: ByteArray): ByteArray {
         val payload = ByteBuffer.allocate(4 + data.size)
         payload.putInt(data.size)
         payload.put(data)
         return payload.array()
     }
 
-    private fun statusPayload(code: SftpStatusCode, message: String = code.name): ByteArray {
+    internal fun statusPayload(code: SftpStatusCode, message: String = code.name): ByteArray {
         val msg = message.toByteArray(Charsets.UTF_8)
         val lang = ByteArray(0)
         val payload = ByteBuffer.allocate(4 + 4 + msg.size + 4 + lang.size)
@@ -742,7 +742,7 @@ class SftpClientImplTest {
         return payload.array()
     }
 
-    private fun namePayload(entries: List<SftpDirectoryEntry>): ByteArray {
+    internal fun namePayload(entries: List<SftpDirectoryEntry>): ByteArray {
         val encodedEntries = entries.map { entry ->
             val filename = entry.filename.toByteArray(Charsets.UTF_8)
             val longname = entry.longname.toByteArray(Charsets.UTF_8)

@@ -85,25 +85,26 @@ class PacketIOTest {
         }
     }
 
+    internal fun protect(io: PacketIO, mode: String) {
+        when (mode) {
+            "gcm" -> io.enableAead(AesGcmCipher(ByteArray(16), ByteArray(12)), AesGcmCipher(ByteArray(16), ByteArray(12)))
+
+            "chacha" -> io.enableAead(ChaCha20Poly1305Cipher(ByteArray(64)), ChaCha20Poly1305Cipher(ByteArray(64)))
+
+            "mac", "etm" -> io.enableEncryption(
+                AesCtrCipher(ByteArray(16), ByteArray(16), forEncryption = true),
+                HmacSha256(ByteArray(32)),
+                AesCtrCipher(ByteArray(16), ByteArray(16), forEncryption = false),
+                HmacSha256(ByteArray(32)),
+                clientToServerEtm = mode == "etm",
+                serverToClientEtm = mode == "etm",
+            )
+        }
+    }
+
     @Test
     fun `batch protection advances each sequence and preserves the following packet`() = runBlocking {
         for (mode in listOf("plain", "gcm", "chacha", "mac", "etm")) {
-            fun protect(io: PacketIO) {
-                when (mode) {
-                    "gcm" -> io.enableAead(AesGcmCipher(ByteArray(16), ByteArray(12)), AesGcmCipher(ByteArray(16), ByteArray(12)))
-
-                    "chacha" -> io.enableAead(ChaCha20Poly1305Cipher(ByteArray(64)), ChaCha20Poly1305Cipher(ByteArray(64)))
-
-                    "mac", "etm" -> io.enableEncryption(
-                        AesCtrCipher(ByteArray(16), ByteArray(16), forEncryption = true),
-                        HmacSha256(ByteArray(32)),
-                        AesCtrCipher(ByteArray(16), ByteArray(16), forEncryption = false),
-                        HmacSha256(ByteArray(32)),
-                        clientToServerEtm = mode == "etm",
-                        serverToClientEtm = mode == "etm",
-                    )
-                }
-            }
             val payloads = (0..3).map { value ->
                 SshMsgChannelData().apply {
                     setRecipientChannel(7)
@@ -113,11 +114,11 @@ class PacketIOTest {
             }
             val transport = ByteArrayTransport()
             val writer = PacketIO(transport)
-            protect(writer)
+            protect(writer, mode)
             writer.writePackets(payloads.take(3).map { 94 to it })
             writer.writePacket(94, payloads.last())
             val reader = PacketIO(ByteArrayTransport(transport.getWrittenData()), decodeChannelData = true)
-            protect(reader)
+            protect(reader, mode)
             for (value in 0..3) {
                 val received = reader.readPacketWithSequence()
                 assertEquals(value.toLong(), received.sequenceNumber, mode)

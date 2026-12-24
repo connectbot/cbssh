@@ -1436,7 +1436,7 @@ class SshConnectionFlowTest {
         return assertNotNull(withTimeout(5_000) { open.await() })
     }
 
-    private open class EmptyAuthHandler : AuthHandler {
+    internal open class EmptyAuthHandler : AuthHandler {
         override suspend fun onPublicKeysNeeded(): List<AuthPublicKey> = emptyList()
         override suspend fun onSignatureRequest(key: AuthPublicKey, dataToSign: ByteArray): ByteArray? = null
         override suspend fun onKeyboardInteractivePrompt(

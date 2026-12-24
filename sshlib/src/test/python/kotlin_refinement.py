@@ -56,13 +56,22 @@ def compile_probes(work, java, compiler, runtime, main_classes):
     connection = replace(connection, cancel, 'if (fault("drop-cancelled")) globalRequests.drop(deferred)\n'
                          '            ' + cancel)
 
+    return compile_sources(work, java, compiler, runtime, main_classes, {
+        "PacketWriter.kt": writer, "SshConnection.kt": connection, "GlobalRequestStateMachine.kt": globals_source,
+    })
+
+
+def compile_sources(work, java, compiler, runtime, main_classes, contents):
+    """Shadow only selected library classes on an isolated verifier classpath."""
     work.mkdir(parents=True, exist_ok=True)
     classes = work / "classes"
     if classes.exists():
         shutil.rmtree(classes)
-    sources = [work / "PacketWriter.kt", work / "SshConnection.kt", work / "GlobalRequestStateMachine.kt"]
-    for path, contents in zip(sources, (writer, connection, globals_source)):
-        path.write_text(contents)
+    sources = []
+    for filename, source in contents.items():
+        path = work / filename
+        path.write_text(source)
+        sources.append(path)
     # Preserve the module name used for internal Kotlin method mangling.
     metadata, = (Path(main_classes) / "META-INF").glob("*.kotlin_module")
     subprocess.run([java, "-cp", compiler, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",

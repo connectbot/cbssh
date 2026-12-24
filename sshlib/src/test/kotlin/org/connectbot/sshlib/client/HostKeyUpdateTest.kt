@@ -88,11 +88,11 @@ internal class HostKeyUpdateTest {
         return connection to server
     }
 
-    private fun key(pair: KeyPair): PublicKey = SshSigning.encodePublicKey(pair).let { PublicKey(it.algorithmName, it.publicKeyBlob) }
-    private fun strings(blobs: List<ByteArray>) = blobs.fold(byteArrayOf()) { result, blob -> result + encodeSshString(blob) }
+    internal fun key(pair: KeyPair): PublicKey = SshSigning.encodePublicKey(pair).let { PublicKey(it.algorithmName, it.publicKeyBlob) }
+    internal fun strings(blobs: List<ByteArray>) = blobs.fold(byteArrayOf()) { result, blob -> result + encodeSshString(blob) }
 
     // Construct the OpenSSH signed payload independently of the production helper.
-    private fun proof(pair: KeyPair, sid: ByteArray, blob: ByteArray): ByteArray = SshSigning.signWithKeyPair(
+    internal fun proof(pair: KeyPair, sid: ByteArray, blob: ByteArray): ByteArray = SshSigning.signWithKeyPair(
         key(pair).type,
         pair,
         encodeSshString("hostkeys-prove-00@openssh.com".toByteArray()) + encodeSshString(sid) + encodeSshString(blob),

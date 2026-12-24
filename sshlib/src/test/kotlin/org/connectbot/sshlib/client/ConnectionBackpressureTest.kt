@@ -639,7 +639,7 @@ class ConnectionBackpressureTest {
         }
     }
 
-    private suspend fun TestScope.openSession(connection: SshConnection, server: FakeSshServer): SessionChannel {
+    internal suspend fun TestScope.openSession(connection: SshConnection, server: FakeSshServer): SessionChannel {
         val opening = backgroundScope.async { connection.openSessionChannel() }
         val request = server.awaitChannelOpen()
         server.sendChannelOpenConfirmation(request.senderChannel().toInt(), senderChannel = 100)
@@ -680,7 +680,7 @@ class ConnectionBackpressureTest {
         }
     }
 
-    private suspend fun TestScope.fixture(traceName: String? = null, ignoreTransportErrors: Boolean = false, interval: Long = Long.MAX_VALUE, rekeyBytesLimit: Long = Long.MAX_VALUE, block: suspend TestScope.(SshConnection, FakeSshServer, PausedTransport) -> Unit) {
+    internal suspend fun TestScope.fixture(traceName: String? = null, ignoreTransportErrors: Boolean = false, interval: Long = Long.MAX_VALUE, rekeyBytesLimit: Long = Long.MAX_VALUE, block: suspend TestScope.(SshConnection, FakeSshServer, PausedTransport) -> Unit) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (client, peer) = PipedTransport.create()
         val transport = PausedTransport(client)
@@ -717,7 +717,7 @@ class ConnectionBackpressureTest {
         }
     }
 
-    private class PausedTransport(private val delegate: Transport) : Transport by delegate {
+    internal class PausedTransport(private val delegate: Transport) : Transport by delegate {
         val closed = CompletableDeferred<Unit>()
 
         override suspend fun close() {

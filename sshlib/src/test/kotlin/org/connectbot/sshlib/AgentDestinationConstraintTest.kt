@@ -53,7 +53,7 @@ class AgentDestinationConstraintTest {
      * Builds the signed data blob for a publickey or publickey-hostbound auth request.
      * Mirrors the format used by SshConnection.buildSignatureData / buildHostBoundSignatureData.
      */
-    private fun buildSignedData(
+    internal fun buildSignedData(
         sessionId: ByteArray = byteArrayOf(0xAA.toByte()),
         username: String = "user",
         serviceName: String = "ssh-connection",
@@ -98,7 +98,7 @@ class AgentDestinationConstraintTest {
         return Pair(messageType, payload)
     }
 
-    private fun buildSessionBindRequest(
+    internal fun buildSessionBindRequest(
         hostKey: ByteArray,
         sessionId: ByteArray,
         isForwarding: Int,
@@ -133,7 +133,7 @@ class AgentDestinationConstraintTest {
         return buildAgentMessage(27, extensionPayload)
     }
 
-    private fun buildSignRequest(keyBlob: ByteArray, dataToSign: ByteArray): ByteArray {
+    internal fun buildSignRequest(keyBlob: ByteArray, dataToSign: ByteArray): ByteArray {
         val signRequest = SshAgentcSignRequest()
         signRequest.setKeyBlob(createByteString(keyBlob))
         signRequest.setData(createByteString(dataToSign))
@@ -142,11 +142,11 @@ class AgentDestinationConstraintTest {
         return buildAgentMessage(13, signRequest.toByteArray())
     }
 
-    private val hostKeyA = byteArrayOf(0x10, 0x11, 0x12)
-    private val hostKeyB = byteArrayOf(0x20, 0x21, 0x22)
-    private val keyBlob = sshString("ssh-ed25519", Charsets.US_ASCII) + ByteArray(32) { 0x42 }
+    internal val hostKeyA = byteArrayOf(0x10, 0x11, 0x12)
+    internal val hostKeyB = byteArrayOf(0x20, 0x21, 0x22)
+    internal val keyBlob = sshString("ssh-ed25519", Charsets.US_ASCII) + ByteArray(32) { 0x42 }
 
-    private fun destinationConstraints(
+    internal fun destinationConstraints(
         fromHostKey: ByteArray = hostKeyA,
         toHostKey: ByteArray = hostKeyB,
     ) = listOf(
