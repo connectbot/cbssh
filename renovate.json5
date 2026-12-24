@@ -37,6 +37,15 @@
   ],
   "packageRules": [
     {
+      "description": "Review Gradle trust changes separately from version catalog updates",
+      "matchManagers": ["gradle"],
+      "matchFileNames": ["gradle/libs.versions.toml"],
+      "skipArtifactsUpdate": true,
+      "prBodyNotes": [
+        "Strict Gradle verification runs in CI. If it fails, review the dependency-verification artifact and follow docs/DEPENDENCY_VERIFICATION.md."
+      ]
+    },
+    {
       "description": "Let the release attachment manager update the TLA+ tag and jar checksum together",
       "matchManagers": ["mise"],
       "matchPackageNames": ["tlaplus/tlaplus"],

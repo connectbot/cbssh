@@ -114,6 +114,8 @@ local.properties
 # Gradle dependency verification caches and backups
 gradle/verification-keyring.gpg
 gradle/verification-keyring.keys.bak
+gradle/verification-keyring.dryrun.keys
+gradle/verification-metadata.dryrun.xml
 
 # Python documentation tools
 __pycache__/

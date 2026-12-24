@@ -247,6 +247,23 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew --dependency-verification strict build koverXmlReport --info -PjdkVersion=${{ matrix.java }}
 
+      - name: Preview dependency verification changes
+        id: preview
+        if: failure() && hashFiles('build/reports/dependency-verification/**/*.html') != ''
+        timeout-minutes: 5
+        run: ./gradlew --write-verification-metadata pgp,sha256 --export-keys --dry-run dependencies -PjdkVersion=${{ matrix.java }}
+
+      - name: Upload dependency verification report and proposed changes
+        if: failure() && steps.preview.outcome != 'skipped'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dependency-verification-${{ matrix.java }}-${{ github.run_attempt }}
+          path: |
+            build/reports/dependency-verification/
+            gradle/verification-metadata.dryrun.xml
+            gradle/verification-keyring.dryrun.keys
+          retention-days: 7
+
       - name: Measure Python source-verification coverage
         if: matrix.java == '25'
         run: |
