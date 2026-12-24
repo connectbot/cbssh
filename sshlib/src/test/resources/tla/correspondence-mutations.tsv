@@ -57,6 +57,8 @@ short-frame	Length/Limit	1	acceptance	false
 bad-frame-counter	Protection/Gcm,Good,BadTag	3	state	2,2
 wrong-wire-number	Protection/Etm,Good,Good	2	effects	Ingress1.0,Parsed1.94,Recipient1.7,data1.7.0708
 late-open	Opening/Session,Cancel,Confirm,Remote,Stop	3	state	Cancelled,live0.7,false
+exec-cleanup	Exec/Busy,Resume,Success,Remote,Stop	3	state	Waiting,false,false
+exec-ignore-close	Exec/Keep,Resume,Remote,Stop	3	state	Waiting,true,false
 sibling-data	Sessions/Pair,Right,Left,Error,LocalEof,PeerEof,Remote,Stop	2	effects	-
 request-namespace	Sessions/Pair,Status,Unknown,Signal,Silent,Remote,Stop	2	effects	reply99.0
 lost-exit	Sessions/Pair,Status,Signal,Silent,Unknown,Remote,Stop	2	state	live0.7+live1.8,false,0,Idle,Waiting,false,false,Waiting,false,false

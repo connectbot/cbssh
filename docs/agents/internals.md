@@ -53,6 +53,16 @@ forwarding share this FIFO. A cancelled caller leaves its slot in place.
 protocol violation. The packet loop fails outstanding requests on teardown.
 No-reply requests and inbound server requests do not allocate slots.
 
+### Session channel requests
+
+An exec, shell or other session request with `want_reply` owns one slot
+keyed by the local channel number. The protocol owner removes that slot
+before completing the reply. Channel close and connection teardown fail
+any unanswered request. Cancelling the caller leaves the slot in place
+for the outstanding reply. Await the result directly. Submitting another
+cleanup command can block on local permits or lose a settled result when
+the last channel closes. See [CHAN-06](../../sshlib/src/test/resources/tla/PROOF_STRATEGY.md#channel-reply-ownership-and-exec).
+
 ## Kaitai Struct Usage
 
 Generated classes are in package `org.connectbot.sshlib.protocol`.

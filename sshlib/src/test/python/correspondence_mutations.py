@@ -240,7 +240,13 @@ def mutants(expected):
            'sendChannelRequestReply(entry.remoteChannelNumber, handled)',
            'sendChannelRequestReply(if (@fault) recipientChannel else entry.remoteChannelNumber, handled)')
 
+    change("client/SshConnection.kt", "exec-ignore-close",
+           'pendingChannelRequests.remove(recipientChannel)?.completeExceptionally(',
+           'if (!@fault) pendingChannelRequests.remove(recipientChannel)?.completeExceptionally(')
     source = "client/SessionChannel.kt"
+    change(source, "exec-cleanup",
+           'return pendingReply?.await() ?: true',
+           'return (pendingReply?.await() ?: true).also { if (@fault) connection.protocolExecutor.run {} }')
     change(source, "lost-exit",
            '_exitInfo.complete(info)',
            'if (!@fault) _exitInfo.complete(info)')

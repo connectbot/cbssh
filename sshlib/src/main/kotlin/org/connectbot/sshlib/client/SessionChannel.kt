@@ -492,12 +492,9 @@ class SessionChannel internal constructor(
     private suspend fun performSendRequest(action: suspend () -> CompletableDeferred<Boolean>?): Boolean {
         var pendingReply: CompletableDeferred<Boolean>? = null
         if (!lifecycle.sendRequest { pendingReply = action() }) return false
-        val deferred = pendingReply ?: return true
-        return try {
-            deferred.await()
-        } finally {
-            connection.finishChannelRequest(deferred)
-        }
+        // The protocol owner retires the slot before completing it. A second
+        // submission here could lose an accepted reply to automatic shutdown.
+        return pendingReply?.await() ?: true
     }
 
     internal suspend fun requestAgentForwarding(): Boolean = performSendRequest {

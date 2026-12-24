@@ -17,6 +17,7 @@
 
 package org.connectbot.sshlib.client.verification
 
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -25,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import org.connectbot.sshlib.SessionExit
 import org.connectbot.sshlib.client.ConnectionBackpressureTest
 import org.connectbot.sshlib.client.SessionChannel
+import org.connectbot.sshlib.client.SshChannelDrainTest
 import org.connectbot.sshlib.client.SshChannelRegistry
 import org.connectbot.sshlib.client.SshConnection
 
@@ -169,6 +171,64 @@ internal fun History.sessions(ops: List<String>) = runTest {
                     }
                 } ?: "Idle"
                 observe(true, connection.registry.owners(), transport.closed.isCompleted, server.rekeyCount.value, call, *states.toTypedArray())
+            }
+        }
+    }
+}
+
+/** Hold only the caller's continuation while the peer and protocol owner keep running. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun History.exec(ops: List<String>) = runTest {
+    with(SshChannelDrainTest()) {
+        fixture { connection, server ->
+            val caller = Choices()
+            fun dispatchCaller() {
+                while (caller.names() == "Caller") {
+                    caller.step("Caller")
+                    runCurrent()
+                }
+            }
+
+            server.observeChannel = ::effect
+            connection.autoDisconnectOnLastChannelClose = ops.first() != "Keep"
+            val session = openSession(connection, server)
+            val id = session.localChannelNumber
+            val call = backgroundScope.async(caller + CoroutineName("Caller")) {
+                runCatching { session.requestExec("echo ok") }
+            }
+            dispatchCaller()
+            check(server.awaitChannelRequest().requestType().value() == "exec")
+            var released = false
+            try {
+                for (op in ops) {
+                    when (op) {
+                        "Normal", "Keep" -> Unit
+                        "Busy" -> fillLocalAdmissions(connection)
+                        "Success" -> server.sendChannelSuccess(id)
+                        "Refusal" -> server.sendChannelFailure(id)
+                        "Remote" -> server.sendChannelClose(id)
+                        "Cancel" -> call.cancel()
+                        "Resume" -> released = true
+                        "Stop" -> connection.close()
+                        else -> error(op)
+                    }
+                    runCurrent()
+                    if (released) dispatchCaller()
+                    val result = when {
+                        call.isCancelled -> "Cancelled"
+                        !call.isCompleted -> "Waiting"
+                        call.getCompleted().isFailure -> "Closed"
+                        call.getCompleted().getOrThrow() -> "Success"
+                        else -> "Refused"
+                    }
+                    val pending = connection.field("pendingChannelRequests") as Map<*, *>
+                    observe(true, result, pending.containsKey(id), connection.protocolExecutor.isClosed)
+                }
+                caller.finished()
+                check(call.isCompleted)
+            } finally {
+                call.cancel()
+                caller.drainCancelled()
             }
         }
     }

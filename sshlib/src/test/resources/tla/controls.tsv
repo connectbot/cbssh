@@ -33,6 +33,9 @@ Contracts/agent-ignore-failure	SshAgentWorker	Safety
 Contracts/agent-write-failure	SshAgentWorker	Safety
 Contracts/answer-aborted	SshAdmission	FactorSafety
 Contracts/deadline-disabled	SshAdmission	DeadlineSafety
+Contracts/exec-cleanup	SshChannelReply	Progress
+Contracts/exec-overwrite	SshChannelReply	Safety
+Contracts/exec-unsettled	SshChannelReply	Safety
 Contracts/foreign-pong	SshServices	Safety
 Contracts/hidden-key	SshAdmission	AgentSafety
 Contracts/ignore-policy	SshAdmission	TrustSafety
@@ -243,6 +246,8 @@ Correspondence/short-frame	KotlinReplay	Length.1.Limit.acceptance
 Correspondence/bad-frame-counter	KotlinReplay	Protection.3.BadTag.state
 Correspondence/wrong-wire-number	KotlinReplay	Protection.2.Good.effects
 Correspondence/late-open	KotlinReplay	Opening.3.Confirm.state
+Correspondence/exec-cleanup	KotlinReplay	Exec.3.Success.state
+Correspondence/exec-ignore-close	KotlinReplay	Exec.3.Remote.state
 Correspondence/sibling-data	KotlinReplay	Sessions.2.Right.effects
 Correspondence/request-namespace	KotlinReplay	Sessions.2.Status.effects
 Correspondence/lost-exit	KotlinReplay	Sessions.2.Status.state

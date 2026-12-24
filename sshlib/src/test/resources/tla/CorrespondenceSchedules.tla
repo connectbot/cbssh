@@ -62,6 +62,7 @@ Observation(f,s) ==
       [] f = "GlobalTasks" -> GlobalTasks(s)
       [] f = "OwnerTasks" -> OwnerTasks(s)
       [] f = "WriterTasks" -> WriterTasks(s)
+      [] f = "Exec" -> Exec(s)
       [] f = "Opening" -> Opening(s)
       [] f = "Sessions" -> Sessions(s)
       [] f = "Owner" -> OwnerStep(s)

@@ -2832,9 +2832,19 @@ class SshConnection(
                     val recipientChannel = msg.recipientChannel().toInt()
                     logger.debug("Received CHANNEL_CLOSE for local channel $recipientChannel")
                     when (val entry = channelRegistry.findByLocalRecipient(recipientChannel)) {
-                        is SshChannelRegistry.Entry.Established.Session -> entry.channel.onClose()
+                        is SshChannelRegistry.Entry.Established.Session -> {
+                            // No further replies can arrive on this channel. A sibling
+                            // may keep the connection alive indefinitely.
+                            pendingChannelRequests.remove(recipientChannel)?.completeExceptionally(
+                                TransportException("Channel closed before request reply"),
+                            )
+                            entry.channel.onClose()
+                        }
+
                         is SshChannelRegistry.Entry.Established.Agent -> entry.channel.onClose()
+
                         is SshChannelRegistry.Entry.Established.Forwarding -> entry.channel.onClose()
+
                         null -> throw ProtocolViolationException("Close for unknown channel $recipientChannel")
                     }
                 }
@@ -3590,21 +3600,7 @@ class SshConnection(
         requestType: String,
         wantReply: Boolean,
         configureRequest: (SshMsgChannelRequest) -> Unit,
-    ): Boolean {
-        val deferred = beginChannelRequest(recipientChannel, requestType, wantReply, configureRequest) ?: return true
-        return try {
-            deferred.await()
-        } finally {
-            finishChannelRequest(deferred)
-        }
-    }
-
-    internal suspend fun finishChannelRequest(deferred: CompletableDeferred<Boolean>) {
-        if (!deferred.isCompleted || protocolExecutor.isClosed) return
-        protocolExecutor.run {
-            pendingChannelRequests.entries.removeIf { it.value === deferred }
-        }
-    }
+    ): Boolean = beginChannelRequest(recipientChannel, requestType, wantReply, configureRequest)?.await() ?: true
 
     /**
      * Send SSH_MSG_CHANNEL_CLOSE (RFC 4254 section 5.3).

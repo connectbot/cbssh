@@ -43,6 +43,7 @@ This is a **multi-module Gradle project**:
 ./gradlew :sshlib:compileKotlin          # fast compile check
 ./gradlew build                          # compile + test all modules
 ./gradlew :sshlib:build                  # compile + test library only
+./gradlew :sshlib:checkTla               # bounded protocol and concurrency checks
 ./gradlew :sshlib:test                   # unit and integration tests (requires Docker)
 ./gradlew :protocol:kaitai               # regenerate Kaitai Struct classes
 ./gradlew :sshlib:metalavaGenerateSignature   # update api.txt

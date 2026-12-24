@@ -26,6 +26,7 @@ CHAN-02	Channel;Sessions;Ownership	sibling-data
 CHAN-03	Channel;ChannelTasks;Sessions;Streams	lost-eof;no-eof-effect;continuation-eof
 CHAN-04	Transport;Channel;Sessions	request-namespace;wrong-recipient
 CHAN-05	Channel;Sessions	lost-exit
+CHAN-06	Exec	exec-cleanup;exec-ignore-close
 FLOW-01	Streams;Channel	under-debit
 FLOW-02	Streams;Channel	wrong-window
 FLOW-03	SessionSend;ForwardSend;ChannelTasks	packet-ceiling;forward-debit

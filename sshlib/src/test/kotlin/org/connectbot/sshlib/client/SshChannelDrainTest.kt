@@ -60,6 +60,77 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SshChannelDrainTest {
+    // Leave the inbound path free, but prevent an extra local cleanup command
+    // from finishing before automatic disconnection cancels the worker.
+    internal fun TestScope.fillLocalAdmissions(connection: SshConnection) {
+        val blocked = List(8) {
+            backgroundScope.async { runCatching { connection.protocolExecutor.run(ready = { false }) {} } }
+        }
+        runCurrent()
+        check(blocked.all { it.isActive })
+    }
+
+    @Test
+    fun `exec success survives shutdown before the caller can submit cleanup`() = runTest {
+        fixture { connection, server ->
+            val session = openSession(connection, server)
+            val call = backgroundScope.async { runCatching { session.requestExec("echo ok") } }
+            assertEquals("exec", server.awaitChannelRequest().requestType().value())
+            runCurrent()
+            fillLocalAdmissions(connection)
+            val id = session.localChannelNumber
+            server.sendChannelSuccess(id)
+            server.sendChannelData(id, "ok\n".encodeToByteArray())
+            server.sendChannelEof(id)
+            server.sendChannelExitStatus(id, 0)
+            closeRemotely(connection, server, session, eof = false)
+            runCurrent()
+            assertTrue(call.isCompleted)
+            assertTrue(call.await().getOrThrow())
+            assertEquals(SessionExit.Status(0), session.exitInfo.await())
+            assertContentEquals("ok\n".encodeToByteArray(), session.read())
+            assertNull(session.read())
+        }
+    }
+
+    @Test
+    fun `exec refusal is final even with no local permits`() = runTest {
+        fixture { connection, server ->
+            val session = openSession(connection, server)
+            val call = backgroundScope.async { session.requestExec("declined") }
+            server.awaitChannelRequest()
+            runCurrent()
+            fillLocalAdmissions(connection)
+            server.sendChannelFailure(session.localChannelNumber)
+            runCurrent()
+            assertTrue(call.isCompleted)
+            assertFalse(call.await())
+        }
+    }
+
+    @Test
+    fun `close without an exec reply releases the caller on a live connection`() = runTest {
+        fixture { connection, server ->
+            val session = openSession(connection, server)
+            val sibling = openSession(connection, server)
+            val call = backgroundScope.async { runCatching { session.requestExec("aborted") } }
+            assertEquals(session.remoteChannelNumber, server.awaitChannelRequest().recipientChannel().toInt())
+            val other = backgroundScope.async { sibling.requestExec("still running") }
+            assertEquals(sibling.remoteChannelNumber, server.awaitChannelRequest().recipientChannel().toInt())
+
+            server.sendChannelClose(session.localChannelNumber)
+            runCurrent()
+            assertFalse(connection.protocolExecutor.isClosed)
+            assertTrue(call.isCompleted)
+            assertIs<TransportException>(call.await().exceptionOrNull())
+            assertFalse(other.isCompleted)
+            server.sendChannelSuccess(sibling.localChannelNumber)
+            runCurrent()
+            assertTrue(other.isCompleted)
+            assertTrue(other.await())
+        }
+    }
+
     companion object {
         @JvmStatic
         fun lateReaders(): List<Arguments> = buildList {
@@ -351,7 +422,7 @@ class SshChannelDrainTest {
         }
     }
 
-    private suspend fun TestScope.openSession(connection: SshConnection, server: FakeSshServer, buffered: Boolean = false): SessionChannel {
+    internal suspend fun TestScope.openSession(connection: SshConnection, server: FakeSshServer, buffered: Boolean = false): SessionChannel {
         val open = backgroundScope.async {
             if (buffered) connection.openBufferedSessionChannel(128) else connection.openSessionChannel(initialWindowSize = 128)
         }
@@ -382,7 +453,7 @@ class SshChannelDrainTest {
         assertFalse(session.isOpen)
     }
 
-    private suspend fun TestScope.fixture(block: suspend (SshConnection, FakeSshServer) -> Unit) {
+    internal suspend fun TestScope.fixture(block: suspend (SshConnection, FakeSshServer) -> Unit) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (clientTransport, serverTransport) = PipedTransport.create()
         val server = FakeSshServer(serverTransport, backgroundScope, dispatcher)
