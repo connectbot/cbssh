@@ -13,7 +13,7 @@ Responses(p, h) ==
     {<<"ReceiveStatus",0,"DELIVER_STATUS">>} \cup
     CASE p = "PendingOpen" -> {<<"ReceiveHandle",h,"DELIVER_HANDLE">>}
       [] p = "PendingRead" -> {<<"ReceiveData",0,"DELIVER_DATA">>}
-      [] p = "PendingReadDir" -> {<<"ReceiveName",0,"DELIVER_NAME">>}
+      [] p = "PendingName" -> {<<"ReceiveName",0,"DELIVER_NAME">>}
       [] p = "PendingRequest" -> {<<"ReceiveAttrs",0,"DELIVER_ATTRS">>}
       [] OTHER -> {}
 
@@ -23,7 +23,7 @@ SftpMoves(phase, files, pending, target) ==
       [] phase = "WAIT_VERSION" -> {<<"ReceiveVersion",0,0,"RECEIVE_VERSION">>}
       [] phase = "READY" ->
           UNION {IF pending[r] = "None"
-                 THEN {<<"Request",r,0,"SEND_REQUEST">>} \cup
+                 THEN {<<cmd,r,0,"SEND_REQUEST">> : cmd \in {"Request","RequestName","RequestStatus"}} \cup
                       UNION {{<<c[1],r,h,c[2]>> : c \in FileCommands(files[h])} : h \in DOMAIN files}
                  ELSE {<<a[1],r,a[2],a[3]>> : a \in Responses(pending[r],target[r])}
                  : r \in DOMAIN pending}
@@ -32,10 +32,12 @@ SftpMoves(phase, files, pending, target) ==
 PendingAfter(op) ==
     CASE op \in {"OpenFile","OpenDir"} -> "PendingOpen"
       [] op = "ReadFile" -> "PendingRead"
-      [] op = "ReadDir" -> "PendingReadDir"
+      [] op = "ReadDir" -> "PendingName"
       [] op = "WriteFile" -> "PendingWrite"
       [] op = "CloseHandle" -> "PendingClose"
       [] op = "Request" -> "PendingRequest"
+      [] op = "RequestName" -> "PendingName"
+      [] op = "RequestStatus" -> "PendingStatus"
       [] OTHER -> "None"
 
 FilesAfter(files, target, op, r, h) ==

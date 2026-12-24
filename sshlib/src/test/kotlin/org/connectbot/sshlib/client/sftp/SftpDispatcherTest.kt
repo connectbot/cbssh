@@ -36,15 +36,53 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+internal suspend fun readyDispatcher(transport: SftpPacketTransport): SftpDispatcher {
+    val machine = SftpStateMachine()
+    check(machine.sendInit())
+    check(machine.receiveVersion())
+    return SftpDispatcher(transport, machine)
+}
+
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SftpDispatcherTest {
+    @Test
+    fun `a response cannot consume a sibling slot of the matching kind`() = runTest {
+        val io = FakePacketTransport()
+        val dispatcher = readyDispatcher(io)
+        dispatcher.startReadLoop(backgroundScope)
+        val read = async { dispatcher.request(SSH_FXP_READ, byteArrayOf()) }
+        val list = async { dispatcher.request(SSH_FXP_READDIR, byteArrayOf()) }
+        runCurrent()
+        val ids = io.writes.map { ByteBuffer.wrap(it.payload).int }
+        io.enqueue(SftpResult.Success(packet(SSH_FXP_DATA, ids[1], byteArrayOf(7))))
+        assertIs<SftpResult.ProtocolError>(list.await())
+        assertTrue(!read.isCompleted)
+        io.enqueue(SftpResult.Success(packet(SSH_FXP_STATUS, ids[1], byteArrayOf())))
+        io.enqueue(SftpResult.Success(packet(SSH_FXP_DATA, ids[0], byteArrayOf(8))))
+        assertContentEquals(byteArrayOf(8), assertIs<SftpResult.Success<SftpRawPacket>>(read.await()).value.payload)
+        dispatcher.stop()
+    }
+
+    @Test
+    fun `dispatcher cannot register before VERSION or after disconnect`() = runTest {
+        val machine = SftpStateMachine()
+        val io = FakePacketTransport()
+        val dispatcher = SftpDispatcher(io, machine)
+        assertIs<SftpResult.ProtocolError>(dispatcher.request(SSH_FXP_READ, byteArrayOf()))
+        machine.sendInit()
+        assertIs<SftpResult.ProtocolError>(dispatcher.request(SSH_FXP_OPEN, byteArrayOf()))
+        machine.disconnect {}
+        assertIs<SftpResult.ProtocolError>(dispatcher.request(SSH_FXP_REMOVE, byteArrayOf()))
+        assertTrue(io.writes.isEmpty())
+    }
+
     @Test
     fun `late cancelled responses cannot steal another request before or after receipt`() = runTest {
         for (beforeReceipt in listOf(false, true)) {
             val transport = FakePacketTransport()
             val receipt = CompletableDeferred<SftpResult<Unit>>()
             transport.queuedReceipt = receipt
-            val dispatcher = SftpDispatcher(transport)
+            val dispatcher = readyDispatcher(transport)
             dispatcher.startReadLoop(backgroundScope)
             val first = async { dispatcher.request(5, byteArrayOf(1)) }
             val second = async { dispatcher.request(5, byteArrayOf(2)) }
@@ -70,7 +108,7 @@ class SftpDispatcherTest {
         val transport = FakePacketTransport()
         val receipt = CompletableDeferred<SftpResult<Unit>>()
         transport.queuedReceipt = receipt
-        val dispatcher = SftpDispatcher(transport)
+        val dispatcher = readyDispatcher(transport)
         dispatcher.startReadLoop(backgroundScope)
         val first = async { dispatcher.request(5, byteArrayOf(1)) }
         val second = async { dispatcher.request(5, byteArrayOf(2)) }
@@ -99,7 +137,7 @@ class SftpDispatcherTest {
         machine.receiveVersion()
         val dispatcher = SftpDispatcher(transport, machine)
         val request = backgroundScope.async {
-            dispatcher.request(5, byteArrayOf(), authorize = machine::readFile)
+            dispatcher.request(5, byteArrayOf())
         }
         transport.awaitWrite()
         try {
@@ -114,20 +152,20 @@ class SftpDispatcherTest {
     @Test
     fun `request prepends request id and receives matching response`() = runBlocking {
         val packetIO = FakePacketTransport()
-        val dispatcher = SftpDispatcher(packetIO)
+        val dispatcher = readyDispatcher(packetIO)
         dispatcher.startReadLoop(this)
 
-        val response = async { dispatcher.request(10, byteArrayOf(7, 8)) }
+        val response = async { dispatcher.request(5, byteArrayOf(7, 8)) }
         val write = packetIO.awaitWrite()
         val requestId = ByteBuffer.wrap(write.payload, 0, 4).int
 
-        assertEquals(10, write.type)
+        assertEquals(5, write.type)
         assertContentEquals(byteArrayOf(7, 8), write.payload.copyOfRange(4, write.payload.size))
 
-        packetIO.enqueue(SftpResult.Success(packet(20, requestId, byteArrayOf(1, 2, 3))))
+        packetIO.enqueue(SftpResult.Success(packet(103, requestId, byteArrayOf(1, 2, 3))))
 
         val result = assertIs<SftpResult.Success<SftpRawPacket>>(response.await()).value
-        assertEquals(20, result.type)
+        assertEquals(103, result.type)
         assertContentEquals(byteArrayOf(1, 2, 3), result.payload)
 
         dispatcher.stop()
@@ -154,7 +192,7 @@ class SftpDispatcherTest {
     @Test
     fun `read loop skips malformed and unknown responses before matching response`() = runBlocking {
         val packetIO = FakePacketTransport()
-        val dispatcher = SftpDispatcher(packetIO)
+        val dispatcher = readyDispatcher(packetIO)
         dispatcher.startReadLoop(this)
 
         val response = async { dispatcher.request(11, ByteArray(0)) }
@@ -162,7 +200,7 @@ class SftpDispatcherTest {
 
         packetIO.enqueue(SftpResult.Success(SftpRawPacket(99, byteArrayOf(1, 2, 3))))
         packetIO.enqueue(SftpResult.Success(packet(99, requestId + 1, byteArrayOf(8))))
-        packetIO.enqueue(SftpResult.Success(packet(99, requestId, byteArrayOf(9))))
+        packetIO.enqueue(SftpResult.Success(packet(102, requestId, byteArrayOf(9))))
 
         val result = assertIs<SftpResult.Success<SftpRawPacket>>(response.await()).value
         assertContentEquals(byteArrayOf(9), result.payload)
@@ -173,7 +211,7 @@ class SftpDispatcherTest {
     @Test
     fun `read loop protocol error completes pending request`() = runBlocking {
         val packetIO = FakePacketTransport()
-        val dispatcher = SftpDispatcher(packetIO)
+        val dispatcher = readyDispatcher(packetIO)
         dispatcher.startReadLoop(this)
 
         val response = async { dispatcher.request(12, ByteArray(0)) }
@@ -187,7 +225,7 @@ class SftpDispatcherTest {
     @Test
     fun `read loop io error completes pending request`() = runBlocking {
         val packetIO = FakePacketTransport()
-        val dispatcher = SftpDispatcher(packetIO)
+        val dispatcher = readyDispatcher(packetIO)
         dispatcher.startReadLoop(this)
 
         val response = async { dispatcher.request(13, ByteArray(0)) }
@@ -202,7 +240,7 @@ class SftpDispatcherTest {
     fun `read loop server error exits and pending request times out`() {
         runBlocking {
             val packetIO = FakePacketTransport()
-            val dispatcher = SftpDispatcher(packetIO)
+            val dispatcher = readyDispatcher(packetIO)
             dispatcher.startReadLoop(this)
 
             val response = async { dispatcher.request(14, ByteArray(0), timeoutMs = 50) }
@@ -216,7 +254,7 @@ class SftpDispatcherTest {
     @Test
     fun `read loop unexpected exception completes pending request`() = runBlocking {
         val packetIO = FakePacketTransport()
-        val dispatcher = SftpDispatcher(packetIO)
+        val dispatcher = readyDispatcher(packetIO)
         dispatcher.startReadLoop(this)
 
         val response = async { dispatcher.request(15, ByteArray(0)) }
@@ -230,7 +268,7 @@ class SftpDispatcherTest {
     @Test
     fun `stop completes pending request`() = runBlocking {
         val packetIO = FakePacketTransport()
-        val dispatcher = SftpDispatcher(packetIO)
+        val dispatcher = readyDispatcher(packetIO)
 
         val response = async { dispatcher.request(16, ByteArray(0)) }
         packetIO.awaitWrite()
@@ -243,7 +281,7 @@ class SftpDispatcherTest {
     @Test
     fun `writeRaw and readRaw forward packet io results`() = runBlocking {
         val packetIO = FakePacketTransport()
-        val dispatcher = SftpDispatcher(packetIO)
+        val dispatcher = readyDispatcher(packetIO)
         packetIO.enqueue(SftpResult.Success(SftpRawPacket(2, byteArrayOf(3))))
 
         assertEquals(SftpResult.Success(Unit), dispatcher.writeRaw(1, byteArrayOf(2)))
@@ -254,7 +292,7 @@ class SftpDispatcherTest {
     private suspend fun requestWithWriteResult(writeResult: SftpResult<Unit>): SftpResult<SftpRawPacket> {
         val packetIO = FakePacketTransport()
         packetIO.writeResult = writeResult
-        return SftpDispatcher(packetIO).request(1, ByteArray(0))
+        return readyDispatcher(packetIO).request(5, ByteArray(0))
     }
 
     private fun packet(type: Int, requestId: Int, payload: ByteArray): SftpRawPacket {

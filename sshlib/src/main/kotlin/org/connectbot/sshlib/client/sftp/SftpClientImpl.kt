@@ -46,8 +46,6 @@ import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
-private typealias SftpTransition = suspend (() -> Unit) -> Boolean
-
 /**
  * Internal implementation of [SftpClient].
  *
@@ -79,7 +77,7 @@ internal class SftpClientImpl private constructor(
         payload.putInt(pflags)
         payload.put(attrsBytes)
 
-        return dispatchRequest(SSH_FXP_OPEN, payload.array(), stateMachine::openFile) { response ->
+        return dispatchRequest(SSH_FXP_OPEN, payload.array()) { response ->
             when (response.type) {
                 SSH_FXP_HANDLE -> SftpResult.Success(SftpFileHandle(extractString(response.payloadBuffer)))
                 SSH_FXP_STATUS -> decodeStatusError(response.payloadBuffer)
@@ -92,7 +90,7 @@ internal class SftpClientImpl private constructor(
         val payload = ByteBuffer.allocate(4 + handle.handle.size)
         putString(payload, handle.handle)
 
-        return dispatchStatusRequest(SSH_FXP_CLOSE, payload.array(), stateMachine::closeHandle)
+        return dispatchStatusRequest(SSH_FXP_CLOSE, payload.array())
     }
 
     override suspend fun read(handle: SftpFileHandle, offset: Long, length: Int): SftpResult<ByteArray?> = readData(handle, offset, length) { it.data() }
@@ -105,7 +103,7 @@ internal class SftpClientImpl private constructor(
         payload.putLong(offset)
         payload.putInt(length)
 
-        return dispatchRequest(SSH_FXP_READ, payload.array(), stateMachine::readFile) { response ->
+        return dispatchRequest(SSH_FXP_READ, payload.array()) { response ->
             when (response.type) {
                 SSH_FXP_DATA -> {
                     // Use the schema's checked byte-string parser rather than another wire reader.
@@ -139,7 +137,7 @@ internal class SftpClientImpl private constructor(
         header.putInt(data.size)
 
         // Snapshot header and data once into the complete owned frame at queue admission.
-        return dispatchStatusRequest(SSH_FXP_WRITE, listOf(header.array(), data), stateMachine::writeFile)
+        return dispatchStatusRequest(SSH_FXP_WRITE, listOf(header.array(), data))
     }
 
     // --- Stat operations ---
@@ -201,7 +199,7 @@ internal class SftpClientImpl private constructor(
         val payload = ByteBuffer.allocate(4 + pathBytes.size)
         putString(payload, pathBytes)
 
-        return dispatchRequest(SSH_FXP_OPENDIR, payload.array(), stateMachine::openDir) { response ->
+        return dispatchRequest(SSH_FXP_OPENDIR, payload.array()) { response ->
             when (response.type) {
                 SSH_FXP_HANDLE -> SftpResult.Success(SftpFileHandle(extractString(response.payloadBuffer)))
                 SSH_FXP_STATUS -> decodeStatusError(response.payloadBuffer)
@@ -214,7 +212,7 @@ internal class SftpClientImpl private constructor(
         val payload = ByteBuffer.allocate(4 + handle.handle.size)
         putString(payload, handle.handle)
 
-        return dispatchRequest(SSH_FXP_READDIR, payload.array(), stateMachine::readDir) { response ->
+        return dispatchRequest(SSH_FXP_READDIR, payload.array()) { response ->
             when (response.type) {
                 SSH_FXP_NAME -> SftpResult.Success(decodeName(response.payloadBuffer))
 
@@ -360,18 +358,16 @@ internal class SftpClientImpl private constructor(
     private suspend fun <T> dispatchRequest(
         type: Int,
         payload: ByteArray,
-        transition: SftpTransition = stateMachine::request,
         timeoutMs: Long = requestTimeoutMs,
         map: (SftpRawPacket) -> SftpResult<T>,
-    ): SftpResult<T> = dispatchRequest(type, listOf(payload), transition, timeoutMs, map)
+    ): SftpResult<T> = dispatchRequest(type, listOf(payload), timeoutMs, map)
 
     private suspend fun <T> dispatchRequest(
         type: Int,
         payload: List<ByteArray>,
-        transition: SftpTransition = stateMachine::request,
         timeoutMs: Long = requestTimeoutMs,
         map: (SftpRawPacket) -> SftpResult<T>,
-    ): SftpResult<T> = when (val result = dispatcher.request(type, payload, timeoutMs, transition)) {
+    ): SftpResult<T> = when (val result = dispatcher.request(type, payload, timeoutMs)) {
         is SftpResult.Success -> try {
             map(result.value)
         } catch (e: SftpDecodeException) {
@@ -391,16 +387,14 @@ internal class SftpClientImpl private constructor(
     private suspend fun dispatchStatusRequest(
         type: Int,
         payload: ByteArray,
-        transition: SftpTransition = stateMachine::request,
         timeoutMs: Long = requestTimeoutMs,
-    ): SftpResult<Unit> = dispatchStatusRequest(type, listOf(payload), transition, timeoutMs)
+    ): SftpResult<Unit> = dispatchStatusRequest(type, listOf(payload), timeoutMs)
 
     private suspend fun dispatchStatusRequest(
         type: Int,
         payload: List<ByteArray>,
-        transition: SftpTransition = stateMachine::request,
         timeoutMs: Long = requestTimeoutMs,
-    ): SftpResult<Unit> = dispatchRequest(type, payload, transition, timeoutMs) { response ->
+    ): SftpResult<Unit> = dispatchRequest(type, payload, timeoutMs) { response ->
         if (response.type == SSH_FXP_STATUS) {
             val status = decodeStatus(response.payloadBuffer)
             if (status == SftpStatusCode.OK) {
@@ -423,36 +417,6 @@ internal class SftpClientImpl private constructor(
 
     companion object {
         private val logger = LoggerFactory.getLogger(SftpClientImpl::class.java)
-
-        // SFTP message types
-        private const val SSH_FXP_INIT = 1
-        private const val SSH_FXP_VERSION = 2
-        private const val SSH_FXP_OPEN = 3
-        private const val SSH_FXP_CLOSE = 4
-        private const val SSH_FXP_READ = 5
-        private const val SSH_FXP_WRITE = 6
-        private const val SSH_FXP_LSTAT = 7
-        private const val SSH_FXP_FSTAT = 8
-        private const val SSH_FXP_SETSTAT = 9
-        private const val SSH_FXP_FSETSTAT = 10
-        private const val SSH_FXP_OPENDIR = 11
-        private const val SSH_FXP_READDIR = 12
-        private const val SSH_FXP_REMOVE = 13
-        private const val SSH_FXP_MKDIR = 14
-        private const val SSH_FXP_RMDIR = 15
-        private const val SSH_FXP_REALPATH = 16
-        private const val SSH_FXP_STAT = 17
-        private const val SSH_FXP_RENAME = 18
-        private const val SSH_FXP_READLINK = 19
-        private const val SSH_FXP_SYMLINK = 20
-
-        private const val SSH_FXP_STATUS = 101
-        private const val SSH_FXP_HANDLE = 102
-        private const val SSH_FXP_DATA = 103
-        private const val SSH_FXP_NAME = 104
-        private const val SSH_FXP_ATTRS = 105
-
-        private const val SSH_FXP_EXTENDED = 200
 
         private const val SFTP_VERSION = 3
 
