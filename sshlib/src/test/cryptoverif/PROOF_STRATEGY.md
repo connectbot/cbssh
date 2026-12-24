@@ -2,14 +2,15 @@
 
 **Claim for a passing revision.** CryptoVerif establishes conditional
 authentication, key secrecy and record protection results for the SSH models
-below. The Kotlin client agrees with the specified byte encodings and behavior
-in nine strict key exchange profiles, across an initial exchange and one
+below. A bounded replay exercises successful paths in the parsed games.
+The Kotlin client matches the specified encodings and the projected event
+order in nine strict profiles across an initial exchange and one
 server-initiated rekey. These are separate statements. We have no general
 refinement theorem from the JVM code to the models and no proof of security for
 all of SSH.
 
-Start a review with the [required judgments](queries.tsv), the [scope of the
-client tests](profiles.tsv) and the [links between the two](bindings.tsv).
+Start a review with the [required judgments](queries.tsv), [reviewed models
+and bounds](reviewed.tsv), [client profiles](profiles.tsv) and [bindings](bindings.tsv).
 Use the [TLA+ strategy](../resources/tla/PROOF_STRATEGY.md) for state,
 concurrency, queue admission, cancellation and shutdown. Keep the two reports
 separate. A new cryptographic proof does not raise the L4+ coverage percentage.
@@ -35,14 +36,15 @@ not fetch or run CryptoVerif.
 
 | Task in `:sshlib` | Evidence |
 |---|---|
-| `checkCryptoVerifProofs` | Builds the pinned distribution in a temporary directory, expands the templates, proves all required queries and runs the model controls. |
+| `checkCryptoVerifProofs` | Builds the pinned distribution, expands the templates, executes the games, proves the required queries and exercises the model controls. |
 | `checkCryptoVerifKotlin` | Executes the client, then builds isolated test copies for byte comparisons and mutation checks. |
 | `testCryptoVerif` | Exercises the inventory, verdict parser, input pin, correspondence and incomplete evidence checks. |
-| `checkCryptoVerif` | Runs all three, checks the exact proved model files against the reviewed terms and publishes a report only on success. |
+| `checkCryptoVerif` | Runs all three, checks raw logs, model identities, ordered traces and reviewed terms, then publishes a report only on success. |
 
 Inspect `sshlib/build/cryptoverif/`. The CI artifact `cryptoverif-evidence`
 contains `coverage.md`, `proofs.json` (model digests, final judgments, symbolic
-probability bounds and warnings), `witnesses.json` (ordered observation names)
+probability bounds, warnings and replay results), `witnesses.json` (public
+observation names and ordered client traces)
 and `bindings.json` (profile and model links). Local `proofs/<case>/` also
 contains `model.ocv`, `proof.log` and `diagnostics.log`. Keep generated
 sources, private classes, debug logs, keys, transcripts and packet data out
@@ -144,7 +146,7 @@ expansion. The separate key schedule checks below do not derive it.
 
 ### 3. Compare the proved roles with the actual client
 
-[bindings.tsv](bindings.tsv) links 48 reviewed fragments to named
+[bindings.tsv](bindings.tsv) links 52 reviewed fragments to named
 observations. [bindings.py](bindings.py) verifies the SHA-256 of each project
 model against the file used by the prover. It checks the expanded process,
 excluding comments, proof scripts and queries, for exactly one occurrence
@@ -153,10 +155,11 @@ observations for every profile and applicable epoch. For example, changing
 the order of the two KEXINIT values in the client prefix must fail even if
 the model still proves the same final statements.
 
-This is a syntactic check against drift. A term can occur in an unreachable
-branch. A reviewer still has to check the guards, the meaning of each
-constructor, the correspondence of the observations and whether the
-profiles cover the change.
+This syntactic check catches drift in specific expressions. A term can
+still occur in an unreachable branch. The [successful executions](#require-successful-executions)
+check that the expected events actually occur on the declared paths.
+Reviewers must check the guards, the meaning of each constructor, the
+correspondence of the observations and whether the profiles cover the change.
 
 The [test driver](witnesses.py) runs the [real client](../kotlin/org/connectbot/sshlib/client/verification/CryptoVerifWitness.kt)
 over a piped transport with a controlled dispatcher. The nine profiles are
@@ -279,6 +282,79 @@ open channel.
 
 ## Prevent false passes
 
+### Require successful executions
+
+The record property says that each successful delivery has a distinct
+matching send. A client that never delivers anything satisfies its half
+of the implication. In a regression experiment, putting `if false then`
+immediately before the `let ok(pD)` in `ReadD` preserved all 105 positive
+judgments and every required text fragment. The job must now fail at
+`records: ReadD did not return`. A prover's inability to show an event
+impossible would be insufficient evidence of a successful path.
+
+[read_game.ml](read_game.ml) links against the parser and type checker of
+the same temporary CryptoVerif build. It exports the typed initial process
+for each project model with the selected library, before proof transformations.
+The replay and the prover must use byte-identical model files. The five
+unchanged upstream runs remain reproduction checks only.
+
+[game.py](game.py) interprets the supported oracle calls, continuations,
+replication indices, pattern matches, guards, array searches and events.
+It uses symbolic constructors and honest primitive equations. Unsupported
+operations on the replay path, disabled calls, failed matches and missing
+events fail the witness. This small interpreter is part of the test
+infrastructure and requires independent review.
+
+[replay.py](replay.py) runs each of `odh`, `kem` and `kem-pq` with both
+choices of the equal-length record challenge, giving six bounded traces.
+
+1. Pass the returned proposals, shares, reply and NEWKEYS between the two
+   roles. Require qualified server and client events with the same
+   independently reconstructed transcript, hash and six outputs.
+2. Reuse the pinned host and first hash for rekey. Feed the two agreed
+   secret terms into the schedule, record and cutover games as samples.
+   Require the initial identifier, both schedule events and all block
+   contexts. This connects the stages in the witness. The computational
+   proofs still assume the inputs described in sections 2, 4 and 5.
+3. Deliver two messages per direction per epoch, check the exact header,
+   position, body and key context and exercise duplicate writes and reads.
+   Check the six cutover events around the old-key NEWKEYS and first new-key
+   message. The cutover game represents a client-to-server subsequence.
+4. Compare 28 ordered milestones per accepted Kotlin run with the left
+   challenge in all three configurations. Check all nine ordinary runs
+   and their nine instrumented counterparts. The right challenge is
+   exercised in replay only. Positions 0 and 1 count the selected channel
+   messages. The client tests check actual packet counters separately.
+
+The [gate tests](test_verification.py) exercise 2,020 invalid traces or
+trace sets. They remove and duplicate each milestone and swap adjacent
+milestones in each of the six model and eighteen client traces. They
+also remove each milestone from all traces at once, so shared omissions
+cannot pass by agreement. These tests measure the sensitivity of the
+comparison itself. They add no protocol coverage.
+
+| Trace milestone | Observed client or test peer action |
+|---|---|
+| `endS`, `endC` | The peer computes its signed exchange and the client accepts the host after signature verification. |
+| `Schedule` | The client has staged protection when it enqueues NEWKEYS. The staging field must be empty while trust is pending and after activation or refusal. Separate byte checks inspect the factory arguments. |
+| `SendNewKeys`, `ReceiveNewKeys` | The client writer completes NEWKEYS and the peer receives it before activating its new protection. |
+| `Active` | Both client installation events and the peer activation are observed, with strict sequence and session checks. |
+| `Sent.C`, `Delivered.C`, `Sent.D`, `Delivered.D` | Client write completion, peer receipt, peer send and client receipt, with matching payloads and packet counts. |
+
+The replay also inserts a blocking guard at each of 37 sites in temporary
+copies. These cover four calls in each of six hybrid models, three schedule
+sites, four record directions and operations, and six cutover events.
+Only a block at the intended oracle counts. Another 25 tests remove one
+event at a time while preserving the return and subsequent calls. They
+cover both roles in each of the six hybrid runs and every event site in
+the schedule, record and cutover models. Each omission must fail its
+specific event check. No extra proof judgments come from these tests.
+Successful calls demonstrate reachability under
+the replay semantics. They do not establish liveness, agreement for every
+input, or a computational theorem composing the stages.
+
+### Require complete verdicts and sensitive controls
+
 [proofs.py](proofs.py) requires a successful process exit and the exact
 multiset of final conclusions, including public variables, quantified events
 and query encodings. It keeps symbolic bounds for review. An intermediate
@@ -290,14 +366,16 @@ produce no diagnostics.
 
 | Model control | Required result |
 |---|---|
-| `wrong-agreement` swaps the client's final transcript and hash | Lose injective client-to-server agreement. |
-| `wrong-session` uses the latest hash for rekey label A | Lose schedule context correspondence. |
-| `wrong-direction` relabels a delivery | Lose injective record delivery. |
+| `wrong-agreement` swaps the client's final transcript and hash in each of six hybrid runs | Lose injective client-to-server agreement. |
+| `wrong-initial` exchanges the reported A and B contexts or `wrong-session` uses the latest hash for rekey label A | Lose schedule context correspondence. |
+| `wrong-direction` and `wrong-client-direction` relabel one delivery each | Lose injective record delivery separately for each direction. |
+| `wrong-old` and `wrong-new` report a different delivered payload | Lose the respective old or new read correspondence. |
 | `wrong-cutover` swaps the hashes at switch receipt | Lose switch correspondence and the new-read obligation. |
-| `swapped-kexinit` reverses both KEXINIT inputs on **both** sides | All eight queries still pass. Reject the client and server transcript bindings. |
+| `swapped-kexinit` reverses both KEXINIT inputs on **both** sides in each of six hybrid runs | All eight queries still pass in each run. Reject the transcript in replay and both transcript bindings. |
 
-For every control require the exact changed fragments and only the listed
-losses. An unproved query shows sensitivity to the change. It does not
+For each of the 19 model controls require the exact changed fragments,
+the designated replay divergence and only the listed losses. An unproved
+query shows sensitivity to the change. It does not
 establish a counterexample. The last control demonstrates a different
 failure. Both roles can agree on an encoding that violates the RFC. The
 verifier still proves their internal agreement, so an independent
@@ -310,6 +388,31 @@ strict sequence reset, GCM counter and ChaCha sequence. Run the private
 classes unchanged first. Each change must then diverge at its designated
 observation. A compiler error, unrelated exception, missing trial or earlier
 mismatch fails the job.
+
+### Review assumptions and probability bounds
+
+[reviewed.tsv](reviewed.tsv) records the selected library, expanded
+primitive and equivalence names, and declared parameters present in the
+probability expressions for each positive run. [review.py](review.py)
+also fingerprints the models including proof scripts, ignoring comments
+and whitespace runs, and the sorted final result lines including symbolic
+time definitions. This catches a changed coefficient or dropped dependency
+even when the query still passes. Equivalent changes may require review too.
+
+On a discrepancy inspect the diff and `sshlib/build/cryptoverif/observed.tsv`.
+Compare the affected `proofs/<case>/model.ocv` and final `RESULT` lines in
+`proof.log` with the passing revision. Explain any changed assumption,
+revealed variable, coefficient, missing term or session bound before
+updating the affected rows. Keep the expected inventory independent of
+the current run. The job never rewrites the checked-in baseline.
+
+The report rechecks all original verifier logs and model digests. It also
+reconstructs each JVM request from the profile and scenario inventories.
+The local `client`, `clean` and `mutants` inputs and observations must match
+those requests, the expected checks and the saved Kotlin summaries. A source
+fingerprint covers the verification code, Kotlin sources, protocol schemas
+and selected build inputs. Both evidence files must match the current
+fingerprint. Rerun the complete job after changing these inputs.
 
 ## Change review and remaining obligations
 

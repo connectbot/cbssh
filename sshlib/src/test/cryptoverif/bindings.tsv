@@ -18,6 +18,9 @@ next-server-keys	hybrid	rekey	K H sessionId fresh encrypt decrypt	let tuplefinal
 accept	hybrid	both	H pin A B C D E F	event endC((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC));
 issue	hybrid	both	H signature A B C D E F	event endS((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0), iS);
 trusted-host	hybrid	both	pin trust	run processS(pkS0,skS0) | run processC(pkS0)
+session-created	schedule	initial	H sessionId	event Initial(i, sessionId);
+initial-schedule	schedule	initial	sessionId A B C D E F C2 D2	event Schedule(i, sessionId, sessionId, initialAInput, initialBInput, initialCInput, initialDInput, initialEInput, initialFInput, initialC, initialD, initialC2Input, initialD2Input);
+new-schedule	schedule	rekey	sessionId A B C D E F C2 D2	event Schedule(i, sessionId, current, newAInput, newBInput, newCInput, newDInput, newEInput, newFInput, newC, newD, newC2Input, newD2Input);
 initialA	schedule	initial	H sessionId A	initialAInput <- seed(sessionId, A, sessionId); initialA: hash <- derive(initialK, initialAInput);
 initialB	schedule	initial	H sessionId B	initialBInput <- seed(sessionId, B, sessionId); initialB: hash <- derive(initialK, initialBInput);
 initialC	schedule	initial	H sessionId C	initialCInput <- seed(sessionId, C, sessionId); initialC: hash <- derive(initialK, initialCInput);
@@ -43,6 +46,7 @@ client-replay	records	both	replay	find u <= NReadD suchthat defined(readD[u,i]) 
 iv-context	cutover	both	sessionId installedA	v0 <- derive(K0, seed(firstH, A, firstH)); v1 <- derive(K1, seed(currentH, A, firstH));
 key-context	cutover	both	sessionId installedC	k0 <- derive(K0, seed(firstH, C, firstH)); k1 <- derive(K1, seed(currentH, C, firstH));
 old-record	cutover	initial	activation sequence clientData0	event WriteOld(i,a0,p0); return (seal(p0, a0, k0, counter(v0, first)));
+read-old	cutover	initial	sequence clientData0	let ok(m0) = openPacket(c0, b0, k0, counter(v0, first)) in event ReadOld(i,b0,m0);
 send-switch	cutover	rekey	switch strict	event SwitchSend(i, firstH, currentH); return (seal(newKeys, newKeysHeader, k0, counter(v0, switchAt)));
 receive-switch	cutover	rekey	switch activation	let ok(=newKeys) = openPacket(transition, newKeysHeader, k0, counter(v0, switchAt)) in event SwitchRead(i, firstH, currentH);
 new-record	cutover	rekey	strict sequence clientData0	event WriteNew(i, firstH, currentH, a1, p1); return (seal(p1, a1, k1, counter(v1, first)))

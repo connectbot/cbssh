@@ -336,6 +336,9 @@ SSH and SFTP models. [The CryptoVerif proofs](sshlib/src/test/cryptoverif/PROOF_
 cover selected hybrid key exchanges, rekey and authenticated records under
 explicit cryptographic assumptions. A test peer independently computes
 shared secrets, traffic keys and protected packets for those profiles.
+The verification job also executes successful paths through the parsed
+models and compares their event order with the client during key exchange,
+rekey and bidirectional channel traffic.
 These checks do not establish end-to-end security for every configuration
 or execution of the library.
 
