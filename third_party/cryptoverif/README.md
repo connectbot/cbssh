@@ -3,7 +3,8 @@
 The cbssh test suite uses [CryptoVerif 2.13](https://bblanche.gitlabpages.inria.fr/cryptoverif/)
 to verify cryptographic protocols in the computational model.
 The [SSH model adaptation](../../sshlib/src/test/cryptoverif/rfc10042.patch)
-is based on `examples/pq-ssh/ssh.m4.ocv` in the
+and [traffic extension](../../sshlib/src/test/cryptoverif/traffic.patch)
+are based on `examples/pq-ssh/ssh.m4.ocv` in the
 [upstream distribution](https://cryptoverif.inria.fr/cryptoverif2.13.tar.gz).
 
 Copyright (C) ENS, CNRS, INRIA, MPI-SP, 2005-2026
@@ -17,8 +18,11 @@ Copyright (C) ENS, CNRS, INRIA, MPI-SP, 2005-2026
 
 ConnectBot contributors adapted the SSH example on 2026-12-24 for the RFC
 10042 transcript, pinned proposals, exchange-hash agreement and RFC 4253
-session identifier. The patch and resulting example retain the upstream
-[CeCILL-B 1.0 license](LICENSE). The verifier and upstream examples are
+session identifier. On the same date ConnectBot contributors extended the
+adaptation with early server NEWKEYS, directional key installation and
+authenticated application records, and added test controls on temporary
+copies of the upstream SSH examples. The patches and resulting models
+retain the upstream [CeCILL-B 1.0 license](LICENSE). The verifier and upstream examples are
 downloaded only for verification and stay out of the published client.
 The [test reader](../../sshlib/src/test/cryptoverif/read_game.ml) links
 against the temporary verifier build to inspect its typed initial games.
