@@ -706,6 +706,13 @@ class SshConnection(
         }
     }
 
+    // The strategy owns every reply until the entire exchange finishes,
+    // including time spent obtaining the next factor from its handler.
+    private suspend fun beginDirectAuthentication(deferred: CompletableDeferred<PublicAuthResult>) {
+        check(authResultChannel == null && stateMachine.beginAuthentication())
+        pendingAuth.setDirect(deferred)
+    }
+
     /**
      * Authenticate using password.
      *
@@ -731,8 +738,7 @@ class SshConnection(
 
             val deferred = CompletableDeferred<PublicAuthResult>()
             protocolExecutor.run(ready = ::localCommandsReady) {
-                check(stateMachine.beginAuthentication())
-                pendingAuth.setDirect(deferred)
+                beginDirectAuthentication(deferred)
                 writePacket(
                     SshEnums.MessageType.SSH_MSG_USERAUTH_REQUEST.id().toInt(),
                     req.toByteArray(),
@@ -781,8 +787,7 @@ class SshConnection(
             var consumerJob: Job? = null
             try {
                 protocolExecutor.run(ready = ::localCommandsReady) {
-                    check(stateMachine.beginAuthentication())
-                    pendingAuth.setDirect(deferred)
+                    beginDirectAuthentication(deferred)
                     infoRequestChannel = channel
                     writePacket(
                         SshEnums.MessageType.SSH_MSG_USERAUTH_REQUEST.id().toInt(),
@@ -816,6 +821,7 @@ class SshConnection(
         channel: Channel<SshMsgUserauthInfoRequest>,
         callback: KeyboardInteractiveCallback,
     ) {
+        val consumer = checkNotNull(currentCoroutineContext()[Job])
         for (infoRequest in channel) {
             val name = String(infoRequest.name().data(), Charsets.UTF_8)
             val instruction = String(infoRequest.instruction().data(), Charsets.UTF_8)
@@ -826,6 +832,9 @@ class SshConnection(
                 )
             }
 
+            // A UI can retain the response function and invoke it from another
+            // coroutine. Serialize its single-use check with the server outcome.
+            var answered = false
             callback.onInfoRequest(name, instruction, prompts) { responses ->
                 val responseMsg = SshMsgUserauthInfoResponse().apply {
                     setNumResponses(responses.size.toLong())
@@ -838,10 +847,14 @@ class SshConnection(
                     _check()
                 }
 
-                writePacket(
-                    SshEnums.MessageType.SSH_MSG_USERAUTH_METHOD_SPECIFIC_61.id().toInt(),
-                    responseMsg.toByteArray(),
-                )
+                protocolExecutor.run(ready = ::localCommandsReady) {
+                    if (answered || !consumer.isActive || infoRequestChannel !== channel || !authRequestPending) return@run
+                    answered = true
+                    writePacket(
+                        SshEnums.MessageType.SSH_MSG_USERAUTH_METHOD_SPECIFIC_61.id().toInt(),
+                        responseMsg.toByteArray(),
+                    )
+                }
             }
         }
     }
@@ -921,8 +934,7 @@ class SshConnection(
 
             val deferred = CompletableDeferred<PublicAuthResult>()
             protocolExecutor.run(ready = ::localCommandsReady) {
-                check(stateMachine.beginAuthentication())
-                pendingAuth.setDirect(deferred)
+                beginDirectAuthentication(deferred)
                 writePacket(
                     SshEnums.MessageType.SSH_MSG_USERAUTH_REQUEST.id().toInt(),
                     req.toByteArray(),
@@ -1003,17 +1015,28 @@ class SshConnection(
      */
     internal suspend fun authenticate(username: String, handler: AuthHandler): PublicAuthResult {
         val channel = Channel<InternalAuthResult>(Channel.UNLIMITED)
-        protocolExecutor.run {
-            authResultChannel = channel
-        }
         try {
+            val acquired = protocolExecutor.run {
+                if (authResultChannel != null || authRequestPending) return@run false
+                authResultChannel = channel
+                true
+            }
+            if (!acquired) return PublicAuthResult.Error("Authentication already in progress")
             return doAuthenticate(username, handler, channel)
         } finally {
-            protocolExecutor.run {
-                authResultChannel = null
-                currentAuthMethod = null
-            }
             channel.close()
+            // Cancellation can race with owner admission. Only the owner of
+            // this particular channel may clear it or reset its method.
+            withContext(NonCancellable) {
+                if (!protocolExecutor.isClosed) {
+                    protocolExecutor.run(awaitWrites = false) {
+                        if (authResultChannel === channel) {
+                            authResultChannel = null
+                            currentAuthMethod = null
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2007,6 +2030,14 @@ class SshConnection(
     }
 
     private fun receiveUserauthInfoRequest(msg: SshMsgUserauthInfoRequest) {
+        val strategy = authResultChannel
+        if (strategy != null && currentAuthMethod is AuthMethod.KeyboardInteractive) {
+            val prompts = msg.prompts().map {
+                KeyboardInteractiveCallback.Prompt(it.prompt().data().decodeToString(), it.echo() != 0)
+            }
+            strategy.trySend(InternalAuthResult.InfoRequest(msg.name().data().decodeToString(), msg.instruction().data().decodeToString(), prompts))
+            return
+        }
         val channel = infoRequestChannel
         if (channel != null) {
             val sent = channel.trySend(msg)
@@ -3007,9 +3038,9 @@ class SshConnection(
                     }
 
                     SshEnums.MessageType.SSH_MSG_USERAUTH_METHOD_SPECIFIC_60 -> {
-                        requireAccepted(stateMachine.authorizeAuthenticationPacket(), msgType)
                         val ch = authResultChannel
                         if (ch != null && currentAuthMethod is AuthMethod.PublicKey) {
+                            requireAccepted(stateMachine.authorizeAuthenticationPacket(), msgType)
                             val msg = parseBody(packet, ::SshMsgUserauthPkOk)
                             ch.trySend(
                                 InternalAuthResult.PkOk(
@@ -3017,18 +3048,9 @@ class SshConnection(
                                     msg.publicKeyBlob().data(),
                                 ),
                             )
-                        } else if (ch != null && currentAuthMethod is AuthMethod.KeyboardInteractive) {
-                            val msg = parseBody(packet, ::SshMsgUserauthInfoRequest)
-                            val name = String(msg.name().data(), Charsets.UTF_8)
-                            val instruction = String(msg.instruction().data(), Charsets.UTF_8)
-                            val prompts = msg.prompts().map { prompt ->
-                                KeyboardInteractiveCallback.Prompt(
-                                    text = String(prompt.prompt().data(), Charsets.UTF_8),
-                                    echo = prompt.echo() != 0,
-                                )
-                            }
-                            ch.trySend(InternalAuthResult.InfoRequest(name, instruction, prompts))
                         } else {
+                            // A challenge continues the same authentication request.
+                            // Only a public-key probe response frees the next request.
                             val msg = parseBody(packet, ::SshMsgUserauthInfoRequest)
                             requireAccepted(stateMachine.receiveUserauthInfoRequest(msg), msgType)
                         }
@@ -3384,6 +3406,9 @@ class SshConnection(
                         pendingConnect = null
                         infoRequestChannel = null
                         pendingAuth.completeExceptionally(loopError)
+                        authResultChannel?.close(loopError)
+                        authResultChannel = null
+                        currentAuthMethod = null
                         pendingChannelRequests.values.forEach { it.completeExceptionally(loopError) }
                         pendingChannelRequests.clear()
                         globalRequests.disconnect(loopError)

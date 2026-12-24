@@ -70,6 +70,7 @@ import org.connectbot.sshlib.protocol.SshMsgUnimplemented
 import org.connectbot.sshlib.protocol.SshMsgUserauthBanner
 import org.connectbot.sshlib.protocol.SshMsgUserauthFailure
 import org.connectbot.sshlib.protocol.SshMsgUserauthInfoRequest
+import org.connectbot.sshlib.protocol.SshMsgUserauthInfoResponse
 import org.connectbot.sshlib.protocol.SshMsgUserauthPkOk
 import org.connectbot.sshlib.protocol.SshMsgUserauthRequest
 import org.connectbot.sshlib.protocol.SshMsgUserauthSuccess
@@ -115,6 +116,7 @@ class FakeSshServer(
 
     private val rekeyRequestChannel = Channel<Unit>(Channel.UNLIMITED)
 
+    internal var observeAuth: (String) -> Unit = {}
     var advertisePing: Boolean = false
     var advertiseExtInfo: Boolean = false
     var initialExtensions: Map<String, ByteArray> = emptyMap()
@@ -285,7 +287,14 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val request = SshMsgUserauthRequest(ByteBufferKaitaiStream(bodyBytes))
                             request._read()
+                            observeAuth("request" + request.methodName().value())
                             receivedUserauthRequests.trySend(request)
+                        }
+
+                        SshEnums.MessageType.SSH_MSG_USERAUTH_METHOD_SPECIFIC_61 -> {
+                            val body = ByteBufferKaitaiStream(rawBytes.copyOfRange(1, rawBytes.size))
+                            val reply = SshMsgUserauthInfoResponse(body).apply { _read() }
+                            observeAuth("response" + reply.numResponses())
                         }
 
                         SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST -> {
@@ -372,6 +381,7 @@ class FakeSshServer(
                             val bodyBytes = rawBytes.copyOfRange(1, rawBytes.size)
                             val unimplemented = SshMsgUnimplemented(ByteBufferKaitaiStream(bodyBytes))
                             unimplemented._read()
+                            observeAuth("unimplemented" + unimplemented.packetSequence())
                             receivedUnimplemented.trySend(unimplemented)
                         }
 
