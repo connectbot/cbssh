@@ -356,6 +356,38 @@ class SshConnectionFlowTest {
     }
 
     @Test
+    fun `retained keyboard response cannot answer twice or escape cancellation`() = runTest {
+        for (cancel in listOf(false, true)) {
+            connectedFixture { connection, server, dispatcher ->
+                val replies = mutableListOf<String>()
+                server.observeAuth = { if (it.startsWith("response")) replies.add(it) }
+                val captured = CompletableDeferred<suspend (List<String>) -> Unit>()
+                val callback = object : KeyboardInteractiveCallback {
+                    override suspend fun onInfoRequest(
+                        name: String,
+                        instruction: String,
+                        prompts: List<KeyboardInteractiveCallback.Prompt>,
+                        respond: suspend (List<String>) -> Unit,
+                    ) {
+                        captured.complete(respond)
+                    }
+                }
+                val auth = async(dispatcher) { connection.authenticateKeyboardInteractive("user", callback) }
+                server.awaitUserauthRequest()
+                server.sendUserauthInfoRequest("login", "", listOf("code" to false))
+                val reply = withTimeout(5_000) { captured.await() }
+                if (cancel) auth.cancelAndJoin()
+                val attempts = List(2) { async(dispatcher) { reply(listOf("answer")) } }
+                attempts.forEach { it.await() }
+                server.sendUserauthFailure(setOf("password"), false)
+                if (!cancel) auth.await()
+                runCurrent()
+                assertEquals(if (cancel) emptyList() else listOf("response1"), replies)
+            }
+        }
+    }
+
+    @Test
     fun `overlapping keyboard interactive attempt does not disturb the pending reply`() = runTest {
         connectedFixture { connection, server, dispatcher ->
             val callback = object : KeyboardInteractiveCallback {
@@ -511,6 +543,51 @@ class SshConnectionFlowTest {
             assertEquals("password", withTimeout(5_000) { server.awaitUserauthRequest() }.methodName().value())
             server.sendUserauthSuccess()
             assertEquals(AuthResult.Success, withTimeout(5_000) { retry.await() })
+        }
+    }
+
+    @Test
+    fun `a competing strategy cannot take the first callers reply`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val first = backgroundScope.async(dispatcher) { connection.authenticate("user", EmptyAuthHandler()) }
+            server.awaitUserauthRequest()
+            assertIs<AuthResult.Error>(connection.authenticate("other", EmptyAuthHandler()))
+            server.sendUserauthSuccess()
+            assertEquals(AuthResult.Success, withTimeout(5_000) { first.await() })
+        }
+    }
+
+    @Test
+    fun `a pending interactive challenge excludes direct attempts until the final reply`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val strategy = object : EmptyAuthHandler() {
+                override suspend fun onKeyboardInteractivePrompt(
+                    name: String,
+                    instruction: String,
+                    prompts: List<KeyboardInteractiveCallback.Prompt>,
+                ) = listOf("answer")
+            }
+            val first = backgroundScope.async(dispatcher) { connection.authenticate("user", strategy) }
+            server.awaitUserauthRequest()
+            server.sendUserauthFailure(setOf("keyboard-interactive"), false)
+            server.awaitUserauthRequest()
+            server.sendUserauthInfoRequest("login", "", listOf("OTP" to false))
+            runCurrent()
+            assertIs<AuthResult.Error>(connection.authenticatePassword("other", "test"))
+            server.sendUserauthSuccess()
+            assertEquals(AuthResult.Success, withTimeout(5_000) { first.await() })
+        }
+    }
+
+    @Test
+    fun `closing the connection releases a strategy waiting for an authentication reply`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            val first = backgroundScope.async(dispatcher) { runCatching { connection.authenticate("user", EmptyAuthHandler()) } }
+            server.awaitUserauthRequest()
+            connection.close()
+            runCurrent()
+            assertTrue(first.isCompleted)
+            assertTrue(first.await().isFailure)
         }
     }
 

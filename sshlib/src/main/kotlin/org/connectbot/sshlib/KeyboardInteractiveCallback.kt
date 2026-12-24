@@ -31,7 +31,8 @@ interface KeyboardInteractiveCallback {
      * @param name Name of the authentication request (may be empty)
      * @param instruction Instructions for the user (may be empty)
      * @param prompts List of prompts the user must answer
-     * @param respond Call this with the list of responses (one per prompt)
+     * @param respond Call once with one answer per prompt. Repeated answers
+     * and answers from a cancelled authentication attempt are ignored.
      */
     suspend fun onInfoRequest(
         name: String,
