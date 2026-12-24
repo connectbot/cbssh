@@ -3595,13 +3595,6 @@ class SshConnection(
         return deferred
     }
 
-    internal suspend fun sendChannelRequest(
-        recipientChannel: Int,
-        requestType: String,
-        wantReply: Boolean,
-        configureRequest: (SshMsgChannelRequest) -> Unit,
-    ): Boolean = beginChannelRequest(recipientChannel, requestType, wantReply, configureRequest)?.await() ?: true
-
     /**
      * Send SSH_MSG_CHANNEL_CLOSE (RFC 4254 section 5.3).
      */
