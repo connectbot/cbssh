@@ -333,12 +333,15 @@ Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 [The TLA+ checks](sshlib/src/test/resources/tla/PROOF_STRATEGY.md) compare
 Kotlin transitions, coroutine schedules and observable effects with bounded
 SSH and SFTP models. [The CryptoVerif proofs](sshlib/src/test/cryptoverif/PROOF_STRATEGY.md)
-cover selected hybrid key exchanges, rekey and authenticated records under
-explicit cryptographic assumptions. A test peer independently computes
-shared secrets, traffic keys and protected packets for those profiles.
-The verification job also executes successful paths through the parsed
-models and compares their event order with the client during key exchange,
-rekey and bidirectional channel traffic.
+connect selected hybrid key exchanges, key installation and authenticated
+traffic in both directions under explicit cryptographic assumptions.
+Each combined proof covers one exchange. A separate model checks a strict
+rekey transition. A test peer independently computes shared secrets,
+traffic keys and protected packets. The verification job compares accepted
+and rejected model traces with the Kotlin client across an initial exchange
+and one rekey. Review the [assumptions](sshlib/src/test/cryptoverif/reviewed.tsv)
+and [symbolic bounds](sshlib/src/test/cryptoverif/reviewed-bounds.tsv)
+when changing a protocol model.
 These checks do not establish end-to-end security for every configuration
 or execution of the library.
 
@@ -359,7 +362,7 @@ or execution of the library.
 
 cbssh is licensed under the [Apache License 2.0](LICENSE).
 
-The test-only SSH key exchange model is based on [CryptoVerif 2.13](https://bblanche.gitlabpages.inria.fr/cryptoverif/)
+The test-only SSH exchange and traffic models are based on [CryptoVerif 2.13](https://bblanche.gitlabpages.inria.fr/cryptoverif/)
 under [CeCILL-B](third_party/cryptoverif/LICENSE).
 Copyright (C) ENS, CNRS, INRIA, MPI-SP, 2005-2026.
 See the [credits and modification notice](third_party/cryptoverif/README.md).

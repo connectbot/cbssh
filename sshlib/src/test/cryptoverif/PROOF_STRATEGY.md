@@ -1,16 +1,22 @@
 # What cbssh verifies with CryptoVerif
 
-**Claim for a passing revision.** CryptoVerif establishes conditional
-authentication, key secrecy and record protection results for the SSH models
-below. A bounded replay exercises successful paths in the parsed games.
-The Kotlin client matches the specified encodings and the projected event
-order in nine strict profiles across an initial exchange and one
-server-initiated rekey. These are separate statements. We have no general
-refinement theorem from the JVM code to the models and no proof of security for
-all of SSH.
+**Claim for a passing revision.** In a qualified SSH epoch, the combined
+CryptoVerif games connect the hybrid exchange to both installations and to
+protected records in both directions. They prove equal-length challenge
+confidentiality and that each accepted record has a unique matching send
+under the agreed keys. The assumptions below apply. Separate judgments
+cover the secrecy of individual outputs and a strict rekey transition.
 
-Start a review with the [required judgments](queries.tsv), [reviewed models
-and bounds](reviewed.tsv), [client profiles](profiles.tsv) and [bindings](bindings.tsv).
+The Kotlin client matches the declared encodings and projected event order
+in nine strict profiles. The comparison exercises an initial exchange, one
+server-initiated rekey, traffic in either order and selected refusals.
+The link between epochs in a real connection is bounded evidence. We have
+no general refinement theorem from the JVM code to the models and no proof
+of security for all of SSH.
+
+Start a review with the [required judgments](queries.tsv), [assumption
+inventory](reviewed.tsv), [symbolic bounds](reviewed-bounds.tsv),
+[client profiles](profiles.tsv) and [bindings](bindings.tsv).
 Use the [TLA+ strategy](../resources/tla/PROOF_STRATEGY.md) for state,
 concurrency, queue admission, cancellation and shutdown. Keep the two reports
 separate. A new cryptographic proof does not raise the L4+ coverage percentage.
@@ -45,7 +51,8 @@ Inspect `sshlib/build/cryptoverif/`. The CI artifact `cryptoverif-evidence`
 contains `coverage.md`, `proofs.json` (model digests, final judgments, symbolic
 probability bounds, warnings and replay results), `witnesses.json` (public
 observation names and ordered client traces)
-and `bindings.json` (profile and model links). Local `proofs/<case>/` also
+and `bindings.json` (profile and model links). Compare `observed.tsv` and
+`observed-bounds.tsv` to the two reviewed inventories. Local `proofs/<case>/` also
 contains `model.ocv`, `proof.log` and `diagnostics.log`. Keep generated
 sources, private classes, debug logs, keys, transcripts and packet data out
 of the artifact. No verifier, models, probes or runtime switches ship in
@@ -67,11 +74,12 @@ every advantage term.
 | `upstream-odh`, `upstream-kem`, `upstream-kem-pq` | 3 | 24 | Unmodified upstream hybrid example in each proof configuration. |
 | `initial-*` | 3 | 24 | RFC 10042 transcript and output agreement with the first exchange hash as the session identifier. |
 | `rekey-*` | 3 | 24 | The same obligations given an agreed public first exchange hash. |
+| [Combined exchange and traffic](traffic.patch) | 6 | 18 | One challenge and two injective delivery queries for each epoch and proof configuration. |
 | [Key schedule](key-schedule.ocv) | 1 | 17 | Correct context for six labels and two expansions, plus individual secrecy of eight blocks in each stage. |
 | [AEAD records](records.ocv) | 1 | 2 | Equal-length challenge confidentiality and injective delivery correspondence in both directions. |
-| [Strict rekey](cutover.ocv) | 1 | 4 | Challenge confidentiality and three delivery correspondences across one client-to-server switch. |
+| [Strict rekey](cutover.ocv) | 1 | 7 | Joint challenge confidentiality and three delivery correspondences per direction across one switch. |
 
-That is 34 upstream and 71 project judgments. The 105 judgments include
+That is 34 upstream and 92 project judgments in 20 runs. The 126 judgments include
 repeated statements under different assumptions. Count neither the inherited
 examples nor a second proof configuration as additional Kotlin coverage.
 
@@ -116,7 +124,7 @@ interpreted as the hash in the order shown above. `sidC` and `sidS` are the
 public transcript prefixes before `string(K)`. SSH's session identifier is
 the first **hash** `H`.
 
-For each configuration require all eight queries.
+For each key-only configuration require all eight queries.
 
 * Each qualified client completion has a unique corresponding server event
   agreeing on the transcript prefix, exchange hash and all six outputs.
@@ -146,7 +154,7 @@ expansion. The separate key schedule checks below do not derive it.
 
 ### 3. Compare the proved roles with the actual client
 
-[bindings.tsv](bindings.tsv) links 52 reviewed fragments to named
+[bindings.tsv](bindings.tsv) links 66 reviewed fragments to named
 observations. [bindings.py](bindings.py) verifies the SHA-256 of each project
 model against the file used by the prover. It checks the expanded process,
 excluding comments, proof scripts and queries, for exactly one occurrence
@@ -191,11 +199,15 @@ identity and negotiate strict key exchange.
    ciphertexts and tags, the wrong direction, out-of-order and replayed
    packets and a record from the previous epoch. These are bounded checks
    of the packet cipher API.
-4. On acceptance observe the two key installations and the sequence
-   numbers. Send and receive two channel messages, initiate rekey with
-   that channel open, check the old-key NEWKEYS boundary, reset and
-   session identifier, then repeat the transfer. The fixture also checks
-   that temporary connection fields are released. It cannot establish
+4. On acceptance observe both local installations and the peer's switch.
+   Check send and receive counters separately before inspecting the
+   connection result. An incorrect reset can already affect the protected
+   service request or reply. Exchange two channel messages per direction,
+   initiate rekey with that channel open, check both old-key NEWKEYS
+   boundaries, resets and session identifier, then repeat the transfer.
+   Run all four combinations of payload choice and first sender.
+   The fixture also checks that temporary connection fields are released.
+   It cannot establish
    memory erasure throughout the JVM.
 5. Require eight additional scenarios per profile. Short or long server
    shares, an invalid classical share and an invalid signature must fail
@@ -208,8 +220,8 @@ identity and negotiate strict key exchange.
    four installed IV and key arguments byte for byte. Clear the captured
    arrays after comparison. The baseline tests use the ordinary classes.
 
-The baseline requires **2,538 ordered observations in 81 trials**. There
-are **108 extra byte comparisons** in nine private-copy replays. Counts
+The baseline requires **4,779 ordered observations in 108 trials**. There
+are **432 extra byte comparisons** in 36 private-copy replays. Counts
 measure only the declared test matrix. The runs sample inputs, random
 choices and schedules.
 
@@ -242,7 +254,38 @@ E and F through the derivation API. The selected AEAD ciphers consume no
 separate MAC keys. ChaCha20-Poly1305 consumes no derived IV. Only the
 selected widths of A through D are checked at cipher construction.
 
-### 5. Protect data records and the switch to new keys
+### 5. Compose the exchange, installation and traffic
+
+[traffic.patch](traffic.patch) extends the adapted template to form
+`traffic-{initial,rekey}-{odh,kem,kem-pq}`. Each expanded model contains the
+two exchange roles, NEWKEYS processing, installation events and record
+oracles in **one computational game**. The server sends NEWKEYS with its
+signed reply. Each role must process the other role's NEWKEYS and pass
+the qualification guard before enabling its own record oracles. The key
+and IV for every operation come from that role's actual exchange outputs.
+
+| Direction | Sender key and IV | Receiver key and IV |
+|---|---|---|
+| C, client to server | `EKCC`, `IVCC` | `EKCS0`, `IVCS0` |
+| D, server to client | `EKSS0`, `IVSS0` | `EKSC`, `IVSC` |
+
+For each direction require every receive event to imply a distinct matching
+send, both installation events and both exchange completions. The events
+agree on the transcript prefix, exchange hash and six outputs. Send and
+receive additionally agree on position, authenticated header and body.
+The confidentiality query compares a shared left or right choice for all
+equal-length challenges. Prove it separately from correspondence queries
+whose event arguments include the key material. The key-only games retain
+the individual secrecy queries with the other five outputs public.
+
+The game assumes nonce-based authenticated encryption with associated
+data (AEAD), unique successful reads and writes per position, and an
+injective position-to-nonce function for a fixed IV. The server's early
+NEWKEYS is an abstract message. The game does not model its old-key wire
+protection or establish where the rekey's `first_H` came from. The following
+models and the bounded replay cover distinct parts of that boundary.
+
+### 6. Check the record and cutover rules separately
 
 [records.ocv](records.ocv) assumes agreed session and exchange hashes,
 a fresh common secret per epoch, a PRF for full-width key derivation,
@@ -269,16 +312,16 @@ the client's counter implementation or general in-order delivery.
   number. The concrete two-key construction and early processing of the
   length are outside the AEAD assumption.
 
-[cutover.ocv](cutover.ocv) narrows the trace to a client-to-server record,
-a public NEWKEYS record protected with the old key, and the first record
-under an independent new key at the reset position. It fixes the control
-record framing and assumes both sides have agreed on the same two hashes.
-Require indistinguishability, distinct matching sends for all three reads,
-and a preceding successful switch for the new read. This is one ordered
-transition per modeled session. It abstracts away concurrent traffic, the
-opposite switch, buffering, arbitrary padding and rekey negotiation.
-The Kotlin test runs a longer exchange and observes this boundary on an
-open channel.
+[cutover.ocv](cutover.ocv) models both directions using a shared initial
+secret and a fresh independent rekey secret. A/C and B/D separate the
+directions. Each side sends an old record, public NEWKEYS protected with
+the old key, and a first record at the reset position under the new key.
+The model fixes the control framing and assumes the two hashes are agreed.
+Require joint indistinguishability for all four data records, distinct
+matching sends for the six reads and a preceding successful switch for
+each new read in its own direction. The directions can interleave. This
+model omits arbitrary buffering, padding and rekey negotiation. The Kotlin
+test observes one such transition on an open channel.
 
 ## Prevent false passes
 
@@ -305,53 +348,94 @@ operations on the replay path, disabled calls, failed matches and missing
 events fail the witness. This small interpreter is part of the test
 infrastructure and requires independent review.
 
-[replay.py](replay.py) runs each of `odh`, `kem` and `kem-pq` with both
-choices of the equal-length record challenge, giving six bounded traces.
+[replay.py](replay.py) executes seven paths in each of `odh`, `kem` and
+`kem-pq`. Four succeed, combining both challenge choices with either the
+client or the server sending first in each round. Three stop at a rejected
+reply. The gate compares all 21 traces to a separate contract,
+`required_trace`, and to the actual projected Kotlin traces.
 
-1. Pass the returned proposals, shares, reply and NEWKEYS between the two
-   roles. Require qualified server and client events with the same
-   independently reconstructed transcript, hash and six outputs.
-2. Reuse the pinned host and first hash for rekey. Feed the two agreed
-   secret terms into the schedule, record and cutover games as samples.
-   Require the initial identifier, both schedule events and all block
-   contexts. This connects the stages in the witness. The computational
-   proofs still assume the inputs described in sections 2, 4 and 5.
-3. Deliver two messages per direction per epoch, check the exact header,
-   position, body and key context and exercise duplicate writes and reads.
-   Check the six cutover events around the old-key NEWKEYS and first new-key
-   message. The cutover game represents a client-to-server subsequence.
-4. Compare 28 ordered milestones per accepted Kotlin run with the left
-   challenge in all three configurations. Check all nine ordinary runs
-   and their nine instrumented counterparts. The right challenge is
-   exercised in replay only. Positions 0 and 1 count the selected channel
-   messages. The client tests check actual packet counters separately.
+In the client-first schedule the server sends NEWKEYS early. The client
+processes it after the trust decision. In the peer-first schedule the
+server sends the first protected channel message in each round.
 
-The [gate tests](test_verification.py) exercise 2,020 invalid traces or
-trace sets. They remove and duplicate each milestone and swap adjacent
-milestones in each of the six model and eighteen client traces. They
-also remove each milestone from all traces at once, so shared omissions
-cannot pass by agreement. These tests measure the sensitivity of the
+```mermaid
+sequenceDiagram
+    participant C as Kotlin client
+    participant S as Test peer
+    C->>S: Proposal and hybrid share
+    S->>C: Signed reply and early NEWKEYS
+    Note over C: Verify signature and host, stage keys
+    C->>S: NEWKEYS
+    Note over S: Receive NEWKEYS and install
+    Note over C: Process queued NEWKEYS and finish installation
+    loop Two client-first rounds
+        C->>S: Protected request
+        S->>C: Protected reply
+    end
+```
+
+1. Pass the proposals, shares, signed reply and NEWKEYS returned by the
+   model between the two roles. Require matching exchange events and
+   independently reconstruct the transcript, hash and six outputs. The
+   key-only and combined interpretations share symbolic cookies, randomness
+   and ephemeral inputs within an epoch. Compare the full transcript,
+   secret, session identifier and output contexts, even when the event names
+   agree. The combined game must expose no record oracle before installation,
+   only the server pair after its installation, then both pairs.
+2. Reuse the pinned host and first hash for rekey. Feed the agreed secret
+   terms into the separate schedule, record and cutover games as samples.
+   Check both schedule events, all block contexts and the twelve cutover
+   events. Compare the order of the four NEWKEYS operations with the combined
+   game. This is a bounded connection across games. No probability bounds
+   are combined by the interpreter.
+3. Deliver two messages per direction per epoch, with the selected side of
+   each equal-length pair. Check exact headers, positions, body values,
+   directional key and IV contexts, successful returns and rejection of
+   duplicate writes and reads in the combined and standalone record games.
+   Compare the observed projections. Positions 0 and 1 count selected
+   channel messages. Independent checks use the actual SSH wire counters.
+4. For `BadSignature`, `BadRekeySignature` and `ChangedHost`, require
+   the client reply oracle to stop on precisely the signature or host
+   comparison before client acceptance or application access. A second
+   instance pinned to the replacement key must first accept the replacement
+   host's actual signed reply. The original client must reject that same
+   reply. For a signature refusal the Kotlin peer signs a zero-filled
+   hash of the correct length. Require a valid signature over that input
+   and an invalid signature over the actual hash. A decoding exception
+   would exercise a different path and fails the test. Kotlin independently
+   checks the disconnect reason and absence of installation. The remaining
+   five refusal cases are Kotlin-only checks.
+
+Each accepted trace has 36 milestones. An initial refusal has three and
+a rekey refusal has 21. Compare 63 ordinary traces (seven per profile)
+and 36 private-copy traces (four per profile) with every configuration,
+giving **297 ordered comparisons**. Model and Kotlin must also agree
+with the independent contract even if both omit the same action.
+
+The [gate tests](test_verification.py) exercise 10,761 invalid traces or
+trace sets. They remove and duplicate each milestone, swap each adjacent
+pair in each of the 120 traces and try each omission across all traces for
+the same scenario at once. These tests measure the sensitivity of the
 comparison itself. They add no protocol coverage.
 
 | Trace milestone | Observed client or test peer action |
 |---|---|
 | `endS`, `endC` | The peer computes its signed exchange and the client accepts the host after signature verification. |
-| `Schedule` | The client has staged protection when it enqueues NEWKEYS. The staging field must be empty while trust is pending and after activation or refusal. Separate byte checks inspect the factory arguments. |
+| `SendNewKeysD`, `ReceiveNewKeysD` | The peer sends NEWKEYS after its reply. The client's inbound protection changes after processing it. On rekey the peer's old-key counter must cover exactly the reply and NEWKEYS. |
+| `Schedule` | Protection is staged when the client enqueues NEWKEYS. The staging field must be empty while trust is pending and after activation or refusal. Separate byte checks inspect factory arguments. |
 | `SendNewKeys`, `ReceiveNewKeys` | The client writer completes NEWKEYS and the peer receives it before activating its new protection. |
-| `Active` | Both client installation events and the peer activation are observed, with strict sequence and session checks. |
-| `Sent.C`, `Delivered.C`, `Sent.D`, `Delivered.D` | Client write completion, peer receipt, peer send and client receipt, with matching payloads and packet counts. |
+| `InstalledS`, `InstalledC`, `Active` | The peer enables protection. Both client installation callbacks complete. The fixture checks activation, strict sequence counters and the session identifier. |
+| `Sent.C`, `Delivered.C`, `Sent.D`, `Delivered.D` | Client write completion, peer receipt, peer send and client receipt. Each delivery carries the observed payload choice and byte count. The fixture checks the full payload and packet counts locally. |
+| `Rejected.pin`, `Rejected.signature` | No accepted host or new installation for this epoch. Compare the failed predicate with the reason from the actual client disconnect. A different description fails the check. |
 
-The replay also inserts a blocking guard at each of 37 sites in temporary
-copies. These cover four calls in each of six hybrid models, three schedule
-sites, four record directions and operations, and six cutover events.
-Only a block at the intended oracle counts. Another 25 tests remove one
-event at a time while preserving the return and subsequent calls. They
-cover both roles in each of the six hybrid runs and every event site in
-the schedule, record and cutover models. Each omission must fail its
+The replay inserts a blocking guard at each of 103 sites in temporary
+copies. These cover 24 key-only sites, 60 combined sites, three schedule
+sites, four record sites and twelve cutover sites. Only a block at the
+intended oracle counts. Another 79 tests remove one event at a time while
+preserving the return and subsequent calls. Each omission must fail its
 specific event check. No extra proof judgments come from these tests.
-Successful calls demonstrate reachability under
-the replay semantics. They do not establish liveness, agreement for every
-input, or a computational theorem composing the stages.
+Successful calls demonstrate reachability under the replay semantics.
+They do not establish liveness or agreement for every input.
 
 ### Require complete verdicts and sensitive controls
 
@@ -361,50 +445,79 @@ and query encodings. It keeps symbolic bounds for review. An intermediate
 failed tactic can be followed by a valid proof. A bare success message,
 missing goal, duplicate conclusion or timeout fails the gate. The original
 legacy authentication and keys examples have respectively 14 and 3
-identifier or loop-parameter reuse warnings. The other verifier runs must
-produce no diagnostics.
+identifier or loop-parameter reuse warnings. The same warnings are expected
+in their control copies. The other verifier runs must produce no diagnostics.
 
-| Model control | Required result |
-|---|---|
-| `wrong-agreement` swaps the client's final transcript and hash in each of six hybrid runs | Lose injective client-to-server agreement. |
-| `wrong-initial` exchanges the reported A and B contexts or `wrong-session` uses the latest hash for rekey label A | Lose schedule context correspondence. |
-| `wrong-direction` and `wrong-client-direction` relabel one delivery each | Lose injective record delivery separately for each direction. |
-| `wrong-old` and `wrong-new` report a different delivered payload | Lose the respective old or new read correspondence. |
-| `wrong-cutover` swaps the hashes at switch receipt | Lose switch correspondence and the new-read obligation. |
-| `swapped-kexinit` reverses both KEXINIT inputs on **both** sides in each of six hybrid runs | All eight queries still pass in each run. Reject the transcript in replay and both transcript bindings. |
+| Mutated copies | Count | Required result |
+|---|---:|---|
+| Reverse two reported fields in one role of each upstream example | 10 | Lose injective agreement independently for each role. |
+| Swap the reported transcript and hash on the client or server in each key-only configuration | 12 | Lose injective agreement and reject the affected role's binding. |
+| Reverse the KEXINIT inputs on both sides of each key-only configuration | 6 | All eight queries still pass. Reject the transcript in replay and both transcript bindings. |
+| Substitute a delivered body in the combined game | 12 | Lose only that direction's delivery query, separately for each configuration. |
+| Swap each initial label pair or use the latest hash for one of A–F at rekey | 9 | Lose schedule context correspondence. |
+| Extend C or D using the other direction's block at either epoch | 4 | Lose schedule correspondence and the two affected extension secrecy goals. |
+| Relabel one delivery in the standalone record game | 2 | Lose injective record delivery separately for each direction. |
+| Change an old or new delivered body, or swap the switch hashes, in either direction | 6 | Lose the affected read, or both the switch and subsequent new-read obligations. |
 
-For each of the 19 model controls require the exact changed fragments,
-the designated replay divergence and only the listed losses. An unproved
-query shows sensitivity to the change. It does not
-establish a counterexample. The last control demonstrates a different
-failure. Both roles can agree on an encoding that violates the RFC. The
-verifier still proves their internal agreement, so an independent
-expectation of the correct field order is essential. Control runs never
-increase the 105 positive judgments.
+For all **61 controls**, check the entire mutated file against its parent
+and require exactly the designated verdicts. The 51 project controls must
+also change exactly the specified bindings and fail replay at the named
+observation. The ten historical controls exercise temporary copies outside
+the client comparison. An unproved query demonstrates sensitivity to the
+change. It does not establish a counterexample. Both roles can agree on an
+encoding that violates the RFC. The six two-sided KEXINIT controls preserve
+the proof and test the independent expectation of the correct field order.
+No control contributes to the 126 positive judgments.
 
-The [Kotlin controls](mutations.py) independently perturb transcript order,
-host identity, a direction label, expansion, session identifier retention,
-strict sequence reset, GCM counter and ChaCha sequence. Run the private
-classes unchanged first. Each change must then diverge at its designated
-observation. A compiler error, unrelated exception, missing trial or earlier
-mismatch fails the job.
+The [Kotlin controls](mutations.py) run against isolated copies that first
+pass the four success scenarios unchanged. In each profile, perturb the
+transcript, host identity, each A–F label, C and D expansion, send and
+receive resets, and the applicable cipher's sending and receiving nonce
+inputs. Run those 14 controls independently at each epoch, plus a rekey
+session identifier change. This gives **29 per profile and 261 total**.
+A rekey control leaves initial traffic unchanged. Cipher controls operate
+at the independent packet comparison so that the old-key reply stays
+intact. Require the exact first divergence. A compiler error, unrelated
+exception, missing trial or earlier mismatch fails the job.
 
 ### Review assumptions and probability bounds
 
 [reviewed.tsv](reviewed.tsv) records the selected library, expanded
-primitive and equivalence names, and declared parameters present in the
-probability expressions for each positive run. [review.py](review.py)
-also fingerprints the models including proof scripts, ignoring comments
-and whitespace runs, and the sorted final result lines including symbolic
-time definitions. This catches a changed coefficient or dropped dependency
-even when the query still passes. Equivalent changes may require review too.
+primitives and equivalences, declared parameters and probabilities and
+the terms used in each run's bounds. Declarations and actual dependencies
+can differ. For example, the ODH game declares `Pkemcca` but its bound uses
+`pPRF_ODH`. [reviewed-bounds.tsv](reviewed-bounds.tsv) maps **126 queries to
+60 rows**. Only identical expressions in the same run share a row. Names
+identify a secret, the first event of an implication or the joint
+`diff_bit` challenge. The [query inventory](queries.tsv) fixes the entire
+statement. `no probability term` means the final result had no such suffix.
 
-On a discrepancy inspect the diff and `sshlib/build/cryptoverif/observed.tsv`.
-Compare the affected `proofs/<case>/model.ocv` and final `RESULT` lines in
-`proof.log` with the passing revision. Explain any changed assumption,
-revealed variable, coefficient, missing term or session bound before
-updating the affected rows. Keep the expected inventory independent of
-the current run. The job never rewrites the checked-in baseline.
+| What to check | Symbols in the model or result |
+|---|---|
+| Sessions, reads, writes and rekey calls | `N`, `NC`, `NS`, `NReadC/D`, `NSendC/D`, `R` |
+| Signature and transcript assumptions | `Psign`, `colH`, cookie space and the explicit collision and weak-key terms |
+| Hybrid assumption chosen for each game | `pPRF_ODH` or `Pkemcca` and `Pprf`, followed by the joint `Pprf2` |
+| Standalone key schedule | `Pkdf`, output space and the lengths of the seed and extension terms |
+| Protected records | `Pintegrity` for the applicable directions and `Pprivacy` for the challenge. Check both call budgets and message lengths. |
+| Symbolic running time | `time_*` definitions in the final verifier results. These represent proof terms, independent of elapsed CI time. |
+
+[review.py](review.py) also fingerprints each expanded model including its
+proof script, ignoring comments and whitespace runs. It fingerprints the
+sorted final results including symbolic time definitions and requires
+each time symbol to have one definition. This catches a changed coefficient,
+budget, time expression or dependency even when the query still passes.
+The tests independently require signature, hash, joint PRF, the selected
+hybrid assumptions and directional AEAD terms in the combined bounds.
+Equivalent changes can require review too. No part of the gate estimates
+a numerical advantage or automatically orders two symbolic expressions.
+
+When a baseline differs, inspect `sshlib/build/cryptoverif/review.diff`,
+`observed.tsv` and `observed-bounds.tsv`, also preserved in CI as
+`cryptoverif-review`. Compare the affected `proofs/<case>/model.ocv` and
+final `RESULT` lines in `proof.log` with the passing revision. Explain any
+change in assumptions, revealed variables, coefficients, time definitions
+or budgets before updating the affected rows. Keep the expectations
+independent of the run. The gate never rewrites the checked-in files.
 
 The report rechecks all original verifier logs and model digests. It also
 reconstructs each JVM request from the profile and scenario inventories.
@@ -431,13 +544,13 @@ fingerprint. Rerun the complete job after changing these inputs.
   A finished proof says nothing about a blocked callback or a lost reply.
 * A verifier update requires a reviewed release and SHA-512 pin in
   [proofs.py](proofs.py). Recheck the license and upstream examples,
-  rebase the patch against the normalized template, inspect the expanded
+  rebase the patches against the normalized template, inspect the expanded
   roles and rerun the full gate. The archive pin is independent of mise
   and Renovate's TLC updates.
-* Future work includes proving the composition from live key exchange
-  through key installation to application data, arbitrary repeated
-  bidirectional switches, profile changes, counter limits, and a general
-  implementation correspondence theorem. The current model excludes
+* Future work includes carrying the actual first hash and installed keys
+  through repeated bidirectional rekeys in the same computational game,
+  profile changes, counter limits and a general implementation
+  correspondence theorem. The current model excludes
   algorithm negotiation across competing offers, certificate policy,
   other key exchanges and ciphers, SSH user authentication, traffic
   analysis, timing, side channels and provider implementation correctness.

@@ -19,11 +19,15 @@ a client. Peer behavior, transport outcomes and verification results are inputs.
 
 The [CryptoVerif proof strategy](../../cryptoverif/PROOF_STRATEGY.md)
 covers the computational assumptions behind selected inputs to these
-state machines. Its independent checks cover the RFC 10042 exchange,
-directional key derivation, rekey and AEAD records. Bounded executions of
-the parsed games check that the selected events can occur and match their
-order in the Kotlin tests. A change at their boundary needs both
-verification jobs. Keep the denominators separate.
+state machines. Its combined games connect the RFC 10042 exchange and
+installation to AEAD traffic in both directions within a qualified epoch.
+Separate proofs cover directional key derivation and one switch in each
+direction. Bounded executions compare successful and rejected model traces
+with Kotlin across the initial exchange and one rekey. Check the
+[assumptions](../../cryptoverif/reviewed.tsv) and [symbolic probability
+bounds](../../cryptoverif/reviewed-bounds.tsv) when reviewing changes.
+Changes at this boundary need both verification jobs. Keep the
+denominators separate.
 A computational judgment, a finite TLC property and a successful Kotlin
 execution answer different questions.
 
