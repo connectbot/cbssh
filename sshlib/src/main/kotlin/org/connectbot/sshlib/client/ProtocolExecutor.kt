@@ -50,7 +50,12 @@ internal class ProtocolExecutor(scope: CoroutineScope, dispatcher: CoroutineDisp
             }
         }
     }
-    private val commands = Channel<Operation<*>>(64)
+
+    // Prompt cancellation can interrupt a receive after a command has left
+    // the buffer but before the worker can complete it or put it in waiting.
+    private val commands = Channel<Operation<*>>(64, onUndeliveredElement = { command ->
+        command.result.completeExceptionally(closed ?: TransportException("Connection closed"))
+    })
     private val waiting = ArrayDeque<Operation<*>>()
 
     @Volatile private var closed: Throwable? = null
@@ -104,7 +109,10 @@ internal class ProtocolExecutor(scope: CoroutineScope, dispatcher: CoroutineDisp
 
     fun cancel() {
         closed = TransportException("Connection closed")
+        // Preserve the close cause for senders. Cancel buffered work here too:
+        // a worker cancelled before it starts never reaches its finally block.
         commands.close(closed)
+        commands.cancel()
         worker.cancel()
     }
 }
