@@ -59,6 +59,8 @@ jobs:
             task: checkSshStateMachineHostilePeerTla
           - group: Protocol models
             task: checkTlaModels
+          - group: Bounded schedules and mutations
+            task: checkTlaCorrespondence
           - group: Kotlin correspondence
             task: checkTlaKotlin
     needs: vendored-sources
@@ -128,6 +130,11 @@ jobs:
           path: |
             sshlib/build/tla/**/result.log
             sshlib/build/tla/Implementation/*.steps
+            sshlib/build/tla/Correspondence/*.differences
+            sshlib/build/tla/Correspondence/*.inputs
+            sshlib/build/tla/Correspondence/*.observations
+            sshlib/build/tla/Correspondence/*.observations.transitions
+            sshlib/build/tla/Correspondence/proposed-inventory.tsv
             sshlib/build/tla/ChannelFlow/*.steps
             sshlib/build/tla/Contracts/*/trace.json
             sshlib/build/tla/System/*.steps

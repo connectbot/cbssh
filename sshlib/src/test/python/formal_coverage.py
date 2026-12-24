@@ -9,13 +9,15 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
+from correspondence_coverage import INVENTORY_WIDTH, coverage_lines, evaluate_plus
+
 SOURCE = Path("src/test/resources/tla")
 BUILD = Path("build/tla")
 TEST_RESULTS = Path("build/test-results")
 EVIDENCE = BUILD / "evidence"
 REPORT = BUILD / "coverage"
 PROFILES = ("Reference", "Comparisons", "Mutations", "Traces", "Implementation",
-            "Progress", "Counterexamples", "System", "ChannelFlow", "Contracts")
+            "Progress", "Counterexamples", "System", "ChannelFlow", "Contracts", "Correspondence")
 CONFIGS = ("SshClientStateMachine", "SshClientStateMachineHostilePeer",
            "SshClientStateMachineOnPath", "SftpClientStateMachine", "SshTerrapinStrict",
            "SshClientStateMachineUnsafeProof", "SshTerrapinNonStrict")
@@ -163,6 +165,12 @@ def main():
     requirements = read_rows((SOURCE / "requirements.tsv").read_text(), 8)
     controls = read_rows((SOURCE / "controls.tsv").read_text(), 3)
     rows, errors = evaluate(requirements, controls, cases, tests)
+    inventory = read_rows((SOURCE / "correspondence.tsv").read_text(), INVENTORY_WIDTH)
+    links = read_rows((SOURCE / "correspondence-requirements.tsv").read_text(), 3)
+    mutations = read_rows((SOURCE / "correspondence-mutations.tsv").read_text(), 5)
+    transitions = read_rows((SOURCE / "kotlin-transitions.tsv").read_text(), 2)
+    plus, correspondence_errors = evaluate_plus(rows, cases, inventory, links, mutations, controls, transitions)
+    errors.extend(correspondence_errors)
     for test in ("SshStateMachineFormalModelTest.checked in TLA model matches KStateMachine declaration",
                  "SftpStateMachineTest.generated TLA file matches rendered model"):
         if test not in tests:
@@ -173,7 +181,10 @@ def main():
     if base and base != "0" * 40:
         changes = (SOURCE / "coverage-changes.tsv").read_text().splitlines()
         explanations = dict(line.split("\t", 1) for line in changes if line and not line.startswith("#"))
-        for name, current, width in (("requirements.tsv", requirements, 8), ("controls.tsv", controls, 3)):
+        for name, current, width in (
+                ("requirements.tsv", requirements, 8), ("controls.tsv", controls, 3),
+                ("correspondence.tsv", inventory, INVENTORY_WIDTH), ("correspondence-requirements.tsv", links, 3),
+                ("correspondence-mutations.tsv", mutations, 5), ("kotlin-transitions.tsv", transitions, 2)):
             old = base_text(base, name)
             if old is not None:
                 compared.append(name)
@@ -182,8 +193,25 @@ def main():
     covered = sum(row["level"] == 4 for row in rows.values())
     observed = control_map(cases)
     detected = sum(observed.get(k) == v for k, v in controls.items())
-    summary = (f"{covered}/{len(rows)} critical requirements at L4. "
-               f"{detected}/{len(controls)} curated control runs detected.")
+    snapshots = {k: v for k, v in controls.items() if k.startswith("Implementation/")}
+    kotlin_count = len(snapshots) + plus["mutations"]
+    kotlin_detected = sum(observed.get(k) == v for k, v in snapshots.items()) + plus["detected"]
+    want, got = plus["declared"], plus["covered"]
+
+    def metric(name):
+        return f"{got.get(name, 0)}/{want.get(name, 0)}"
+
+    summary = (f"{covered}/{len(rows)} critical requirements at L4, {plus['l4plus']}/{len(rows)} at L4+. "
+               f"{detected}/{len(controls)} curated control runs detected, including "
+               f"{kotlin_detected}/{kotlin_count} Kotlin implementation mutations. "
+               f"{metric('schedules')} bounded programs including {metric('continuation_schedules')} "
+               f"coroutine schedules and {metric('choices')} runnable choices, "
+               f"{metric('menu_edges')} machine command cases, "
+               f"{metric('transitions')} transitions and {metric('effects')} observable effects matched. "
+               f"{metric('silent')} silent steps checked. "
+               f"{metric('kotlin_transitions')} Kotlin transitions fired and {metric('starts')} initial states matched. "
+               + ("Incomplete divergence data." if plus["divergences"] is None else
+                  f"{plus['divergences']} Kotlin–TLA+ divergences on unmodified replays."))
     if not base or base == "0" * 40:
         comparison = "No comparison revision supplied."
     elif not compared:
@@ -191,16 +219,19 @@ def main():
     else:
         comparison = f"Compared {', '.join(compared)} with {base[:12]}. {len(unexplained)} unexplained changes."
     report = ["## Formal verification coverage", "", summary, "", comparison, "",
-              "Bounded client contracts and selected Kotlin executions. See PROOF_STRATEGY.md for scope.",
-              "", "| ID | Requirement | Evidence |", "|---|---|---|"]
+              "Bounded client contracts and Kotlin executions. See PROOF_STRATEGY.md for scope.",
+              "", *coverage_lines(plus), "", "### Critical requirements", "",
+              "| ID | Requirement | Evidence | Replay families |", "|---|---|---|---|"]
     for key, row in rows.items():
-        report.append(f"| {key} | {row['requirement']} | L{row['level']} |")
+        grade_label = "L4+" if row["l4plus"] else f"L{row['level']}"
+        report.append(f"| {key} | {row['requirement']} | {grade_label} | {', '.join(row['families'])} |")
     report.extend(["", *["- " + error for error in errors]])
     REPORT.mkdir(parents=True, exist_ok=True)
     (REPORT / "coverage.md").write_text("\n".join(report) + "\n")
     (REPORT / "coverage.json").write_text(json.dumps(
-        dict(summary=summary, requirements=rows, cases=cases, errors=errors, base=base,
-             totals=dict(requirements=len(rows), l4=covered, controls=len(controls), detected=detected,
+        dict(summary=summary, requirements=rows, cases=cases, errors=errors, base=base, correspondence=plus,
+             totals=dict(requirements=len(rows), l4=covered, l4plus=plus['l4plus'], controls=len(controls), detected=detected,
+                         implementation_mutations=kotlin_count, implementation_detected=kotlin_detected,
                          cases=Counter(case["kind"] for case in cases.values())),
              compared=compared, unexplained=unexplained if compared else None), indent=2) + "\n")
     print(summary, flush=True)

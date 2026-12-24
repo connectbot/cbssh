@@ -1,1 +1,7 @@
 # Change digest and rationale for reviewed edits or retirements, separated by a tab.
+ebdf24a2e763c893a87a255ac7aba005ffecf62fce5ef1b758183ec554ba09d2	AUTH-02 Require the exchange owner to retain its slot against competing strategies, including disconnect.
+0d7ecdc12314f44a398a6d1ffc1765497a07cb30318e857d8f94b37b9238e29b	AUTH-04 Exercise delayed keyboard responses and overlapping requests during a challenge.
+6fe4552ecbb590a7d30308f85565eed08a1b3661370156062b2a056b3e4205c5	REQ-05 Require shutdown to settle commands before worker startup and after handoff to a suspended receiver.
+e8f81fb635bc8308cdce4282dd6a42651f4af6cfdaeed4f81c643dbb2fbde63a	FWD-01 Require stale cleanup to preserve the replacement channel when both recipient numbers are reused.
+f082ebb753225de9bbe06fed57df9c5813da4ac9655e33bef879420641cf96d5	SFTP-02 Check request rejection at the real dispatcher before initialization and after disconnect.
+90414af24fc9018f65044c7592e8578b0225ff3ff5a5d65593c662a75cc5b36e	SFTP-05 Require a wrong-kind response to leave a sibling of the requested kind untouched.
