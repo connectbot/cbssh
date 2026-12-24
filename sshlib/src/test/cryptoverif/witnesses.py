@@ -5,6 +5,7 @@ import sys
 
 from proofs import BUILD, SOURCE
 from mutations import CHANGES, sources
+from review import inputs_digest
 
 # Reuse the isolated compiler used by TLA+ correspondence.
 sys.path.insert(0, str(SOURCE.parent / "python"))
@@ -53,19 +54,29 @@ def profiles():
     return result
 
 
-def compare(path, required):
+def compare(path, required, trace_ids=None):
+    trace_ids = trace_ids or {}
     actual = {}
+    traces = {}
     for row in path.read_text().splitlines():
-        name, checks = row.split("\t")
+        name, checks, *extra = row.split("\t")
         if name in actual:
             raise ValueError(f"Duplicate crypto witness {name}")
+        if name in trace_ids:
+            trace, = extra
+            profile = trace_ids[name]
+            if not trace or profile in traces:
+                raise ValueError(f"Empty or duplicate crypto trace for {profile}")
+            traces[profile] = trace.split(",")
+        elif extra:
+            raise ValueError(f"Unexpected crypto trace for {name}")
         actual[name] = checks.split(",")
     if set(actual) != set(required):
         raise ValueError(f"Unexpected or missing crypto witnesses {set(actual) ^ set(required)}")
     for name, want in required.items():
         if actual[name] != want:
             raise ValueError(f"{name} expected {want}, observed {actual[name]}")
-    return actual
+    return actual, traces
 
 
 def replay(java, runtime, name, trials, *, capture=False):
@@ -73,11 +84,14 @@ def replay(java, runtime, name, trials, *, capture=False):
     inputs, output = BUILD / f"{name}.inputs", BUILD / f"{name}.observations"
     output.unlink(missing_ok=True)
     required = {}
+    trace_ids = {}
     with inputs.open("w") as stream:
         for identifier, suite, scenario, fault, wanted in trials:
             if identifier in required:
                 raise ValueError(f"Duplicate crypto trial {identifier}")
             required[identifier] = wanted
+            if scenario == "Accept" and fault == "-":
+                trace_ids[identifier] = suite
             print(identifier, scenario, fault, *suites[suite], file=stream, sep="\t")
     with (BUILD / f"{name}.log").open("w") as log:
         args = [java, "-Xmx1g", "-cp", runtime, MAIN, inputs, output]
@@ -86,7 +100,7 @@ def replay(java, runtime, name, trials, *, capture=False):
         proc = subprocess.run(args, stdout=log, timeout=180)
         if proc.returncode:
             raise RuntimeError(f"{name} witness JVM exited with {proc.returncode}")
-    return compare(output, required)
+    return compare(output, required, trace_ids)
 
 
 def run(java, compiler, runtime, main_classes):
@@ -95,19 +109,21 @@ def run(java, compiler, runtime, main_classes):
     result.unlink(missing_ok=True)
     (BUILD / "coverage.md").unlink(missing_ok=True)
     (BUILD / "bindings.json").unlink(missing_ok=True)
+    inputs = inputs_digest()
     trials = [(suite + "/" + scenario, suite, scenario, "-", expected(scenario))
               for suite in profiles() for scenario in SCENARIOS]
-    baseline = replay(java, runtime, "client", trials)
+    baseline, traces = replay(java, runtime, "client", trials)
     print(f"Matched {sum(map(len, baseline.values()))} client observations in {len(baseline)} trials", flush=True)
     private = compile_sources(BUILD / "private", java, compiler, runtime, main_classes, sources())
     # Require the same private classes to pass without each selected fault.
     clean = [(suite, suite, "Accept", "-", expected("Accept", capture=True)) for suite in profiles()]
-    captured = replay(java, private, "clean", clean, capture=True)
+    captured, capture_traces = replay(java, private, "clean", clean, capture=True)
     print(f"Matched {len(captured) * 2 * len(BYTE_CHECKS.split())} private byte comparisons", flush=True)
     faults = [(m.name, m.profile, "Accept", m.name, ["Divergence=" + m.divergence]) for m in CHANGES]
-    detected = replay(java, private, "mutants", faults)
+    detected, _ = replay(java, private, "mutants", faults)
     print(f"Detected {len(detected)} implementation controls at their required observations", flush=True)
-    result.write_text(json.dumps({"trials": baseline, "captures": captured, "controls": detected}, indent=2) + "\n")
+    result.write_text(json.dumps({"inputs_sha256": inputs, "trials": baseline, "captures": captured, "controls": detected,
+                                  "traces": traces, "capture_traces": capture_traces}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

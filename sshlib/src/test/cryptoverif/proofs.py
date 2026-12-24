@@ -1,7 +1,7 @@
 """Reproduce upstream SSH results and verify the cbssh models with CryptoVerif."""
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -12,6 +12,9 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+
+from replay import VARIANTS, verify_games
+from review import check_review, inputs_digest
 
 SOURCE = Path(__file__).resolve().parent
 BUILD = SOURCE.parents[2] / "build" / "cryptoverif"
@@ -97,36 +100,75 @@ class Control:
     edits: tuple[tuple[str, str], ...]
     conclusions: tuple[str, ...]
     changed_terms: tuple[str, ...]
+    divergence: str
+
+    def model(self, root, name, parent):
+        source = parent.model.read_text()
+        for before, after in self.edits:
+            if source.count(before) != 1:
+                raise ValueError(f"Stale model control {name} at {before}")
+            source = source.replace(before, after)
+        path = root / f"{name}.ocv"
+        path.write_text(source)
+        return replace(parent, name=name, model=path)
 
 
 CONTROLS = {
     "wrong-agreement": Control(
         "initial-kem",
         (("event endC((sidC, HC),", "event endC((HC, sidC),"),),
-        ("inj-event(endC(",), ("accept",),
+        ("inj-event(endC(",), ("accept",), "agreement",
+    ),
+    "wrong-initial": Control(
+        "key-schedule",
+        (("event Schedule(i, sessionId, sessionId, initialAInput, initialBInput,",
+          "event Schedule(i, sessionId, sessionId, initialBInput, initialAInput,"),),
+        ("event(Schedule(",), ("initial-schedule",), "Install",
     ),
     "wrong-session": Control(
         "key-schedule",
         (("newAInput <- seed(current, A, sessionId);", "newAInput <- seed(current, A, current);"),),
-        ("event(Schedule(",), ("newA",),
+        ("event(Schedule(",), ("newA",), "Rekey",
     ),
     "wrong-direction": Control(
         "records",
         (("event Delivered(i, C, mC, bC, pC);", "event Delivered(i, D, mC, bC, pC);"),),
-        ("inj-event(Delivered(",), ("server-open",),
+        ("inj-event(Delivered(",), ("server-open",), "delivery.C",
+    ),
+    "wrong-client-direction": Control(
+        "records",
+        (("event Delivered(i, D, mD, bD, pD);", "event Delivered(i, C, mD, bD, pD);"),),
+        ("inj-event(Delivered(",), ("client-open",), "delivery.D",
+    ),
+    "wrong-old": Control(
+        "cutover",
+        (("event ReadOld(i,b0,m0);", "event ReadOld(i,b0,newKeys);"),),
+        ("inj-event(ReadOld(",), ("read-old",), "Old",
     ),
     "wrong-cutover": Control(
         "cutover",
         (("event SwitchRead(i, firstH, currentH);", "event SwitchRead(i, currentH, firstH);"),),
-        ("inj-event(ReadNew(", "inj-event(SwitchRead("), ("receive-switch",),
+        ("inj-event(ReadNew(", "inj-event(SwitchRead("), ("receive-switch",), "switch",
+    ),
+    "wrong-new": Control(
+        "cutover",
+        (("event ReadNew(i, firstH, currentH, b1, m1);", "event ReadNew(i, firstH, currentH, b1, newKeys);"),),
+        ("inj-event(ReadNew(",), ("read-new",), "New",
     ),
     "swapped-kexinit": Control(
         "initial-kem",
         (("exchange_prefix(idCC, idSC, initCC, initSC,", "exchange_prefix(idCC, idSC, initSC, initCC,"),
          ("exchange_prefix(idCS, idSS, initCS, initSS,", "exchange_prefix(idCS, idSS, initSS, initCS,")),
-        (), ("client-transcript", "server-transcript"),
+        (), ("client-transcript", "server-transcript"), "transcript",
     ),
 }
+
+for stage in ("initial", "rekey"):
+    for variant in VARIANTS:
+        for name in ("wrong-agreement", "swapped-kexinit"):
+            parent = f"{stage}-{variant}"
+            if parent != CONTROLS[name].parent:
+                CONTROLS[f"{name}-{parent}"] = replace(CONTROLS[name], parent=parent)
 
 
 def inventory():
@@ -168,6 +210,22 @@ def check_verdict(group, required, output, diagnostics, unproved=()):
     return warnings
 
 
+def read_verdict(work, group, required, unproved):
+    output = (work / "proof.log").read_text()
+    diagnostics = (work / "diagnostics.log").read_text()
+    warnings = check_verdict(group, required, output, diagnostics, unproved)
+    return warnings, [line for line in output.splitlines() if line.startswith("RESULT ")]
+
+
+def verify_run(build, row, required):
+    work = build / "proofs" / row["name"]
+    if hashlib.sha256((work / "model.ocv").read_bytes()).hexdigest() != row["model_sha256"]:
+        raise ValueError(f"Model digest changed for {row['name']}")
+    actual = read_verdict(work, row["goals"], required, row["unproved"])
+    if actual != (row["warnings"], row["results"]):
+        raise ValueError(f"Inconsistent verifier evidence for {row['name']}")
+
+
 def prove(root, case, required):
     started = time.monotonic()
     work = BUILD / "proofs" / case.name
@@ -176,33 +234,31 @@ def prove(root, case, required):
     control = CONTROLS.get(case.name)
     unproved = []
     if control:
-        source = case.model.read_text()
-        for before, after in control.edits:
-            if source.count(before) != 1:
-                raise ValueError(f"Stale model control {case.name} at {before}")
-            source = source.replace(before, after)
-        model.write_text(source)
         for text in control.conclusions:
             goal, = (line for line in required if text in line)
             unproved.append(goal)
-    else:
-        shutil.copyfile(case.model, model)
+    shutil.copyfile(case.model, model)
+    model_sha = hashlib.sha256(model.read_bytes()).hexdigest()
     flags = ["-lib", "pq"] if case.library == "pq" else []
     log = work / "proof.log"
     err = work / "diagnostics.log"
     with log.open("w") as out, err.open("w") as diagnostics:
         subprocess.run(["./cryptoverif", "-o", work, *flags, model],
                        cwd=root, stdout=out, stderr=diagnostics, check=True, timeout=240)
-    output = log.read_text()
-    warnings = check_verdict(case.goals, required, output, err.read_text(), unproved)
+    if hashlib.sha256(model.read_bytes()).hexdigest() != model_sha:
+        raise ValueError(f"Model changed during verification of {case.name}")
+    try:
+        warnings, results = read_verdict(work, case.goals, required, unproved)
+    except ValueError as e:
+        raise ValueError(f"{case.name}: {e}") from e
     seconds = round(time.monotonic() - started, 2)
     action = "matched expected verdicts" if control else f"proved {len(required)} queries"
     print(f"{case.name} {action} in {seconds}s", flush=True)
     return {
         "name": case.name, "library": case.library, "seconds": seconds,
-        "model_sha256": hashlib.sha256(model.read_bytes()).hexdigest(),
+        "model_sha256": model_sha,
         "goals": case.goals, "proved": sorted(required - set(unproved)), "warnings": warnings,
-        "unproved": unproved, "results": [line for line in output.splitlines() if line.startswith("RESULT ")],
+        "unproved": unproved, "results": results,
     }
 
 
@@ -216,6 +272,8 @@ def run():
     result.unlink(missing_ok=True)
     (BUILD / "coverage.md").unlink(missing_ok=True)
     (BUILD / "bindings.json").unlink(missing_ok=True)
+    (BUILD / "observed.tsv").unlink(missing_ok=True)
+    inputs = inputs_digest()
     logs = BUILD / "proofs"
     if logs.exists():
         shutil.rmtree(logs)
@@ -228,12 +286,17 @@ def run():
             raise ValueError("The proof plan and required query sets disagree")
         by_name = {case.name: case for case in plan}
         for name, control in CONTROLS.items():
-            parent = by_name[control.parent]
-            plan.append(Case(name, parent.model, parent.goals, parent.library))
+            plan.append(control.model(root, name, by_name[control.parent]))
+        project = {case.name: case for case in plan if not case.name.startswith("upstream-")}
+        replay = verify_games(root, project, CONTROLS)
         with ThreadPoolExecutor(max_workers=2) as pool:
             rows = list(pool.map(lambda case: prove(root, case, goals[case.goals]), plan))
-    result.write_text(json.dumps({"version": VERSION, "source": URL, "sha512": SHA512,
-                                  "proofs": [row for row in rows if row["name"] not in CONTROLS],
+    positive = [row for row in rows if row["name"] not in CONTROLS]
+    if replay["models"] != {r["name"]: r["model_sha256"] for r in rows if r["name"] in project}:
+        raise ValueError("The models executed during replay differ from the proof inputs")
+    check_review(BUILD, positive)
+    result.write_text(json.dumps({"version": VERSION, "source": URL, "sha512": SHA512, "replay": replay,
+                                  "proofs": positive, "inputs_sha256": inputs,
                                   "controls": [row for row in rows if row["name"] in CONTROLS]}, indent=2) + "\n")
     return rows
 

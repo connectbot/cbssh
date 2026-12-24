@@ -4,6 +4,7 @@ import hashlib
 import re
 
 from proofs import BUILD, CONTROLS, SOURCE
+from review import uncomment
 from witnesses import BYTE_CHECKS, profiles
 
 EPOCHS = ("initial", "rekey")
@@ -45,10 +46,7 @@ def matches_once(body, term):
 
 def process(model, group):
     # Ignore comments (including nested comments), queries and proof scripts.
-    while "(*" in model:
-        model, removed = re.subn(r"\(\*(?:(?!\(\*|\*\)).)*\*\)", " ", model, flags=re.S)
-        if not removed:
-            raise ValueError("Unbalanced model comments")
+    model = uncomment(model)
     start = r"^letfun\s+combine\b" if group == "hybrid" else r"^process\b"
     match, = re.finditer(start, model, flags=re.M)
     return tokens(model[match.start():])

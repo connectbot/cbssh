@@ -20,6 +20,9 @@ ConnectBot contributors adapted the SSH example on 2026-12-24 for the RFC
 session identifier. The patch and resulting example retain the upstream
 [CeCILL-B 1.0 license](LICENSE). The verifier and upstream examples are
 downloaded only for verification and stay out of the published client.
+The [test reader](../../sshlib/src/test/cryptoverif/read_game.ml) links
+against the temporary verifier build to inspect its typed initial games.
+The build discards the reader executable along with the verifier.
 
 The license limits the licensors' liability and warranties. Articles 8 and
 9 describe those limits and the risks associated with using this software.

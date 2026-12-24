@@ -59,8 +59,10 @@ object CryptoVerifInputs {
     }
 }
 
-private class Decision :
-    HostKeyVerifier,
+private class Decision(
+    private val observations: Observations,
+    private val staged: () -> Boolean,
+) : HostKeyVerifier,
     SshProtocolTraceSink {
     var release = CompletableDeferred<Boolean>()
     var offered: PublicKey? = null
@@ -68,11 +70,14 @@ private class Decision :
     var outbound = 0
     var newKeys = 0
     private var next = 0
+    private var sent = 0
 
     override suspend fun verify(key: PublicKey): Boolean {
         check(offered == null)
         offered = key
-        return release.await()
+        val accepted = release.await()
+        if (accepted) observations.event("endC")
+        return accepted
     }
 
     override fun nextId() = ++next
@@ -80,13 +85,28 @@ private class Decision :
 
     override fun record(kind: String, id: Int, value: Int) {
         when (kind) {
-            "Enqueued" -> if (value == SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt()) newKeys++
+            "Enqueued" -> if (value == SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt()) {
+                check(staged()) { "NEWKEYS queued without staged protection" }
+                observations.event("Schedule")
+                newKeys++
+            }
+
+            "Written" -> when (value) {
+                SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt() -> {
+                    observations.event("SendNewKeys")
+                    sent = 0
+                }
+
+                SshEnums.MessageType.SSH_MSG_CHANNEL_DATA.id().toInt() -> observations.event("Sent.C.${sent++}")
+            }
+
             "InboundKeys" -> inbound++
+
             "OutboundKeys" -> outbound++
         }
     }
 
-    fun installed(count: Int) = newKeys == count && inbound == count && outbound == count
+    fun installed(count: Int) = !staged() && newKeys == count && inbound == count && outbound == count
 }
 
 /** Exercise the real client, with only the test server and the trust callback under test control. */
@@ -97,8 +117,8 @@ private class ExchangeTrial(
     private val capture: Boolean,
 ) {
     val observations = Observations()
-    private val decision = Decision()
     private lateinit var connection: SshConnection
+    private val decision = Decision(observations) { connection.field("pendingProtection") != null }
     private lateinit var server: FakeSshServer
     private var exchange: FakeSshServer.Exchange? = null
     private var protection: CryptoVerifEpoch? = null
@@ -107,6 +127,8 @@ private class ExchangeTrial(
 
     private fun install(io: PacketIO) {
         val keys = checkNotNull(protection)
+        // The peer calls this only after reading the client's NEWKEYS.
+        observations.event("ReceiveNewKeys")
         // PacketIO's first argument is always its sending direction.
         io.enableAead(keys.toClient, keys.fromClient)
         installed++
@@ -116,7 +138,10 @@ private class ExchangeTrial(
         server.kexAlgorithms = profile.kex
         server.encryptionAlgorithm = profile.cipher
         server.strictExchange = true
-        server.observeExchange = { exchange = it }
+        server.observeExchange = {
+            exchange = it
+            observations.event("endS")
+        }
         if (capture) server.observeHybridSecrets = { pq, classical -> combined = pq + classical }
         server.installAead = ::install
         server.corruptKexSignature = scenario == "BadSignature"
@@ -144,9 +169,14 @@ private class ExchangeTrial(
             val outgoing = "$epoch request $index".encodeToByteArray()
             val incoming = "$epoch reply $index".encodeToByteArray()
             session.write(outgoing)
-            expect("clientData$index", outgoing.contentEquals(server.awaitChannelData().data().data()) && keys.fromClient.count > sent + index)
+            val receivedByPeer = server.awaitChannelData().data().data()
+            expect("clientData$index", outgoing.contentEquals(receivedByPeer) && keys.fromClient.count == sent + index + 1)
+            event("Delivered.C.$index")
             server.sendChannelData(session.localChannelNumber, incoming)
-            expect("serverData$index", incoming.contentEquals(session.read()) && keys.toClient.count > received + index)
+            check(keys.toClient.count == received + index + 1)
+            event("Sent.D.$index")
+            expect("serverData$index", incoming.contentEquals(session.read()) && keys.toClient.count == received + index + 1)
+            event("Delivered.D.$index")
         }
     }
 
@@ -170,6 +200,7 @@ private class ExchangeTrial(
         expect("sequence", io.counter("send") == keys.fromClient.count && io.counter("receive") == keys.toClient.count)
         expect("sessionId", keys.sessionId.contentEquals(connection.field("sessionId") as? ByteArray))
         expect("retired", connection.field("sharedSecret") == null && connection.field("exchangeHash") == null)
+        event("Active")
     }
 
     private suspend fun refused(prior: Int) = with(observations) {
@@ -308,7 +339,12 @@ internal object CryptoVerifWitness {
                 } catch (failure: Throwable) {
                     throw AssertionError("Incomplete crypto observation $id $scenario", failure)
                 }
-                sink.appendLine("$id\t$result")
+                val trace = if (scenario == "Accept" && fault == "-") {
+                    "\t" + trial.observations.trace.joinToString(",")
+                } else {
+                    ""
+                }
+                sink.appendLine("$id\t$result$trace")
             }
         }
     }

@@ -45,7 +45,12 @@ internal class Divergence(val observation: String) : AssertionError(observation)
 
 internal class Observations {
     val passed = linkedSetOf<String>()
+    val trace = mutableListOf<String>()
     var epoch = "initial"
+
+    fun event(name: String) {
+        trace.add("$epoch.$name")
+    }
 
     fun expect(name: String, holds: Boolean) {
         val id = "$epoch.$name"
