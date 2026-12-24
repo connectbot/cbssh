@@ -111,7 +111,7 @@ internal class AgentChannel(
             requestWorker.cancel()
             windowAvailable.close()
             if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
-                connection.notifyChannelClosed(localChannelNumber)
+                connection.notifyChannelClosed(localChannelNumber, this@AgentChannel)
             }
         }
     }
@@ -122,7 +122,7 @@ internal class AgentChannel(
             requestWorker.cancel()
             windowAvailable.close()
             if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
-                connection.notifyChannelClosed(localChannelNumber)
+                connection.notifyChannelClosed(localChannelNumber, this@AgentChannel)
             }
         }
     }

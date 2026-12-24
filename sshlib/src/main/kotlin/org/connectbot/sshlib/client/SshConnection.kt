@@ -2153,7 +2153,7 @@ class SshConnection(
                             maximumPacketSize = 32 * 1024,
                         )
                     } catch (failure: Throwable) {
-                        channelRegistry.unregister(localChannelNumber)
+                        channelRegistry.unregister(localChannelNumber, agentChannel)
                         agentChannel.onDisconnected()
                         throw failure
                     }
@@ -2660,7 +2660,7 @@ class SshConnection(
     }
 
     internal fun unregisterForwardingChannel(channel: ForwardingChannel) {
-        channelRegistry.unregister(channel.localChannelNumber)
+        channelRegistry.unregister(channel.localChannelNumber, channel)
     }
 
     internal suspend fun sendChannelOpenConfirmationPublic(
@@ -3262,13 +3262,9 @@ class SshConnection(
         )
     }
 
-    internal suspend fun notifyChannelClosed(localChannelNumber: Int) {
-        val entry = channelRegistry.findByLocalRecipient(localChannelNumber)
+    internal suspend fun notifyChannelClosed(localChannelNumber: Int, channel: Any) {
+        val entry = channelRegistry.unregister(localChannelNumber, channel) ?: return
         val wasSession = entry is SshChannelRegistry.Entry.Established.Session
-        channelRegistry.unregister(localChannelNumber)
-        if (entry is SshChannelRegistry.Entry.Established.Forwarding) {
-            unregisterForwardingChannel(entry.channel)
-        }
 
         val snapshot = channelRegistry.snapshot()
         val allClosed = snapshot.none { it is SshChannelRegistry.Entry.Pending } &&

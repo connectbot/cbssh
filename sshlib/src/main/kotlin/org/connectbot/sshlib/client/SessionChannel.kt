@@ -304,7 +304,7 @@ class SessionChannel internal constructor(
                     reason = "Received CLOSE",
                 )
                 if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
-                    connection.notifyChannelClosed(localChannelNumber)
+                    connection.notifyChannelClosed(localChannelNumber, this@SessionChannel)
                 }
             }
         ) {
@@ -353,7 +353,7 @@ class SessionChannel internal constructor(
         lifecycle.disconnect { transition ->
             closeResources(replyRequired = false, preserveInbound = false, reason = "Disconnected")
             if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
-                connection.notifyChannelClosed(localChannelNumber)
+                connection.notifyChannelClosed(localChannelNumber, this@SessionChannel)
             }
         }
     }
@@ -654,7 +654,7 @@ class SessionChannel internal constructor(
                         logger.debug("Failed to send CHANNEL_CLOSE", e)
                     }
                     if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
-                        connection.notifyChannelClosed(localChannelNumber)
+                        connection.notifyChannelClosed(localChannelNumber, this@SessionChannel)
                     }
                 }
             } catch (e: Exception) {
