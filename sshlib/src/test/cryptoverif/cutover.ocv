@@ -1,0 +1,78 @@
+param N.
+type material [large, fixed].
+type secretK [large, fixed].
+type hash [large, fixed].
+type label [fixed].
+const A, C: label.
+fun seed(hash, label, hash): bitstring [data].
+proba Pkdf.
+expand PRF(secretK, bitstring, material, derive, Pkdf).
+
+type seq [fixed].
+type nonce [fixed].
+type ciphertext.
+type header [fixed].
+fun counter(material, seq): nonce.
+equation forall v: material, n, m: seq; (counter(v,n) = counter(v,m)) = (n = m).
+
+proba Pprivacy.
+proba Pintegrity.
+expand AEAD_nonce(material, bitstring, ciphertext, header, nonce, seal, openPacket, ok, Z, Pprivacy, Pintegrity).
+
+(* The client-to-server stream around one strict rekey. Both peers have
+   agreed on the exchange hashes. Use a two-record old epoch and reset to
+   its first position under the new key. NEWKEYS is a public control record
+   with fixed framing. The two data records carry equal-length challenges. *)
+const first, switchAt: seq.
+const newKeys: bitstring.
+const newKeysHeader: header.
+event WriteOld(N, header, bitstring).
+event ReadOld(N, header, bitstring).
+event SwitchSend(N, hash, hash).
+event SwitchRead(N, hash, hash).
+event WriteNew(N, hash, hash, header, bitstring).
+event ReadNew(N, hash, hash, header, bitstring).
+
+query s <= N, a: header, p: bitstring;
+    inj-event(ReadOld(s,a,p)) ==> inj-event(WriteOld(s,a,p)).
+query s <= N, sid, h: hash;
+    inj-event(SwitchRead(s,sid,h)) ==> inj-event(SwitchSend(s,sid,h)).
+query s <= N, sid, h: hash, a: header, p: bitstring;
+    inj-event(ReadNew(s,sid,h,a,p)) ==> inj-event(WriteNew(s,sid,h,a,p)) && event(SwitchRead(s,sid,h)).
+
+process
+foreach i <= N do
+    Install(firstH: hash, currentH: hash) :=
+        K0 <-R secretK;
+        K1 <-R secretK;
+        v0 <- derive(K0, seed(firstH, A, firstH));
+        v1 <- derive(K1, seed(currentH, A, firstH));
+        k0 <- derive(K0, seed(firstH, C, firstH));
+        k1 <- derive(K1, seed(currentH, C, firstH));
+        return (v0, v1);
+        ((Send(a0: header, left0: bitstring, right0: bitstring) :=
+            if Z(left0) = Z(right0) then
+            p0 <- diff[left0, right0];
+            event WriteOld(i,a0,p0);
+            return (seal(p0, a0, k0, counter(v0, first)));
+            SendNewKeys() :=
+                event SwitchSend(i, firstH, currentH);
+                return (seal(newKeys, newKeysHeader, k0, counter(v0, switchAt)));
+                SendNext(a1: header, left1: bitstring, right1: bitstring) :=
+                    if Z(left1) = Z(right1) then
+                    p1 <- diff[left1, right1];
+                    event WriteNew(i, firstH, currentH, a1, p1);
+                    return (seal(p1, a1, k1, counter(v1, first))))
+        |
+         (Receive(b0: header, c0: ciphertext) :=
+            let ok(m0) = openPacket(c0, b0, k0, counter(v0, first)) in
+            event ReadOld(i,b0,m0);
+            return;
+            ReceiveNewKeys(transition: ciphertext) :=
+                let ok(=newKeys) = openPacket(transition, newKeysHeader, k0, counter(v0, switchAt)) in
+                event SwitchRead(i, firstH, currentH);
+                return;
+                ReceiveNext(b1: header, c1: ciphertext) :=
+                    let ok(m1) = openPacket(c1, b1, k1, counter(v1, first)) in
+                    event ReadNew(i, firstH, currentH, b1, m1);
+                    return))

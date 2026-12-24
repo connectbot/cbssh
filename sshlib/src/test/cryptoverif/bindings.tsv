@@ -1,0 +1,49 @@
+# Name	Model	Epoch	Kotlin observations	Required term in the expanded process
+client-proposal	hybrid	both	proposals kexinit	initCC <- concatm(tag_kex_init, concatKEXINIT(cookieCC, client_proposal));
+server-proposal	hybrid	both	proposals kexinit	let concatm(=tag_kex_init, concatKEXINIT(cookieSC, =server_proposal)) = initSC in
+offer	hybrid	both	shares	return (pad(concatm(tag_kexhybrid_init, client_init(kempkC, eC))));
+reply	hybrid	both	pin shares signature	let injbot(concatm(=tag_kexhybrid_reply, concatKEXHYBRIDREPLY(=pkSC, server_reply(ctC, fC), sC))) = unpad(m2) in
+combine	hybrid	both	combinerBytes K	letfun combine(pq: kemsec, cl: G) = dPRF(cl, pq).
+client-secret	hybrid	both	combinerBytes K	KC: extracted <- combine(ssC, sDHC);
+server-secret	hybrid	both	combinerBytes K	KS: extracted <- combine(ssS, sDHS);
+client-transcript	hybrid	both	transcriptBytes transcript versions kexinit pin shares	let sidC = exchange_prefix(idCC, idSC, initCC, initSC, pkSC, client_init(kempkC, eC), server_reply(ctC, fC)) in
+server-transcript	hybrid	both	transcriptBytes versions kexinit pin shares	let sidS: bitstring = exchange_prefix(idCS, idSS, initCS, initSS, pkS, client_init(kempkS, eS), server_reply(ctS, fS)) in
+sign	hybrid	both	signature	sS <- sign(block_of_hash(HS), skS);
+check	hybrid	both	transcriptBytes K H signature trust pin	HC <- digest(sidC, string_K(KC)); if check(block_of_hash(HC),pkSC,sC) then
+server-hash	hybrid	both	transcriptBytes K H	HS <- digest(sidS, string_K(KS));
+first-client-keys	hybrid	initial	K H sessionId widths installedA installedB installedC installedD	let tuplefinal(IVCC, IVSC, EKCC, EKSC, MKCC, MKSC, restC) = kdf(string_K(KC), HC, HC) in
+first-server-keys	hybrid	initial	K H sessionId encrypt decrypt	let tuplefinal(IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0, restS) = kdf(string_K(KS), HS, HS) in
+next-client-keys	hybrid	rekey	K H sessionId fresh widths installedA installedB installedC installedD	let tuplefinal(IVCC, IVSC, EKCC, EKSC, MKCC, MKSC, restC) = kdf(string_K(KC), HC, first_H) in
+next-server-keys	hybrid	rekey	K H sessionId fresh encrypt decrypt	let tuplefinal(IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0, restS) = kdf(string_K(KS), HS, first_H) in
+accept	hybrid	both	H pin A B C D E F	event endC((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC));
+issue	hybrid	both	H signature A B C D E F	event endS((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0), iS);
+trusted-host	hybrid	both	pin trust	run processS(pkS0,skS0) | run processC(pkS0)
+initialA	schedule	initial	H sessionId A	initialAInput <- seed(sessionId, A, sessionId); initialA: hash <- derive(initialK, initialAInput);
+initialB	schedule	initial	H sessionId B	initialBInput <- seed(sessionId, B, sessionId); initialB: hash <- derive(initialK, initialBInput);
+initialC	schedule	initial	H sessionId C	initialCInput <- seed(sessionId, C, sessionId); initialC: hash <- derive(initialK, initialCInput);
+initialD	schedule	initial	H sessionId D	initialDInput <- seed(sessionId, D, sessionId); initialD: hash <- derive(initialK, initialDInput);
+initialE	schedule	initial	H sessionId E	initialEInput <- seed(sessionId, E, sessionId); initialE: hash <- derive(initialK, initialEInput);
+initialF	schedule	initial	H sessionId F	initialFInput <- seed(sessionId, F, sessionId); initialF: hash <- derive(initialK, initialFInput);
+initialC2	schedule	initial	H sessionId C2	initialC2Input <- extension(sessionId, initialC); initialC2: hash <- derive(initialK, initialC2Input);
+initialD2	schedule	initial	H sessionId D2	initialD2Input <- extension(sessionId, initialD); initialD2: hash <- derive(initialK, initialD2Input);
+newA	schedule	rekey	H sessionId A	newAInput <- seed(current, A, sessionId); newA: hash <- derive(newK, newAInput);
+newB	schedule	rekey	H sessionId B	newBInput <- seed(current, B, sessionId); newB: hash <- derive(newK, newBInput);
+newC	schedule	rekey	H sessionId C	newCInput <- seed(current, C, sessionId); newC: hash <- derive(newK, newCInput);
+newD	schedule	rekey	H sessionId D	newDInput <- seed(current, D, sessionId); newD: hash <- derive(newK, newDInput);
+newE	schedule	rekey	H sessionId E	newEInput <- seed(current, E, sessionId); newE: hash <- derive(newK, newEInput);
+newF	schedule	rekey	H sessionId F	newFInput <- seed(current, F, sessionId); newF: hash <- derive(newK, newFInput);
+newC2	schedule	rekey	H sessionId C2	newC2Input <- extension(current, newC); newC2: hash <- derive(newK, newC2Input);
+newD2	schedule	rekey	H sessionId D2	newD2Input <- extension(current, newD); newD2: hash <- derive(newK, newD2Input);
+direction-keys	records	both	installedA installedB installedC installedD	vC <- derive(K, seed(current, A, sid)); vD <- derive(K, seed(current, B, sid)); kC <- derive(K, seed(current, C, sid)); kD <- derive(K, seed(current, D, sid));
+client-seal	records	both	encrypt clientData0 clientData1	bodyC <- diff[leftC, rightC]; event Sent(i, C, nC, aC, bodyC); return (seal(bodyC, aC, kC, counter(vC, nC)))
+server-open	records	both	clientData0 clientData1	let ok(pC) = openPacket(cC, bC, kC, counter(vC, mC)) in readC: seq <- mC; event Delivered(i, C, mC, bC, pC);
+server-seal	records	both	decrypt serverData0 serverData1	bodyD <- diff[leftD, rightD]; event Sent(i, D, nD, aD, bodyD); return (seal(bodyD, aD, kD, counter(vD, nD)))
+client-open	records	both	decrypt header ciphertext tag direction serverData0 serverData1	let ok(pD) = openPacket(cD, bD, kD, counter(vD, mD)) in readD: seq <- mD; event Delivered(i, D, mD, bD, pD);
+client-replay	records	both	replay	find u <= NReadD suchthat defined(readD[u,i]) && readD[u,i] = mD then yield else
+iv-context	cutover	both	sessionId installedA	v0 <- derive(K0, seed(firstH, A, firstH)); v1 <- derive(K1, seed(currentH, A, firstH));
+key-context	cutover	both	sessionId installedC	k0 <- derive(K0, seed(firstH, C, firstH)); k1 <- derive(K1, seed(currentH, C, firstH));
+old-record	cutover	initial	activation sequence clientData0	event WriteOld(i,a0,p0); return (seal(p0, a0, k0, counter(v0, first)));
+send-switch	cutover	rekey	switch strict	event SwitchSend(i, firstH, currentH); return (seal(newKeys, newKeysHeader, k0, counter(v0, switchAt)));
+receive-switch	cutover	rekey	switch activation	let ok(=newKeys) = openPacket(transition, newKeysHeader, k0, counter(v0, switchAt)) in event SwitchRead(i, firstH, currentH);
+new-record	cutover	rekey	strict sequence clientData0	event WriteNew(i, firstH, currentH, a1, p1); return (seal(p1, a1, k1, counter(v1, first)))
+read-new	cutover	rekey	sequence clientData0	let ok(m1) = openPacket(c1, b1, k1, counter(v1, first)) in event ReadNew(i, firstH, currentH, b1, m1);

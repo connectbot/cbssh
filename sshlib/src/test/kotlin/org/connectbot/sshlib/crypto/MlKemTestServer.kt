@@ -17,9 +17,13 @@
 
 package org.connectbot.sshlib.crypto
 
+import io.kaitai.struct.ByteBufferKaitaiStream
 import org.bouncycastle.crypto.kems.MLKEMGenerator
 import org.bouncycastle.crypto.params.MLKEMParameters
 import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
+import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
+import org.bouncycastle.crypto.params.X25519PublicKeyParameters
+import org.connectbot.sshlib.protocol.SshHybridKexBlob
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.security.KeyFactory
@@ -36,6 +40,29 @@ internal data class MlKemServerExchange(val reply: ByteArray, val sharedSecret: 
 
 /** Independent RFC 10042 server combiner: BC ML-KEM and direct JCA ECDH, no client KEX code. */
 internal object MlKemTestServer {
+    fun x25519Reply(clientInit: ByteArray, observe: ((ByteArray, ByteArray) -> Unit)? = null): MlKemServerExchange {
+        check(clientInit.size == 1184 + 32)
+        val share = SshHybridKexBlob(ByteBufferKaitaiStream(clientInit), 1184, 32).apply { _read() }
+        val random = SecureRandom()
+        val server = X25519PrivateKeyParameters(random)
+        val classical = ByteArray(32)
+        server.generateSecret(X25519PublicKeyParameters(share.classicalData()), classical, 0)
+        val encapsulated = MLKEMGenerator(random).generateEncapsulated(
+            MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, share.pqData()),
+        )
+        try {
+            observe?.invoke(encapsulated.secret, classical)
+            val digest = MessageDigest.getInstance("SHA-256").digest(encapsulated.secret + classical)
+            return MlKemServerExchange(
+                encapsulated.encapsulation + server.generatePublicKey().encoded,
+                ByteBuffer.allocate(4).putInt(digest.size).array() + digest,
+            )
+        } finally {
+            classical.fill(0)
+            encapsulated.destroy()
+        }
+    }
+
     fun pureReply(clientInit: ByteArray, mlKem1024: Boolean): MlKemServerExchange {
         val kem = if (mlKem1024) MLKEMParameters.ml_kem_1024 else MLKEMParameters.ml_kem_768
         val result = MLKEMGenerator(SecureRandom()).generateEncapsulated(MLKEMPublicKeyParameters(kem, clientInit))
@@ -46,7 +73,7 @@ internal object MlKemTestServer {
         }
     }
 
-    fun reply(clientInit: ByteArray, nist384: Boolean): MlKemServerExchange {
+    fun reply(clientInit: ByteArray, nist384: Boolean, observe: ((ByteArray, ByteArray) -> Unit)? = null): MlKemServerExchange {
         val fieldSize = if (nist384) 48 else 32
         val pqSize = if (nist384) 1568 else 1184
         val curve = if (nist384) "secp384r1" else "secp256r1"
@@ -72,6 +99,7 @@ internal object MlKemTestServer {
         )
         try {
             val publicKey = byteArrayOf(4) + coordinate(pub.w.affineX, fieldSize) + coordinate(pub.w.affineY, fieldSize)
+            observe?.invoke(encapsulated.secret, classical)
             val digest = MessageDigest.getInstance(hash).digest(encapsulated.secret + classical)
             return MlKemServerExchange(
                 encapsulated.encapsulation + publicKey,

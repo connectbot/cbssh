@@ -328,6 +328,17 @@ The library is tested against multiple SSH server implementations using Docker
 
 Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 
+## Formal verification
+
+[The TLA+ checks](sshlib/src/test/resources/tla/PROOF_STRATEGY.md) compare
+Kotlin transitions, coroutine schedules and observable effects with bounded
+SSH and SFTP models. [The CryptoVerif proofs](sshlib/src/test/cryptoverif/PROOF_STRATEGY.md)
+cover selected hybrid key exchanges, rekey and authenticated records under
+explicit cryptographic assumptions. A test peer independently computes
+shared secrets, traffic keys and protected packets for those profiles.
+These checks do not establish end-to-end security for every configuration
+or execution of the library.
+
 ## Current Limitations
 
 - Client-only (no server implementation)
@@ -339,12 +350,16 @@ Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 - [Changelog](CHANGELOG.md)
 - [Supported algorithms](docs/ALGORITHMS.md)
 - [Security Key authentication](docs/SK_AUTH.md)
-- [TLA+ proof strategy and coverage](sshlib/src/test/resources/tla/PROOF_STRATEGY.md)
 - [Integration testing](docs/agents/testing.md)
 
 ## License
 
-Apache License 2.0 - See LICENSE file
+cbssh is licensed under the [Apache License 2.0](LICENSE).
+
+The test-only SSH key exchange model is based on [CryptoVerif 2.13](https://bblanche.gitlabpages.inria.fr/cryptoverif/)
+under [CeCILL-B](third_party/cryptoverif/LICENSE).
+Copyright (C) ENS, CNRS, INRIA, MPI-SP, 2005-2026.
+See the [credits and modification notice](third_party/cryptoverif/README.md).
 
 ## Copyright
 

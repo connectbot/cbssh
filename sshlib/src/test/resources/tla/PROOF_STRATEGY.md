@@ -17,6 +17,14 @@ There is no general refinement proof for the JVM implementation, no proof for
 arbitrary bounds and no end-to-end proof of SSH security. The library models
 a client. Peer behavior, transport outcomes and verification results are inputs.
 
+The [CryptoVerif proof strategy](../../cryptoverif/PROOF_STRATEGY.md)
+covers the computational assumptions behind selected inputs to these
+state machines. Its independent checks cover the RFC 10042 exchange,
+directional key derivation, rekey and AEAD records. A change at their
+boundary needs both verification jobs. Keep the denominators separate.
+A computational judgment, a finite TLC property and a successful Kotlin
+execution answer different questions.
+
 ## Measuring critical requirements
 
 Our release target is [L4+](#bounded-implementation-correspondence) for **every row** in the
@@ -460,6 +468,14 @@ must violate `HostileKexReplyRequiresPossessionProof`. The model treats
 signature, transcript and transport validity as facts. It does not compute
 keys, validate trust-store decisions, or establish secrecy or authenticity
 of the underlying cryptography.
+
+For WIRE-03, KEX and trust changes, review the
+[cryptographic profiles](../../cryptoverif/profiles.tsv) as well. Check
+whether the change affects any signed field, negotiated profile, key
+width, sequence reset or activation boundary. The computational models
+assume a compatible proposal pair, a pinned server key and specific
+primitive properties. The strict-KEX traces still have to establish
+message admission and ordering. Neither result implies the other.
 
 The separate [Terrapin model](SshTerrapin.tla) checks the server-to-client
 initial exchange with one possible injected IGNORE, an EXT_INFO packet and a

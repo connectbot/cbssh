@@ -1,0 +1,81 @@
+(* An arbitrary collection of authenticated SSH key epochs. Each Install
+   receives a public session identifier and current exchange hash and has a
+   fresh common secret. The KDF assumption is on the full negotiated width,
+   including expansion where applicable. A and B may be revealed in full.
+   counter projects to the IV and adds the sequence number for GCM. With
+   OpenSSH ChaCha20-Poly1305 it ignores the IV and uses the sequence number.
+
+   Write offers a left/right equal-length challenge. Read returns only
+   acceptance. Sequence numbers may be scheduled in ANY order, but can
+   be used once per key in the sending and accepting directions. The SSH
+   client enforces the stronger condition of consecutive sequence numbers.
+   For GCM, header denotes the public packet length. For the ChaCha suite,
+   the encrypted length is part of the ciphertext, with a fixed empty AD. *)
+param N, NSendC, NReadC, NSendD, NReadD.
+type material [large, fixed].
+type secretK [large, fixed].
+type hash [large, fixed].
+type label [fixed].
+const A, B, C, D: label.
+fun seed(hash, label, hash): bitstring [data].
+proba Pkdf.
+expand PRF(secretK, bitstring, material, derive, Pkdf).
+
+type seq [fixed].
+type nonce [fixed].
+type ciphertext.
+type header [fixed].
+fun counter(material, seq): nonce.
+equation forall v: material, n, m: seq; (counter(v,n) = counter(v,m)) = (n = m).
+
+proba Pprivacy.
+proba Pintegrity.
+expand AEAD_nonce(material, bitstring, ciphertext, header, nonce, seal, openPacket, ok, Z, Pprivacy, Pintegrity).
+
+event Sent(N, label, seq, header, bitstring).
+event Delivered(N, label, seq, header, bitstring).
+query s <= N, d: label, n: seq, h: header, p: bitstring;
+    inj-event(Delivered(s, d, n, h, p)) ==> inj-event(Sent(s, d, n, h, p)).
+
+process
+foreach i <= N do
+    Install(sid: hash, current: hash) :=
+        K <-R secretK;
+        vC <- derive(K, seed(current, A, sid));
+        vD <- derive(K, seed(current, B, sid));
+        kC <- derive(K, seed(current, C, sid));
+        kD <- derive(K, seed(current, D, sid));
+        return (vC, vD);
+        ((foreach jC <= NSendC do
+            WriteC(nC: seq, aC: header, leftC: bitstring, rightC: bitstring) :=
+                if Z(leftC) = Z(rightC) then
+                find u <= NSendC suchthat defined(wroteC[u,i]) && wroteC[u,i] = nC then yield else
+                wroteC: seq <- nC;
+                bodyC <- diff[leftC, rightC];
+                event Sent(i, C, nC, aC, bodyC);
+                return (seal(bodyC, aC, kC, counter(vC, nC))))
+        |
+         (foreach lC <= NReadC do
+            ReadC(mC: seq, bC: header, cC: ciphertext) :=
+                find u <= NReadC suchthat defined(readC[u,i]) && readC[u,i] = mC then yield else
+                let ok(pC) = openPacket(cC, bC, kC, counter(vC, mC)) in
+                readC: seq <- mC;
+                event Delivered(i, C, mC, bC, pC);
+                return (true))
+        |
+         (foreach jD <= NSendD do
+            WriteD(nD: seq, aD: header, leftD: bitstring, rightD: bitstring) :=
+                if Z(leftD) = Z(rightD) then
+                find u <= NSendD suchthat defined(wroteD[u,i]) && wroteD[u,i] = nD then yield else
+                wroteD: seq <- nD;
+                bodyD <- diff[leftD, rightD];
+                event Sent(i, D, nD, aD, bodyD);
+                return (seal(bodyD, aD, kD, counter(vD, nD))))
+        |
+         (foreach lD <= NReadD do
+            ReadD(mD: seq, bD: header, cD: ciphertext) :=
+                find u <= NReadD suchthat defined(readD[u,i]) && readD[u,i] = mD then yield else
+                let ok(pD) = openPacket(cD, bD, kD, counter(vD, mD)) in
+                readD: seq <- mD;
+                event Delivered(i, D, mD, bD, pD);
+                return (true)))

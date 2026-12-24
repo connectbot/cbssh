@@ -508,6 +508,44 @@ val formalKotlin = tasks.register<Test>("formalKotlin") {
     }
 }
 
+val cryptoVerifKotlin = tasks.register<Exec>("checkCryptoVerifKotlin") {
+    group = "verification"
+    description = "Replay the SSH cryptographic profiles and private Kotlin mutation controls"
+    dependsOn(replayClasspath)
+    val compiler = configurations.named("kotlinCompilerClasspath")
+    val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
+    val launcher = tasks.test.get().javaLauncher
+    doFirst {
+        commandLine(
+            "python3",
+            "-B",
+            "src/test/cryptoverif/witnesses.py",
+            launcher.get().executablePath.asFile.absolutePath,
+            compiler.get().asPath,
+            replayClasspath.asPath,
+            mainClasses.get().asFile.absolutePath,
+        )
+    }
+}
+
+val cryptoVerifProofs = tasks.register<Exec>("checkCryptoVerifProofs") {
+    group = "verification"
+    description = "Reproduce pinned SSH proofs and check the RFC 10042, rekey and record models"
+    commandLine("python3", "-B", "src/test/cryptoverif/proofs.py")
+}
+
+val cryptoVerifTests = tasks.register<Exec>("testCryptoVerif") {
+    group = "verification"
+    commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/cryptoverif", "-p", "test_*.py")
+}
+
+tasks.register<Exec>("checkCryptoVerif") {
+    group = "verification"
+    description = "Check CryptoVerif proofs and their bounded correspondence with the Kotlin client"
+    dependsOn(cryptoVerifTests, cryptoVerifProofs, cryptoVerifKotlin)
+    commandLine("python3", "-B", "src/test/cryptoverif/report.py")
+}
+
 val testFormalCoverage = tasks.register<Exec>("testFormalCoverage") {
     group = "verification"
     commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_*.py")

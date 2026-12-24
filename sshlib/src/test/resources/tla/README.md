@@ -2,6 +2,9 @@
 
 Read the [proof strategy](PROOF_STRATEGY.md) for the requirements behind these
 checks, their assumptions, open obligations and the change review checklist.
+For key exchange, key derivation, rekey or AEAD changes, also run
+`./gradlew :sshlib:checkCryptoVerif` using the
+[computational proof instructions](../../cryptoverif/PROOF_STRATEGY.md).
 
 Use Python 3.10 or later and install the checksum-pinned TLC jar from the repository root.
 

@@ -44,6 +44,7 @@ This is a **multi-module Gradle project**:
 ./gradlew build                          # compile + test all modules
 ./gradlew :sshlib:build                  # compile + test library only
 ./gradlew :sshlib:checkTla               # bounded protocol and concurrency checks
+./gradlew :sshlib:checkCryptoVerif       # computational proofs and client correspondence
 ./gradlew :sshlib:test                   # unit and integration tests (requires Docker)
 ./gradlew :protocol:kaitai               # regenerate Kaitai Struct classes
 ./gradlew :sshlib:metalavaGenerateSignature   # update api.txt
@@ -67,6 +68,7 @@ Run a single test class:
 
 - **[Internal implementation](docs/agents/internals.md)** — architecture, Kaitai Struct usage, concurrency rules, coding guidelines
 - **[TLA+ proof strategy](sshlib/src/test/resources/tla/PROOF_STRATEGY.md)** — obligations, assumptions and review checklist for protocol and concurrency changes
+- **[CryptoVerif proof strategy](sshlib/src/test/cryptoverif/PROOF_STRATEGY.md)** — assumptions, profiles and checks for SSH key exchange, rekey and authenticated records
 - **[Integration testing](docs/agents/testing.md)** — test servers, compatibility quirks, test keys
 - **[README.md](README.md)** — user-facing project overview and API examples
 - **[sshlib/api.txt](sshlib/api.txt)** — tracked public API signature

@@ -1,0 +1,114 @@
+--- a/ssh.m4.ocv
++++ b/ssh.m4.ocv
+@@ -52,3 +52,4 @@
+-We  model in this file the hybrid SSH proposal from
+-https://datatracker.ietf.org/doc/draft-kampanakis-curdle-ssh-pq-ke/
+-draft version 1.
++CryptoVerif 2.13 hybrid SSH model adapted by ConnectBot contributors, 2026-12-24.
++RFC 10042 section 2, one fixed pair of compatible proposals, pinned server
++key. The two fixed-width fields in each hybrid share are PQ first. Group
++validation and the injectivity of the encodings are assumptions.
+@@ -55,0 +57,3 @@
++define(`h',`digest($1, string_K($2))')
++ifdef(`REKEY',`define(`ffinal',`kdf(string_K($1), $2, first_H)')',
++              `define(`ffinal',`kdf(string_K($1), $2, $2)')')
+@@ -155 +159 @@
+-type six_hash [fixed, large]. (* Concatenation of six hashes *)
++type six_hash [fixed, large]. (* Six directional outputs and any unused bytes. *)
+@@ -169,3 +173 @@
+-type G [large, bounded, nonuniform]. (*mpint*)
+-
+-fun bitstring_of_G(G): bitstring [data].
++type G [large, bounded, nonuniform]. (* Fixed-width group encoding for this profile. *)
+@@ -216 +218,2 @@
+-fun concatm2(tag, bitstring, kempkey): bitstring [data].
++fun client_init(kempkey, G): bitstring [data].
++fun server_reply(ciphertext, G): bitstring [data].
+@@ -218,3 +221,4 @@
+-fun concat9(bitstring, bitstring, bitstring, bitstring, spkey, G, kempkey, G, ciphertext): bitstring [data].
+-fun concatKEXHYBRIDREPLY(spkey, G, ciphertext, signature): bitstring [data].
+-fun check_algorithms(bitstring): bool.
++(* Seven SSH strings. The last two contain the complete hybrid shares. *)
++fun exchange_prefix(bitstring, bitstring, bitstring, bitstring, spkey, bitstring, bitstring): bitstring [data].
++fun concatKEXHYBRIDREPLY(spkey, bitstring, signature): bitstring [data].
++fun string_K(extracted): bitstring [data].
+@@ -223 +227 @@
+-const negotiation_string: bitstring.
++const client_proposal, server_proposal: bitstring.
+@@ -238,3 +242,3 @@
+-expand FixedCollisionResistant_hash_2(bitstring, extracted, hash, h, colH).
+-
+-type concat_type [fixed]. (* concatenation of 7 hashes *)
++expand FixedCollisionResistant_hash_2(bitstring, bitstring, hash, digest, colH).
++
++type concat_type [fixed]. (* Exchange hash and the complete directional outputs. *)
+@@ -247,18 +251,5 @@
+-(*
+-let ffinal(K,H) =
+-   h(K || H || 'A' || H) ||
+-   h(K || H || 'B' || H) ||
+-   h(K || H || 'C' || H) ||
+-   h(K || H || 'D' || H) ||
+-   h(K || H || 'E' || H) ||
+-   h(K || H || 'F' || H)
+-
+-We have
+-PRFc(K,x) =
+-   let H = h(x, K) in
+-   H || ffinal(K,H)
+-
+-tuplefinal(IVC, IVS, EKC, EKS, MKC, MKS, rest) = ffinal(K,H)
+-*)
+-
+-fun ffinal(extracted, hash): six_hash.
++(* RFC 4253 section 7.2. kdf returns the A..F material, including any
++   expansion required by the fixed profile. The joint PRF assumption below
++   is instantiated for the selected public session context. *)
++fun kdf(bitstring, hash, hash): six_hash.
++ifdef(`REKEY',`const first_H: hash.')
+@@ -328,0 +320,4 @@
++(* The imported PRF interfaces put the group element first. Interpret
++   dPRF(cl,pq) as HASH(pq || cl), with raw fixed-width inputs. *)
++letfun combine(pq: kemsec, cl: G) = dPRF(cl, pq).
++
+@@ -342 +337 @@
+-          initSS <- concatm(tag_kex_init, concatKEXINIT(cookieSS, negotiation_string));
++          initSS <- concatm(tag_kex_init, concatKEXINIT(cookieSS, server_proposal));
+@@ -348,3 +343,2 @@
+-          let concatm(=tag_kex_init, concatKEXINIT(cookieCS, nsCS)) = initCS in
+-          if (check_algorithms(nsCS)) then
+-          let injbot(concatm2(=tag_kexhybrid_init, bitstring_of_G(eS: G), kempkS: kempkey)) = unpad(m2) in
++          let concatm(=tag_kex_init, concatKEXINIT(cookieCS, =client_proposal)) = initCS in
++          let injbot(concatm(=tag_kexhybrid_init, client_init(kempkS: kempkey, eS: G))) = unpad(m2) in
+@@ -358,2 +352,2 @@
+-          KS: extracted <- dPRF(sDHS, ssS);
+-	  let sidS: bitstring = concat9(idCS, idSS, initCS, initSS, pkS, eS, kempkS, fS, ctS) in
++          KS: extracted <- combine(ssS, sDHS);
++	  let sidS: bitstring = exchange_prefix(idCS, idSS, initCS, initSS, pkS, client_init(kempkS, eS), server_reply(ctS, fS)) in
+@@ -367 +361 @@
+-	      event endS(sidS, (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0), iS);
++	      event endS((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0), iS);
+@@ -379 +373 @@
+-          return (HS, leakval, pad(concatm(tag_kexhybrid_reply, concatKEXHYBRIDREPLY(pkS, fS, ctS, sS))));
++          return (HS, leakval, pad(concatm(tag_kexhybrid_reply, concatKEXHYBRIDREPLY(pkS, server_reply(ctS, fS), sS))));
+@@ -396 +390 @@
+-             initCC <- concatm(tag_kex_init, concatKEXINIT (cookieCC, negotiation_string));
++             initCC <- concatm(tag_kex_init, concatKEXINIT (cookieCC, client_proposal));
+@@ -402,2 +396 @@
+-             let concatm(=tag_kex_init, concatKEXINIT(cookieSC, nsSC)) = initSC in
+-             if (check_algorithms(initSC)) then
++             let concatm(=tag_kex_init, concatKEXINIT(cookieSC, =server_proposal)) = initSC in
+@@ -408 +401 @@
+-             return (pad(concatm2(tag_kexhybrid_init, bitstring_of_G(eC), kempkC)));
++             return (pad(concatm(tag_kexhybrid_init, client_init(kempkC, eC))));
+@@ -412,2 +405,2 @@
+-             let injbot(concatm(=tag_kexhybrid_reply, concatKEXHYBRIDREPLY(=pkSC, fC, ctC, sC))) = unpad(m2) in
+-	     let sidC = concat9(idCC, idSC, initCC, initSC, pkSC, eC, kempkC, fC, ctC) in
++             let injbot(concatm(=tag_kexhybrid_reply, concatKEXHYBRIDREPLY(=pkSC, server_reply(ctC, fC), sC))) = unpad(m2) in
++	     let sidC = exchange_prefix(idCC, idSC, initCC, initSC, pkSC, client_init(kempkC, eC), server_reply(ctC, fC)) in
+@@ -422 +415 @@
+-	     KC: extracted  <- dPRF(sDHC, ssC );
++	     KC: extracted  <- combine(ssC, sDHC);
+@@ -428 +421 @@
+-                 event endC(sidC, (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC));
++                 event endC((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC));

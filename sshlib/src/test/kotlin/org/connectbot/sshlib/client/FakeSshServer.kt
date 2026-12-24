@@ -35,7 +35,6 @@ import org.connectbot.sshlib.SshSigning
 import org.connectbot.sshlib.crypto.CipherEntry
 import org.connectbot.sshlib.crypto.EncryptionInstance
 import org.connectbot.sshlib.crypto.KeyDerivation
-import org.connectbot.sshlib.crypto.KyberKotlinMlKemProvider
 import org.connectbot.sshlib.crypto.MacEntry
 import org.connectbot.sshlib.crypto.MlKemTestServer
 import org.connectbot.sshlib.crypto.SshPublicKeyEncoder
@@ -101,8 +100,13 @@ class FakeSshServer(
     private val _rekeyCount = MutableStateFlow(0)
     val rekeyCount: StateFlow<Int> = _rekeyCount.asStateFlow()
 
-    private val hostKeyPair: KeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-    private val hostKeyBlob: ByteArray = SshPublicKeyEncoder.encode(hostKeyPair.public, "ssh-ed25519")
+    private var hostKeyPair: KeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    private val hostKeyBlob: ByteArray get() = SshPublicKeyEncoder.encode(hostKeyPair.public, "ssh-ed25519")
+
+    internal fun rotateHostKey() {
+        hostKeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    }
+
     val serverHostKeyBlob: ByteArray
         get() = hostKeyBlob.copyOf()
 
@@ -117,6 +121,24 @@ class FakeSshServer(
 
     private val rekeyRequestChannel = Channel<Unit>(Channel.UNLIMITED)
 
+    /** Test peer inputs before signing and the corresponding result. Never persisted. */
+    internal class Exchange(
+        val clientVersion: String,
+        val serverVersion: String,
+        val clientInit: ByteArray,
+        val serverInit: ByteArray,
+        val hostKey: ByteArray,
+        val clientShare: ByteArray,
+        val serverShare: ByteArray,
+        val encodedSecret: ByteArray,
+        val hash: ByteArray,
+        val signingKey: java.security.PublicKey,
+        val signature: ByteArray,
+    )
+
+    internal var observeExchange: ((Exchange) -> Unit)? = null
+    internal var observeHybridSecrets: ((ByteArray, ByteArray) -> Unit)? = null
+    internal var installAead: ((PacketIO) -> Unit)? = null
     internal var observeChannel: (String) -> Unit = {}
     internal var observeAuth: (String) -> Unit = {}
     internal var onPing: ((ByteArray) -> Unit)? = null
@@ -441,8 +463,9 @@ class FakeSshServer(
         val clientPublic = parseEcdhInit(ecdhInitRaw)
         sendEcdhReply(io, clientKexInitRaw, serverKexInitBytes, clientPublic)
         writeMutex.withLock { io.writePacket(SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt()) }
-        readPacketFiltering(io) // client NEWKEYS
-        activateEncryption(io)
+        if (readPacketFiltering(io).first == SshEnums.MessageType.SSH_MSG_NEWKEYS) {
+            activateEncryption(io)
+        }
     }
 
     private suspend fun doServerInitiatedKex(
@@ -496,7 +519,7 @@ class FakeSshServer(
         val cookie = ByteArray(16).also { SecureRandom().nextBytes(it) }
 
         val kexAlgs = if (strictExchange && sessionId == null) {
-            "curve25519-sha256,kex-strict-s-v00@openssh.com"
+            (kexAlgorithms ?: "curve25519-sha256") + ",kex-strict-s-v00@openssh.com"
         } else {
             kexAlgorithms ?: if (advertiseExtInfo) {
                 "curve25519-sha256,ext-info-s"
@@ -558,15 +581,13 @@ class FakeSshServer(
             serverPublic = transformKexServerPublic(reply)
             sharedSecret = secret
         } else if (algorithm == "mlkem768nistp256-sha256" || algorithm == "mlkem1024nistp384-sha384") {
-            val (reply, secret) = MlKemTestServer.reply(clientPublic, algorithm == "mlkem1024nistp384-sha384")
+            val (reply, secret) = MlKemTestServer.reply(clientPublic, algorithm == "mlkem1024nistp384-sha384", observeHybridSecrets)
             serverPublic = transformKexServerPublic(reply)
             sharedSecret = secret
         } else if (isMlKemX25519) {
-            check(clientPublic.size == 1216)
-            val encapsulation = KyberKotlinMlKemProvider().encapsulate(clientPublic.copyOfRange(0, 1184))
-            val classicalSecret = x25519.computeSharedSecret(serverPrivate, clientPublic.copyOfRange(1184, 1216))
-            serverPublic = transformKexServerPublic(encapsulation.ciphertext + serverX25519Public)
-            sharedSecret = encodeSshString(MessageDigest.getInstance("SHA-256").digest(encapsulation.sharedSecret + classicalSecret))
+            val (reply, secret) = MlKemTestServer.x25519Reply(clientPublic, observeHybridSecrets)
+            serverPublic = transformKexServerPublic(reply)
+            sharedSecret = secret
         } else {
             serverPublic = transformKexServerPublic(serverX25519Public)
             val sharedSecretRaw = x25519.computeSharedSecret(serverPrivate, clientPublic)
@@ -593,6 +614,12 @@ class FakeSshServer(
         val signature = signExchangeHash(exchangeHash).also {
             if (corruptKexSignature) it[0] = (it[0].toInt() xor 1).toByte()
         }
+        observeExchange?.invoke(
+            Exchange(
+                clientVersionStr, serverVersionStr, clientKexInitRaw, serverKexInitBytes, hostKeyBlob,
+                clientPublic, serverPublic, sharedSecret, exchangeHash, hostKeyPair.public, signature,
+            ),
+        )
         val signatureBlob = buildSignatureBlob(signature)
 
         val reply = SshMsgKexEcdhReply().apply {
@@ -607,6 +634,12 @@ class FakeSshServer(
     }
 
     private fun activateEncryption(io: PacketIO) {
+        if (strictExchange) {
+            io.resetSendSequenceNumber()
+            io.resetReceiveSequenceNumber()
+        }
+        installAead?.let { return it(io) }
+
         val sharedSecret = latestSharedSecret ?: return
         val exchangeHash = latestExchangeHash ?: return
         val sid = sessionId ?: return
@@ -633,11 +666,6 @@ class FakeSshServer(
 
         val receiveMac = macEntry.create(keys.integrityKeyClientToServer)
         val sendMac = macEntry.create(keys.integrityKeyServerToClient)
-
-        if (strictExchange) {
-            io.resetSendSequenceNumber()
-            io.resetReceiveSequenceNumber()
-        }
 
         // PacketIO.enableEncryption parameters (from client perspective):
         //   clientToServerCipher -> PacketIO.sendCipher
