@@ -3,7 +3,7 @@
 Read the [proof strategy](PROOF_STRATEGY.md) for the requirements behind these
 checks, their assumptions, open obligations and the change review checklist.
 
-Use Python 3 and install the checksum-pinned TLC jar from the repository root.
+Use Python 3.10 or later and install the checksum-pinned TLC jar from the repository root.
 
 ```bash
 mise install github:tlaplus/tlaplus
@@ -15,10 +15,11 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 
 | Gradle task in :sshlib | Checks |
 |---|---|
-| checkTla, formalVerificationCoverage | PR suite and L4 report for all registered requirements and controls |
+| checkTla, formalVerificationCoverage | PR suite and L4+ report for all registered requirements and controls |
 | checkSshStateMachineHostilePeerTla | CI group for the hostile-peer search |
 | checkTlaModels | CI group for the remaining baseline models, comparisons, contracts, progress and mutations |
 | checkTlaKotlin | CI group for replay, trace recording, implementation checks, Kotlin tests and coverage gate tests |
+| checkTlaCorrespondence | CI group for the bounded command menus, schedule exploration, exact Kotlin effects and private mutation replays |
 | checkTlaContracts | Admission decisions, service races and concurrent SFTP settlement |
 | formalKotlin | Kotlin observations for the register, including both generation checks |
 | testFormalCoverage | Unit tests for the coverage gate |
@@ -56,7 +57,7 @@ prerequisite can prevent report generation. The CI job supplies the PR
 base or previous push and publishes the report when available. Without
 `FORMAL_BASE` the local run checks current evidence only.
 
-CI runs the three groups in isolated workspaces. Each uploads its own
+CI runs the four groups in isolated workspaces. Each uploads its own
 `tla/evidence` files. The Kotlin group also supplies the JUnit XML for both
 test tasks. The required **TLA+ model checks** job combines those artifacts
 from this workflow run and runs the same Python checker as the local
@@ -75,6 +76,58 @@ review the reported change and put its digest and a specific reason on a
 tab-separated line in [coverage-changes.tsv](coverage-changes.tsv).
 See the [evidence levels and limits](PROOF_STRATEGY.md#measuring-critical-requirements)
 before adding or retiring obligations.
+
+## Inspecting L4+ correspondence
+
+Read the [scope and audit procedure](PROOF_STRATEGY.md#bounded-implementation-correspondence)
+before interpreting a percentage. Begin with [the requirement](requirements.tsv)
+and its [family and mutation links](correspondence-requirements.tsv).
+The coverage report gives per-family totals. The JSON also lists the
+declared and measured trace digests and the actual control observations.
+
+Run the bounded replay group on its own during development.
+
+```bash
+./gradlew :sshlib:checkTlaCorrespondence
+cd sshlib
+python3 -B -m unittest discover -s src/test/python -p 'test_*.py'
+diff -u src/test/resources/tla/correspondence.tsv build/tla/Correspondence/proposed-inventory.tsv
+```
+
+The [programs](schedules.tsv) use five tab-separated fields. A row gives
+the family, prefix, racing operations, precedence pairs and suffix. Use
+commas for sequences and pairs, `A<B` for a required order, `A|B` for
+alternative fixed inputs and `-` for an empty field. Race labels must be
+distinct within a row. The runner accepts up to seven per row. TLC explores
+legal orderings and Python checks their completeness separately.
+
+Names ending in `Tasks` reserve the first state field for the sorted names
+of runnable continuations joined with `+`, or `-` if none are ready.
+Use `ResumeA` to select a later activation of `A`. The checker compares
+each ready set with the children in the prefix tree on the model and JVM
+sides. The report counts each distinct prefix and next-task pair as one
+ready choice. Programs with no racing operations still exercise a fixed
+input partition but contribute no continuation choices.
+
+Use these files in `sshlib/build/tla/Correspondence/` to reproduce a failure.
+
+| File | Use |
+|---|---|
+| `machines/result.log`, `schedules/result.log` | Find the TLC-exported menu or complete schedule and compare the rule with the independent contract. |
+| `proposed-inventory.tsv` | Diff all model-derived family counts and trace digests against [the reviewed inventory](correspondence.tsv). Only change the source row after reviewing the underlying paths and effects. |
+| `baseline.inputs`, `clean.inputs`, `mutants.inputs` | Look up the zero-based case ID, family and ordered Kotlin commands. The private runs also record a selector. |
+| `*.observations` | Read case ID, zero-based step, command, result flag, projected state and ordered effects. An empty final field means silence. |
+| `baseline.observations.transitions` | Compare the actual initial leaves and triggered transition commands with [the Kotlin register](kotlin-transitions.tsv). |
+| `*.differences` | Read the path, one-based step, operation, field, expected value and actual value for each mismatch. Only the mutant run should produce differences. |
+
+For an intentional change, check the relevant independent model first.
+Review the proposed inventory diff, the real observations and the
+[required first failures](correspondence-mutations.tsv). Update the linked
+rows, including [controls.tsv](controls.tsv), and rerun the aggregate
+against the base. A new or changed fault must still pass with the selector
+off. Never accept a different crash, timeout or failure as detection.
+See [the regression policy](PROOF_STRATEGY.md#regression-policy) for how
+to document changes.
 
 ## Independent comparison checks
 
@@ -224,6 +277,7 @@ handle and environment abstractions still require independent review.
 | Independent witness replay | SshClientStateMachine, SshChannelStateMachine, LocalChannelWindow, SftpClientImpl | TransportWitness, ChannelWitness, WindowWitness, SftpWitness | Selected reachable paths and channel command menus | Disabled calls, excess credit, early strict negotiation and wrong SFTP response |
 | Eventual completion (library contract) | PacketWriter, SshConnection | SshWriter.Progress, SshRequests.Progress | Finite worklists and weak fairness as described above | Both stall profiles. Both NoDrain witnesses require a successful path |
 | [SFTP v3 initialization and handles](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-4) | SftpStateMachine, SftpClientImpl | NoOperationsBeforeInitialization, ClosedSessionClosesHandles, HandleTypeOKAndOperationsGuarded, HandleIsolation, HandlePromotionSafety | Two handles. ReceiveHandle snapshots the target before clearing its request mapping | premature-open, leak-handle, read-directory, wrong-handle, no-promotion |
+| [All L4+ requirements](correspondence-requirements.tsv) | Five state machines and [test-only Kotlin fixtures](../../kotlin/org/connectbot/sshlib/client/verification) | [Command menus](CorrespondenceMenus.tla) and [programs](CorrespondenceSchedules.tla) | [Declared bounded paths and observations](correspondence.tsv) | [Targeted implementation mutations](correspondence-mutations.tsv) |
 | [SFTP response correlation](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-7) | SftpStateMachine, SftpClientImpl | RequestCorrelationAndNonInterference, ResponseSemanticMatching | Two request IDs and abstract response types | wrong-request, wrong-response |
 
 ### How the checks connect to Kotlin
