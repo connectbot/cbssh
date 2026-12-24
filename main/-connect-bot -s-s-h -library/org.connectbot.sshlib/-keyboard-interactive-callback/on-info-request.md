@@ -16,4 +16,4 @@ jvm
 | name | Name of the authentication request (may be empty) |
 | instruction | Instructions for the user (may be empty) |
 | prompts | List of prompts the user must answer |
-| respond | Call this with the list of responses (one per prompt) |
+| respond | Call once with one answer per prompt. Repeated answers and answers from a cancelled authentication attempt are ignored. |
