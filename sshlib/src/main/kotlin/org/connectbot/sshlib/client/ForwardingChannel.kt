@@ -147,7 +147,7 @@ internal class ForwardingChannel(
                 }
                 windowAvailable.close()
                 if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
-                    connection.notifyChannelClosed(localChannelNumber)
+                    connection.notifyChannelClosed(localChannelNumber, this@ForwardingChannel)
                 }
             }
         ) {
@@ -160,7 +160,7 @@ internal class ForwardingChannel(
             abortInboundDelivery()
             windowAvailable.close()
             if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
-                connection.notifyChannelClosed(localChannelNumber)
+                connection.notifyChannelClosed(localChannelNumber, this@ForwardingChannel)
             }
         }
     }
@@ -215,7 +215,7 @@ internal class ForwardingChannel(
                 windowAvailable.close()
                 connection.sendChannelClose(remoteChannelNumber)
                 if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
-                    connection.notifyChannelClosed(localChannelNumber)
+                    connection.notifyChannelClosed(localChannelNumber, this@ForwardingChannel)
                 }
             }
         } finally {

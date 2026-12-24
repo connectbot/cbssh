@@ -68,13 +68,14 @@ internal class SshChannelRegistry {
         }
 
         sealed interface Established : Entry {
+            val channel: Any
             override val remoteChannelNumber: Int
             val isOpen: Boolean
 
             suspend fun disconnect()
 
             data class Session(
-                val channel: SessionChannel,
+                override val channel: SessionChannel,
             ) : Established {
                 override val localChannelNumber = channel.localChannelNumber
                 override val remoteChannelNumber = channel.remoteChannelNumber
@@ -84,7 +85,7 @@ internal class SshChannelRegistry {
             }
 
             data class Forwarding(
-                val channel: ForwardingChannel,
+                override val channel: ForwardingChannel,
             ) : Established {
                 override val localChannelNumber = channel.localChannelNumber
                 override val remoteChannelNumber = channel.remoteChannelNumber
@@ -94,7 +95,7 @@ internal class SshChannelRegistry {
             }
 
             data class Agent(
-                val channel: AgentChannel,
+                override val channel: AgentChannel,
             ) : Established {
                 override val localChannelNumber = channel.localChannelNumber
                 override val remoteChannelNumber = channel.remoteChannelNumber
@@ -187,8 +188,10 @@ internal class SshChannelRegistry {
         pending
     }
 
-    fun unregister(localChannelNumber: Int): Entry? = synchronized(lock) {
-        val removed = entriesByLocalRecipient[localChannelNumber] ?: return@synchronized null
+    /** A delayed teardown may refer to an old owner of the same pair of IDs. */
+    fun unregister(localChannelNumber: Int, channel: Any): Entry.Established? = synchronized(lock) {
+        val removed = entriesByLocalRecipient[localChannelNumber] as? Entry.Established ?: return@synchronized null
+        if (removed.channel !== channel) return@synchronized null
         removeLocked(removed)
         removed
     }

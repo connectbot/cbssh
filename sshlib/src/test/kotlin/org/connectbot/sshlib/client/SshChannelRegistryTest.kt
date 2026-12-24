@@ -114,12 +114,28 @@ class SshChannelRegistryTest {
     @Test
     fun `unregister removes local and remote indexes together`() {
         val registry = SshChannelRegistry()
-        registry.register(sessionChannel(local = 7, remote = 70))
+        val owner = sessionChannel(local = 7, remote = 70)
+        registry.register(owner)
 
-        registry.unregister(7)
+        registry.unregister(7, owner)
 
         assertNull(registry.findByLocalRecipient(7))
         assertNull(registry.findByRemoteRecipient(70))
+    }
+
+    @Test
+    fun `late cleanup cannot unregister a different owner with the same recipients`() {
+        val registry = SshChannelRegistry()
+        val first = forwardingChannel(1, 7)
+        val next = forwardingChannel(1, 7)
+        registry.register(first)
+        registry.unregister(1, first)
+        registry.register(next)
+
+        assertNull(registry.unregister(1, first))
+        assertSame(next, registry.findByLocalRecipient(1)?.channel)
+        assertSame(next, registry.findByRemoteRecipient(7)?.channel)
+        assertSame(next, registry.unregister(1, next)?.channel)
     }
 
     @Test
@@ -168,7 +184,7 @@ class SshChannelRegistryTest {
         assertFailsWith<IllegalStateException> { registry.bindRemoteRecipient(second, 10) }
         assertEquals(10, first.remoteChannelNumber)
         assertNull(second.remoteChannelNumber)
-        registry.unregister(2)
+        registry.removePendingSessionIf(2, second.deferred)
         assertFailsWith<IllegalStateException> { registry.bindRemoteRecipient(second, 20) }
         assertNull(registry.findByRemoteRecipient(20))
         registry.promote(first, sessionChannel(1, 10))
@@ -184,7 +200,7 @@ class SshChannelRegistryTest {
         assertFailsWith<IllegalStateException> { registry.promote(pending, sessionChannel(2, 10)) }
         assertFailsWith<IllegalStateException> { registry.promote(pending, sessionChannel(1, 11)) }
         assertSame(pending, registry.findPendingSession(1))
-        registry.unregister(1)
+        registry.removePendingSessionIf(1, pending.deferred)
         assertFailsWith<IllegalStateException> { registry.promote(pending, sessionChannel(1, 10)) }
         assertTrue(registry.snapshot().isEmpty())
     }
@@ -213,7 +229,7 @@ class SshChannelRegistryTest {
         assertTrue(registry.snapshot().isEmpty())
         assertNull(registry.findByRemoteRecipient(10))
         assertNull(registry.findByRemoteRecipient(20))
-        assertNull(registry.unregister(1))
+        assertNull(registry.unregister(1, sessionChannel(1, 10)))
     }
 
     @Test
