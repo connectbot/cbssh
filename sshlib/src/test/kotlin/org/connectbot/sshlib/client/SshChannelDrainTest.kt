@@ -109,6 +109,32 @@ class SshChannelDrainTest {
     }
 
     @Test
+    fun `a no-reply environment request leaves the next exec decision to the peer`() = runTest {
+        fixture { connection, server ->
+            val session = openSession(connection, server)
+            val environment = backgroundScope.async { session.sendEnv("LANG", "C", wantReply = false) }
+            val env = server.awaitChannelRequest()
+            assertEquals("env", env.requestType().value())
+            assertEquals(0, env.wantReply())
+            runCurrent()
+            assertTrue(environment.isCompleted)
+            assertTrue(environment.await())
+
+            val exec = backgroundScope.async { session.requestExec("declined") }
+            val request = server.awaitChannelRequest()
+            assertEquals("exec", request.requestType().value())
+            assertEquals(1, request.wantReply())
+            runCurrent()
+            assertFalse(exec.isCompleted)
+            server.sendChannelFailure(session.localChannelNumber)
+            server.sendChannelClose(session.localChannelNumber)
+            runCurrent()
+            assertTrue(exec.isCompleted)
+            assertFalse(exec.await())
+        }
+    }
+
+    @Test
     fun `close without an exec reply releases the caller on a live connection`() = runTest {
         fixture { connection, server ->
             val session = openSession(connection, server)
