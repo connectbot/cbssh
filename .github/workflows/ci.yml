@@ -47,7 +47,7 @@ jobs:
           install_args: actionlint shellcheck
 
       - name: Check workflow syntax
-        run: mise exec -- actionlint
+        run: mise exec actionlint shellcheck -- actionlint
 
   tla-shard:
     name: TLA+ / ${{ matrix.group }}

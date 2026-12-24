@@ -2,4 +2,4 @@
 actionlint = "1.7.12"
 java = "temurin-25.0.5.1+2.0.LTS"
 shellcheck = "0.12.0"
-"github:tlaplus/tlaplus" = { version = "v1.8.0", asset_pattern = "tla2tools.jar", format = "raw", checksum = "sha256:b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7" }
+"github:tlaplus/tlaplus" = { version = "v1.8.0", asset_pattern = "tla2tools.jar", format = "raw", checksum = "sha256:146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89" }
