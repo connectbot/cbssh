@@ -1,0 +1,42 @@
+# Query set	Required CryptoVerif conclusion before any probability bound
+legacy-auth	forall H', H: hash, K', K, y, x: G, pk: spkey, initS, initC, idS, idC: bitstring; event(endC(idC, idS, initC, initS, pk, x, y, K, H)) && event(endS(idC, idS, initC, initS, pk, x, y, K', H')) ==> ((K = K') && (H = H'))
+legacy-auth	forall H: hash, K, y, x: G, pk: spkey, initS, initC, idS, idC: bitstring; inj-event(endC(idC, idS, initC, initS, pk, x, y, K, H)) ==> inj-event(endS(idC, idS, initC, initS, pk, x, y, K, H))
+legacy-keys	forall i2, i <= N, keys2, keys, initS, initC, idS, idC: bitstring, y, x: G, pk: spkey; event(endS(idC, idS, initC, initS, pk, x, y, keys, i)) && event(endS(idC, idS, initC, initS, pk, x, y, keys2, i2)) ==> (i = i2) with public variables IVCS, IVSS, EKCS, EKSS, MKCS, MKSS
+legacy-keys	forall keys, initS, initC, idS, idC: bitstring, y, x: G, pk: spkey; inj-event(endC(idC, idS, initC, initS, pk, x, y, keys)) ==> exists iS <= N; inj-event(endS(idC, idS, initC, initS, pk, x, y, keys, iS)) with public variables IVCS, IVSS, EKCS, EKSS, MKCS, MKSS
+legacy-keys	secrecy of EKCS with public variables IVCS, IVSS, EKSS, MKCS, MKSS
+legacy-keys	secrecy of EKSS with public variables IVCS, IVSS, EKCS, MKCS, MKSS
+legacy-keys	secrecy of IVCS with public variables IVSS, EKCS, EKSS, MKCS, MKSS
+legacy-keys	secrecy of IVSS with public variables IVCS, EKCS, EKSS, MKCS, MKSS
+legacy-keys	secrecy of MKCS with public variables IVCS, IVSS, EKCS, EKSS, MKSS
+legacy-keys	secrecy of MKSS with public variables IVCS, IVSS, EKCS, EKSS, MKCS
+hybrid	forall i2, i <= NS, keys2, keys, sid: bitstring; event(endS(sid, keys, i)) && event(endS(sid, keys2, i2)) ==> (i = i2) with public variables IVCS, IVSS, EKCS, EKSS, MKCS, MKSS
+hybrid	forall keys, sid: bitstring; inj-event(endC(sid, keys)) ==> exists i <= NS; inj-event(endS(sid, keys, i)) with public variables IVCS, IVSS, EKCS, EKSS, MKCS, MKSS
+hybrid	secrecy of EKCS with public variables IVCS, IVSS, EKSS, MKCS, MKSS
+hybrid	secrecy of EKSS with public variables IVCS, IVSS, EKCS, MKCS, MKSS
+hybrid	secrecy of IVCS with public variables IVSS, EKCS, EKSS, MKCS, MKSS
+hybrid	secrecy of IVSS with public variables IVCS, EKCS, EKSS, MKCS, MKSS
+hybrid	secrecy of MKCS with public variables IVCS, IVSS, EKCS, EKSS, MKSS
+hybrid	secrecy of MKSS with public variables IVCS, IVSS, EKCS, EKSS, MKCS
+schedule	forall d2, c2, f, e, d, c, b, a: bitstring, d1, c1, h, sid: hash, i <= N; event(Schedule(i, sid, h, a, b, c, d, e, f, c1, d1, c2, d2)) ==> (event(Initial(i, sid)) && (a = seed(h, A, sid)) && (b = seed(h, B, sid)) && (c = seed(h, C, sid)) && (d = seed(h, D, sid)) && (e = seed(h, E, sid)) && (f = seed(h, F, sid)) && (c2 = extension(h, c1)) && (d2 = extension(h, d1)))
+schedule	secrecy of initialA with public variables initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of initialB with public variables initialA, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of initialC with public variables initialA, initialB, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of initialC2 with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialD2, newA, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of initialD with public variables initialA, initialB, initialC, initialE, initialF, initialC2, initialD2, newA, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of initialD2 with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, newA, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of initialE with public variables initialA, initialB, initialC, initialD, initialF, initialC2, initialD2, newA, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of initialF with public variables initialA, initialB, initialC, initialD, initialE, initialC2, initialD2, newA, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of newA with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newB, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of newB with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newC, newD, newE, newF, newC2, newD2
+schedule	secrecy of newC with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newD, newE, newF, newC2, newD2
+schedule	secrecy of newC2 with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newC, newD, newE, newF, newD2
+schedule	secrecy of newD with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newC, newE, newF, newC2, newD2
+schedule	secrecy of newD2 with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newC, newD, newE, newF, newC2
+schedule	secrecy of newE with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newC, newD, newF, newC2, newD2
+schedule	secrecy of newF with public variables initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2, newA, newB, newC, newD, newE, newC2, newD2
+records	diff-indistinguishability encoded as bit secrecy of diff_bit
+records	forall p: bitstring, h: header, n: seq, d: label, s <= N; inj-event(Delivered(s, d, n, h, p)) ==> inj-event(Sent(s, d, n, h, p)) encoded as forall p: bitstring, h: header, n: seq, d: label, s <= N; inj-event(Delivered(s, d, n, h, p)) ==> inj-event(Sent(s, d, n, h, p)) with public variables diff_bit
+cutover	diff-indistinguishability encoded as bit secrecy of diff_bit
+cutover	forall h, sid: hash, s <= N; inj-event(SwitchRead(s, sid, h)) ==> inj-event(SwitchSend(s, sid, h)) encoded as forall h, sid: hash, s <= N; inj-event(SwitchRead(s, sid, h)) ==> inj-event(SwitchSend(s, sid, h)) with public variables diff_bit
+cutover	forall p: bitstring, a: header, h, sid: hash, s <= N; inj-event(ReadNew(s, sid, h, a, p)) ==> (inj-event(WriteNew(s, sid, h, a, p)) && event(SwitchRead(s, sid, h))) encoded as forall p: bitstring, a: header, h, sid: hash, s <= N; inj-event(ReadNew(s, sid, h, a, p)) ==> (inj-event(WriteNew(s, sid, h, a, p)) && event(SwitchRead(s, sid, h))) with public variables diff_bit
+cutover	forall p: bitstring, a: header, s <= N; inj-event(ReadOld(s, a, p)) ==> inj-event(WriteOld(s, a, p)) encoded as forall p: bitstring, a: header, s <= N; inj-event(ReadOld(s, a, p)) ==> inj-event(WriteOld(s, a, p)) with public variables diff_bit

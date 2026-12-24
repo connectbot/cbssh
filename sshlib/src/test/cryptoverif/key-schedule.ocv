@@ -1,0 +1,123 @@
+(* RFC 4253 sections 7.2 and 9, at the boundary after successful key
+   exchange. Each epoch has fresh secret input and a public exchange
+   hash. Both sides have already agreed on these values. *)
+param N, R.
+type secretK [large, fixed].
+type hash [large, fixed].
+(* seed is H || label || session_id, extension is H || the first block.
+   They have distinct lengths in every fixed profile. A to F are distinct
+   ASCII octets. Two blocks suffice for the longest declared traffic key. *)
+type label [fixed].
+const A, B, C, D, E, F: label.
+fun seed(hash, label, hash): bitstring [data].
+fun extension(hash, hash): bitstring [data].
+proba Pkdf.
+expand PRF(secretK, bitstring, hash, derive, Pkdf).
+
+event Initial(N, hash).
+event Schedule(N, hash, hash, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, hash, hash, bitstring, bitstring).
+query i <= N, sid, h, c1, d1: hash, a, b, c, d, e, f, c2, d2: bitstring;
+    event(Schedule(i, sid, h, a, b, c, d, e, f, c1, d1, c2, d2)) ==>
+    event(Initial(i, sid)) &&
+    a = seed(h, A, sid) && b = seed(h, B, sid) &&
+    c = seed(h, C, sid) && d = seed(h, D, sid) &&
+    e = seed(h, E, sid) && f = seed(h, F, sid) &&
+    c2 = extension(h, c1) && d2 = extension(h, d1).
+
+(* Each block must remain indistinguishable even if all the other
+   blocks, including those of the other epochs, are exposed. *)
+query secret initialA public_vars
+    initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newF, newC2, newD2.
+query secret initialB public_vars
+    initialA, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newF, newC2, newD2.
+query secret initialC public_vars
+    initialA, initialB, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newF, newC2, newD2.
+query secret initialD public_vars
+    initialA, initialB, initialC, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newF, newC2, newD2.
+query secret initialE public_vars
+    initialA, initialB, initialC, initialD, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newF, newC2, newD2.
+query secret initialF public_vars
+    initialA, initialB, initialC, initialD, initialE, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newF, newC2, newD2.
+query secret initialC2 public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialD2,
+    newA, newB, newC, newD, newE, newF, newC2, newD2.
+query secret initialD2 public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2,
+    newA, newB, newC, newD, newE, newF, newC2, newD2.
+query secret newA public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newB, newC, newD, newE, newF, newC2, newD2.
+query secret newB public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newC, newD, newE, newF, newC2, newD2.
+query secret newC public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newD, newE, newF, newC2, newD2.
+query secret newD public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newE, newF, newC2, newD2.
+query secret newE public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newF, newC2, newD2.
+query secret newF public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newC2, newD2.
+query secret newC2 public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newF, newD2.
+query secret newD2 public_vars
+    initialA, initialB, initialC, initialD, initialE, initialF, initialC2, initialD2,
+    newA, newB, newC, newD, newE, newF, newC2.
+
+process
+foreach i <= N do
+    Install(sessionId: hash) :=
+        initialK <-R secretK;
+        event Initial(i, sessionId);
+        initialAInput <- seed(sessionId, A, sessionId);
+        initialA: hash <- derive(initialK, initialAInput);
+        initialBInput <- seed(sessionId, B, sessionId);
+        initialB: hash <- derive(initialK, initialBInput);
+        initialCInput <- seed(sessionId, C, sessionId);
+        initialC: hash <- derive(initialK, initialCInput);
+        initialDInput <- seed(sessionId, D, sessionId);
+        initialD: hash <- derive(initialK, initialDInput);
+        initialEInput <- seed(sessionId, E, sessionId);
+        initialE: hash <- derive(initialK, initialEInput);
+        initialFInput <- seed(sessionId, F, sessionId);
+        initialF: hash <- derive(initialK, initialFInput);
+        initialC2Input <- extension(sessionId, initialC);
+        initialC2: hash <- derive(initialK, initialC2Input);
+        initialD2Input <- extension(sessionId, initialD);
+        initialD2: hash <- derive(initialK, initialD2Input);
+        event Schedule(i, sessionId, sessionId, initialAInput, initialBInput, initialCInput, initialDInput, initialEInput, initialFInput,
+                       initialC, initialD, initialC2Input, initialD2Input);
+        return;
+        foreach j <= R do
+            Rekey(current: hash) :=
+                newK <-R secretK;
+                newAInput <- seed(current, A, sessionId);
+                newA: hash <- derive(newK, newAInput);
+                newBInput <- seed(current, B, sessionId);
+                newB: hash <- derive(newK, newBInput);
+                newCInput <- seed(current, C, sessionId);
+                newC: hash <- derive(newK, newCInput);
+                newDInput <- seed(current, D, sessionId);
+                newD: hash <- derive(newK, newDInput);
+                newEInput <- seed(current, E, sessionId);
+                newE: hash <- derive(newK, newEInput);
+                newFInput <- seed(current, F, sessionId);
+                newF: hash <- derive(newK, newFInput);
+                newC2Input <- extension(current, newC);
+                newC2: hash <- derive(newK, newC2Input);
+                newD2Input <- extension(current, newD);
+                newD2: hash <- derive(newK, newD2Input);
+                event Schedule(i, sessionId, current, newAInput, newBInput, newCInput, newDInput, newEInput, newFInput,
+                               newC, newD, newC2Input, newD2Input);
+                return.

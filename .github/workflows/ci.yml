@@ -49,6 +49,43 @@ jobs:
       - name: Check workflow syntax
         run: mise exec actionlint shellcheck -- actionlint
 
+  cryptoverif:
+    name: SSH computational proofs and Kotlin correspondence
+    needs: vendored-sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: zulu
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6.5.0
+        with:
+          dependency-graph: disabled
+          validate-wrappers: true
+      - name: Install the CryptoVerif build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ocaml m4 patch
+      - name: Check the computational proofs and implementation witnesses
+        run: ./gradlew --dependency-verification strict :sshlib:checkCryptoVerif -PjdkVersion=25
+      - name: Summarize cryptographic verification
+        run: cat sshlib/build/cryptoverif/coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve judgments, bounds and public observation names
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cryptoverif-evidence
+          path: |
+            sshlib/build/cryptoverif/coverage.md
+            sshlib/build/cryptoverif/proofs.json
+            sshlib/build/cryptoverif/witnesses.json
+            sshlib/build/cryptoverif/bindings.json
+          if-no-files-found: error
+          retention-days: 14
+
   tla-shard:
     name: TLA+ / ${{ matrix.group }}
     strategy:
@@ -291,7 +328,7 @@ jobs:
 
   publication:
     name: Attested Maven publication
-    needs: [vendored-sources, workflow-tests, build, tla]
+    needs: [vendored-sources, workflow-tests, build, tla, cryptoverif]
     if: >-
       github.repository == 'connectbot/cbssh' && github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') ||

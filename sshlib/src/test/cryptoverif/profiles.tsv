@@ -1,0 +1,10 @@
+# ID	KEX	Hash	C_INIT bytes	S_REPLY bytes	Cipher	IV bytes	Key bytes
+X25519-GCM256	mlkem768x25519-sha256	SHA-256	1216	1120	aes256-gcm@openssh.com	12	32
+X25519-GCM128	mlkem768x25519-sha256	SHA-256	1216	1120	aes128-gcm@openssh.com	12	16
+X25519-ChaCha	mlkem768x25519-sha256	SHA-256	1216	1120	chacha20-poly1305@openssh.com	0	64
+P256-GCM256	mlkem768nistp256-sha256	SHA-256	1249	1153	aes256-gcm@openssh.com	12	32
+P256-GCM128	mlkem768nistp256-sha256	SHA-256	1249	1153	aes128-gcm@openssh.com	12	16
+P256-ChaCha	mlkem768nistp256-sha256	SHA-256	1249	1153	chacha20-poly1305@openssh.com	0	64
+P384-GCM256	mlkem1024nistp384-sha384	SHA-384	1665	1665	aes256-gcm@openssh.com	12	32
+P384-GCM128	mlkem1024nistp384-sha384	SHA-384	1665	1665	aes128-gcm@openssh.com	12	16
+P384-ChaCha	mlkem1024nistp384-sha384	SHA-384	1665	1665	chacha20-poly1305@openssh.com	0	64
