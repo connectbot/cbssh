@@ -5,6 +5,7 @@ import re
 
 from proofs import BUILD, CONTROLS, SOURCE
 from review import uncomment
+from replay import FLOWS
 from witnesses import BYTE_CHECKS, profiles
 
 EPOCHS = ("initial", "rekey")
@@ -25,7 +26,7 @@ def bindings():
         if line.startswith("#"):
             continue
         name, group, stage, checks, term = line.split("\t")
-        if (not name or name in names or group not in {"hybrid", "schedule", "records", "cutover"}
+        if (not name or name in names or group not in {"hybrid", "schedule", "records", "cutover", "traffic"}
                 or stage not in (*EPOCHS, "both") or not checks.split() or not term.strip()):
             raise ValueError(f"Invalid or duplicate process binding {name}")
         names.add(name)
@@ -47,7 +48,7 @@ def matches_once(body, term):
 def process(model, group):
     # Ignore comments (including nested comments), queries and proof scripts.
     model = uncomment(model)
-    start = r"^letfun\s+combine\b" if group == "hybrid" else r"^process\b"
+    start = r"^letfun\s+combine\b" if group in {"hybrid", "traffic"} else r"^process\b"
     match, = re.finditer(start, model, flags=re.M)
     return tokens(model[match.start():])
 
@@ -60,6 +61,9 @@ def read_model(row):
 
 
 def applies(binding, name, group, epoch):
+    if group == "traffic":
+        # The live games must retain every reviewed handshake fragment.
+        return binding.group in {"hybrid", "traffic"} and name.startswith("traffic-" + epoch + "-")
     return group == binding.group and (group != "hybrid" or name.startswith(epoch + "-"))
 
 
@@ -98,10 +102,11 @@ def verify_bindings(cases, evidence):
             for check in binding.observations:
                 key = f"{epoch}.{check}"
                 for suite in suites:
-                    observed = (evidence["captures"][suite] if check in BYTE_CHECKS.split()
-                                else evidence["trials"][suite + "/Accept"])
-                    if observed.count(key) != 1:
-                        raise ValueError(f"Missing or duplicate {key} for {suite} at {binding.name}")
+                    for scenario in FLOWS:
+                        trial = f"{suite}/{scenario}"
+                        group = "captures" if check in BYTE_CHECKS.split() else "trials"
+                        if evidence[group][trial].count(key) != 1:
+                            raise ValueError(f"Missing or duplicate {key} for {trial} at {binding.name}")
                 checks.append(key)
             result.append({"binding": binding.name, "models": matching, "observations": checks})
     if not suites or not result or covered != project.keys():

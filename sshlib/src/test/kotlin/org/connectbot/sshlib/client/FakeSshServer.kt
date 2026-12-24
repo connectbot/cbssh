@@ -137,6 +137,7 @@ class FakeSshServer(
     )
 
     internal var observeExchange: ((Exchange) -> Unit)? = null
+    internal var observeNewKeys: (() -> Unit)? = null
     internal var observeHybridSecrets: ((ByteArray, ByteArray) -> Unit)? = null
     internal var installAead: ((PacketIO) -> Unit)? = null
     internal var observeChannel: (String) -> Unit = {}
@@ -157,6 +158,7 @@ class FakeSshServer(
             else -> "SHA-256"
         }
     var corruptKexSignature: Boolean = false
+    internal var signOtherExchangeHash: Boolean = false
     var transformKexServerPublic: (ByteArray) -> ByteArray = { it }
     var truncateKexReply: Boolean = false
     private val receivedDisconnects = Channel<SshMsgDisconnect>(Channel.UNLIMITED)
@@ -446,6 +448,11 @@ class FakeSshServer(
         readerJob.cancel()
     }
 
+    private suspend fun sendNewKeys(io: PacketIO) {
+        writeMutex.withLock { io.writePacket(SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt()) }
+        observeNewKeys?.invoke()
+    }
+
     private suspend fun doFullKex(io: PacketIO) {
         if (initialIgnore) {
             val ignore = SshMsgIgnore().apply {
@@ -462,7 +469,7 @@ class FakeSshServer(
         val ecdhInitRaw = readPacketRaw(io)
         val clientPublic = parseEcdhInit(ecdhInitRaw)
         sendEcdhReply(io, clientKexInitRaw, serverKexInitBytes, clientPublic)
-        writeMutex.withLock { io.writePacket(SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt()) }
+        sendNewKeys(io)
         if (readPacketFiltering(io).first == SshEnums.MessageType.SSH_MSG_NEWKEYS) {
             activateEncryption(io)
         }
@@ -496,7 +503,7 @@ class FakeSshServer(
         val (_, ecdhInitRaw) = packets.receive() // ECDH_INIT
         val clientPublic = parseEcdhInit(ecdhInitRaw)
         sendEcdhReply(io, clientKexInitRaw, serverKexInitBytes, clientPublic)
-        writeMutex.withLock { io.writePacket(SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt()) }
+        sendNewKeys(io)
         packets.receive() // client NEWKEYS (encryption already activated by reader)
         _rekeyCount.update { it + 1 }
     }
@@ -510,7 +517,7 @@ class FakeSshServer(
         val (_, ecdhInitRaw) = packets.receive() // ECDH_INIT
         val clientPublic = parseEcdhInit(ecdhInitRaw)
         sendEcdhReply(io, clientKexInitRaw, serverKexInitBytes, clientPublic)
-        writeMutex.withLock { io.writePacket(SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt()) }
+        sendNewKeys(io)
         packets.receive() // client NEWKEYS (encryption already activated by reader)
         _rekeyCount.update { it + 1 }
     }
@@ -611,7 +618,9 @@ class FakeSshServer(
             sessionId = exchangeHash
         }
 
-        val signature = signExchangeHash(exchangeHash).also {
+        // Keep the wrong-message case distinct from an undecodable signature.
+        val signedHash = if (signOtherExchangeHash) ByteArray(exchangeHash.size) else exchangeHash
+        val signature = signExchangeHash(signedHash).also {
             if (corruptKexSignature) it[0] = (it[0].toInt() xor 1).toByte()
         }
         observeExchange?.invoke(

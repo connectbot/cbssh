@@ -4,7 +4,8 @@ import subprocess
 import sys
 
 from proofs import BUILD, SOURCE
-from mutations import CHANGES, sources
+from mutations import mutations, sources
+from replay import FLOWS, REFUSALS
 from review import inputs_digest
 
 # Reuse the isolated compiler used by TLA+ correspondence.
@@ -12,12 +13,13 @@ sys.path.insert(0, str(SOURCE.parent / "python"))
 from kotlin_refinement import compile_sources
 
 MAIN = "org.connectbot.sshlib.client.verification.CryptoVerifWitness"
-SCENARIOS = ("Accept", "Short", "Long", "InvalidPoint", "BadSignature", "RejectHost",
+SCENARIOS = (*FLOWS, "Short", "Long", "InvalidPoint", "BadSignature", "RejectHost",
              "ChangedHost", "BadRekeySignature", "RejectRekey")
 INPUTS = "transcript trust held proposals versions kexinit pin shares K H signature"
 DERIVATION = "A B C C2 D D2 E F widths"
 RECORDS = "encrypt decrypt header ciphertext tag direction order replay"
-ACTIVE = "activation strict sequence sessionId retired clientData0 serverData0 clientData1 serverData1"
+COUNTERS = "sendSequence receiveSequence"
+ACTIVE = "activation strict sessionId retired clientData0 serverData0 clientData1 serverData1"
 BYTE_CHECKS = "combinerBytes transcriptBytes installedA installedB installedC installedD"
 
 
@@ -25,16 +27,19 @@ def expected(scenario, capture=False):
     if scenario not in SCENARIOS:
         raise ValueError(f"Unknown scenario {scenario}")
     active = ACTIVE.replace("retired", f"retired {BYTE_CHECKS}") if capture else ACTIVE
+    if scenario.startswith("PeerFirst"):
+        for position in range(2):
+            active = active.replace(f"clientData{position} serverData{position}", f"serverData{position} clientData{position}")
     before = f"{INPUTS} {DERIVATION} {RECORDS}"
     if scenario in {"Short", "Long", "InvalidPoint", "BadSignature"}:
         initial = "fixture protocolError untrusted noInstall disconnect"
     elif scenario == "RejectHost":
         initial = f"{before} rejected noInstall"
     else:
-        initial = f"{before} connected {active}"
+        initial = f"{before} {COUNTERS} connected {active}"
     rekey = ""
-    if scenario == "Accept":
-        rekey = f"{before} stale fresh switch {active}"
+    if scenario in FLOWS:
+        rekey = f"{before} stale fresh serverSwitch switch {COUNTERS} {active}"
     elif scenario in {"ChangedHost", "BadRekeySignature"}:
         rekey = "binding untrusted noInstall disconnect"
     elif scenario == "RejectRekey":
@@ -52,6 +57,9 @@ def profiles():
             raise ValueError(f"Invalid or duplicate profile {name}")
         result[name] = fields
     return result
+
+
+CHANGES = tuple(mutations(profiles()))
 
 
 def compare(path, required, trace_ids=None):
@@ -90,8 +98,8 @@ def replay(java, runtime, name, trials, *, capture=False):
             if identifier in required:
                 raise ValueError(f"Duplicate crypto trial {identifier}")
             required[identifier] = wanted
-            if scenario == "Accept" and fault == "-":
-                trace_ids[identifier] = suite
+            if fault == "-" and (scenario in FLOWS or scenario in REFUSALS):
+                trace_ids[identifier] = identifier
             print(identifier, scenario, fault, *suites[suite], file=stream, sep="\t")
     with (BUILD / f"{name}.log").open("w") as log:
         args = [java, "-Xmx1g", "-cp", runtime, MAIN, inputs, output]
@@ -116,10 +124,11 @@ def run(java, compiler, runtime, main_classes):
     print(f"Matched {sum(map(len, baseline.values()))} client observations in {len(baseline)} trials", flush=True)
     private = compile_sources(BUILD / "private", java, compiler, runtime, main_classes, sources())
     # Require the same private classes to pass without each selected fault.
-    clean = [(suite, suite, "Accept", "-", expected("Accept", capture=True)) for suite in profiles()]
+    clean = [(f"{suite}/{scenario}", suite, scenario, "-", expected(scenario, capture=True))
+             for suite in profiles() for scenario in FLOWS]
     captured, capture_traces = replay(java, private, "clean", clean, capture=True)
     print(f"Matched {len(captured) * 2 * len(BYTE_CHECKS.split())} private byte comparisons", flush=True)
-    faults = [(m.name, m.profile, "Accept", m.name, ["Divergence=" + m.divergence]) for m in CHANGES]
+    faults = [(m.name, m.profile, "Accept", m.fault, ["Divergence=" + m.divergence]) for m in CHANGES]
     detected, _ = replay(java, private, "mutants", faults)
     print(f"Detected {len(detected)} implementation controls at their required observations", flush=True)
     result.write_text(json.dumps({"inputs_sha256": inputs, "trials": baseline, "captures": captured, "controls": detected,

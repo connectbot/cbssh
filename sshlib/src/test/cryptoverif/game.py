@@ -49,7 +49,7 @@ def apply(name, args):
             return a == b
         case "if_fun", [condition, a, b]:
             return a if boolean(condition) else b
-        case "Z", [bytes() as data]:
+        case ("Z" | "size"), [bytes() as data]:
             return bytes(len(data))
         case "unpad", [("padr", body, _)]:
             return ("injbot", body)
@@ -73,7 +73,7 @@ def apply(name, args):
               | "Ok" | "g" | "client_proposal" | "server_proposal" | "null_string" | "tag_kex_init"
               | "tag_kexhybrid_init" | "tag_kexhybrid_reply" | "tag_newkeys"), []:
             return name
-        case ("seed" | "extension" | "derive" | "counter" | "seal" | "skp" | "spkgen" | "sskgen"
+        case ("seed" | "extension" | "derive" | "counter" | "position" | "seal" | "skp" | "spkgen" | "sskgen"
               | "concatm" | "concatKEXINIT" | "padr" | "exp" | "kempkgen" | "kemskgen" | "client_init"
               | "server_reply" | "dPRF" | "exchange_prefix" | "string_K" | "digest" | "block_of_hash"
               | "sign_r" | "concatKEXHYBRIDREPLY" | "@tuple" | "Leak"), _:
@@ -85,9 +85,11 @@ def apply(name, args):
 class Game:
     """A deterministic schedule. A return enables only its actual continuations."""
 
-    def __init__(self, tree, name, samples):
+    def __init__(self, tree, name, samples, *, random_scope=None):
         self.name = name
         self.samples = samples
+        self.random_scope = name if random_scope is None else random_scope
+        self.failed_tests = []
         self.events = []
         self.calls = []
         self.trusted = []
@@ -116,6 +118,7 @@ class Game:
         outer, repeat, patterns, body = self.enabled[name]
         self.scope = outer.copy()
         self.oracle = name
+        self.failed_tests.clear()
         if repeat is None:
             del self.enabled[name]
         else:
@@ -143,7 +146,11 @@ class Game:
                 self.variables[key] = value
                 return True
             case ["equal", term]:
-                return self._eval(term) == value
+                expected = self._eval(term)
+                if expected == value:
+                    return True
+                self.failed_tests.append(("equal", expected))
+                return False
             case ["match", symbol, patterns]:
                 return (isinstance(value, tuple) and value[0] == symbol
                         and all(self._match(p, x) for p, x in zip(patterns, value[1:], strict=True)))
@@ -190,14 +197,17 @@ class Game:
                 elif kind == "skeyseed":
                     value = self.samples[kind]
                 else:
-                    value = ("fresh", self.name, kind, binding[1], tuple(self.scope.values()))
+                    value = ("fresh", self.random_scope, kind, binding[1], tuple(self.scope.values()))
                 self._match(binding, value)
                 return self._eval(body)
             case ["insert", "trusted_hosts", [key], body]:
                 self.trusted.append(self._eval(key))
                 return self._eval(body)
             case ["if", condition, yes, no]:
-                return self._eval(yes if boolean(self._eval(condition)) else no)
+                if boolean(self._eval(condition)):
+                    return self._eval(yes)
+                self.failed_tests.append(("guard", condition[:2]))
+                return self._eval(no)
             case ["let", pattern, value, yes, no]:
                 return self._eval(yes if self._match(pattern, self._eval(value)) else no)
             case ["find", indices, defined, condition, yes, no]:

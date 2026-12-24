@@ -59,6 +59,9 @@ object CryptoVerifInputs {
     }
 }
 
+private val accepted = setOf("Accept", "AcceptRight", "PeerFirst", "PeerFirstRight")
+private val traced = accepted + setOf("BadSignature", "BadRekeySignature", "ChangedHost")
+
 private class Decision(
     private val observations: Observations,
     private val staged: () -> Boolean,
@@ -100,9 +103,16 @@ private class Decision(
                 SshEnums.MessageType.SSH_MSG_CHANNEL_DATA.id().toInt() -> observations.event("Sent.C.${sent++}")
             }
 
-            "InboundKeys" -> inbound++
+            "InboundKeys" -> {
+                observations.event("ReceiveNewKeysD")
+                inbound++
+                if (inbound == outbound) observations.event("InstalledC")
+            }
 
-            "OutboundKeys" -> outbound++
+            "OutboundKeys" -> {
+                outbound++
+                if (inbound == outbound) observations.event("InstalledC")
+            }
         }
     }
 
@@ -115,6 +125,7 @@ private class ExchangeTrial(
     private val profile: VerificationProfile,
     private val scenario: String,
     private val capture: Boolean,
+    private val fault: String,
 ) {
     val observations = Observations()
     private lateinit var connection: SshConnection
@@ -122,8 +133,18 @@ private class ExchangeTrial(
     private lateinit var server: FakeSshServer
     private var exchange: FakeSshServer.Exchange? = null
     private var protection: CryptoVerifEpoch? = null
+    private var beforeReply: Long? = null
+    private var afterNewKeys: Long? = null
     private var installed = 0
     private var combined: ByteArray? = null
+
+    // Only the private JVM copies read this property. A rekey record control
+    // must leave the old-key exchange packets untouched.
+    private fun selectFault(records: Boolean = false) {
+        val site = fault.substringAfter('.')
+        val enabled = fault.startsWith("${observations.epoch}.") && site.startsWith("record-") == records
+        System.setProperty("cbssh.crypto.fault", if (enabled) site else "-")
+    }
 
     private fun install(io: PacketIO) {
         val keys = checkNotNull(protection)
@@ -132,6 +153,7 @@ private class ExchangeTrial(
         // PacketIO's first argument is always its sending direction.
         io.enableAead(keys.toClient, keys.fromClient)
         installed++
+        observations.event("InstalledS")
     }
 
     private fun configurePeer() {
@@ -140,11 +162,16 @@ private class ExchangeTrial(
         server.strictExchange = true
         server.observeExchange = {
             exchange = it
+            beforeReply = protection?.toClient?.count
             observations.event("endS")
+        }
+        server.observeNewKeys = {
+            afterNewKeys = protection?.toClient?.count
+            observations.event("SendNewKeysD")
         }
         if (capture) server.observeHybridSecrets = { pq, classical -> combined = pq + classical }
         server.installAead = ::install
-        server.corruptKexSignature = scenario == "BadSignature"
+        server.signOtherExchangeHash = scenario == "BadSignature"
         server.transformKexServerPublic = { share ->
             when (scenario) {
                 "Short" -> share.copyOf(share.size - 1)
@@ -165,18 +192,43 @@ private class ExchangeTrial(
     private suspend fun transfer(session: SessionChannel, keys: CryptoVerifEpoch) = with(observations) {
         val sent = keys.fromClient.count
         val received = keys.toClient.count
-        repeat(2) { index ->
-            val outgoing = "$epoch request $index".encodeToByteArray()
-            val incoming = "$epoch reply $index".encodeToByteArray()
+        fun payload(text: String): ByteArray {
+            val data = text.encodeToByteArray()
+            if (scenario.endsWith("Right")) data.fill(0)
+            return data
+        }
+
+        fun delivered(direction: Char, index: Int, actual: ByteArray) {
+            val choice = if (actual.all { it == 0.toByte() }) "right" else "left"
+            event("Delivered.$direction.$index.$choice.${actual.size}")
+        }
+
+        suspend fun fromClient(index: Int) {
+            val outgoing = payload("$epoch request $index")
             session.write(outgoing)
-            val receivedByPeer = server.awaitChannelData().data().data()
-            expect("clientData$index", outgoing.contentEquals(receivedByPeer) && keys.fromClient.count == sent + index + 1)
-            event("Delivered.C.$index")
+            val actual = server.awaitChannelData().data().data()
+            expect("clientData$index", outgoing.contentEquals(actual) && keys.fromClient.count == sent + index + 1)
+            delivered('C', index, actual)
+        }
+
+        suspend fun fromServer(index: Int) {
+            val incoming = payload("$epoch reply $index")
             server.sendChannelData(session.localChannelNumber, incoming)
             check(keys.toClient.count == received + index + 1)
             event("Sent.D.$index")
-            expect("serverData$index", incoming.contentEquals(session.read()) && keys.toClient.count == received + index + 1)
-            event("Delivered.D.$index")
+            val actual = checkNotNull(session.read())
+            expect("serverData$index", incoming.contentEquals(actual) && keys.toClient.count == received + index + 1)
+            delivered('D', index, actual)
+        }
+
+        repeat(2) { index ->
+            if (scenario.startsWith("PeerFirst")) {
+                fromServer(index)
+                fromClient(index)
+            } else {
+                fromClient(index)
+                fromServer(index)
+            }
         }
     }
 
@@ -188,16 +240,24 @@ private class ExchangeTrial(
         expect("held", decision.installed(prior) && installed == prior)
         next.verifyInputs(connection, pin, checkNotNull(decision.offered))
         next.verifyDerivation()
+        selectFault(records = true)
         next.verifyRecords(previous)
+        selectFault()
         protection = next
         next
+    }
+
+    // A missing reset can already prevent the first protected service request
+    // or reply. Check each wire counter before asking whether connect succeeded.
+    private fun counters(keys: CryptoVerifEpoch) = with(observations) {
+        val io = connection.field("packetIO") as PacketIO
+        expect("sendSequence", io.counter("send") == keys.fromClient.count)
+        expect("receiveSequence", io.counter("receive") == keys.toClient.count)
     }
 
     private fun active(keys: CryptoVerifEpoch, count: Int) = with(observations) {
         expect("activation", decision.installed(count) && installed == count)
         expect("strict", connection.machine.isStrictKexEnabled())
-        val io = connection.field("packetIO") as PacketIO
-        expect("sequence", io.counter("send") == keys.fromClient.count && io.counter("receive") == keys.toClient.count)
         expect("sessionId", keys.sessionId.contentEquals(connection.field("sessionId") as? ByteArray))
         expect("retired", connection.field("sharedSecret") == null && connection.field("exchangeHash") == null)
         event("Active")
@@ -206,16 +266,26 @@ private class ExchangeTrial(
     private suspend fun refused(prior: Int) = with(observations) {
         expect("untrusted", decision.offered == null)
         expect("noInstall", decision.installed(prior) && installed == prior)
-        expect("disconnect", server.awaitDisconnect().reasonCode() == SshEnums.DisconnectReason.SSH_DISCONNECT_KEY_EXCHANGE_FAILED)
+        val disconnect = server.awaitDisconnect()
+        expect("disconnect", disconnect.reasonCode() == SshEnums.DisconnectReason.SSH_DISCONNECT_KEY_EXCHANGE_FAILED)
+        if (scenario in traced) {
+            val cause = when (disconnect.description().value()) {
+                "Host key changed during re-key" -> "pin"
+                "Server signature verification failed" -> "signature"
+                else -> error("Unexpected reason for rejecting the exchange")
+            }
+            event("Rejected.$cause")
+        }
     }
 
     private suspend fun TestScope.exchangeBoth() {
+        selectFault()
         val pin = server.serverHostKeyBlob
         val handshake = backgroundScope.async { connection.connect() }
         val initialInputs = CryptoVerifInputs.during(capture) { runCurrent() }
         if (scenario in setOf("Short", "Long", "InvalidPoint", "BadSignature")) {
             val reply = checkNotNull(exchange)
-            val validSignature = CryptoVerifEpoch(profile, reply, observations, null).signatureValid()
+            val offered = CryptoVerifEpoch(profile, reply, observations, null)
             val share = reply.serverShare
             val intended = when (scenario) {
                 "Short" -> share.size == profile.serverSize - 1
@@ -223,7 +293,11 @@ private class ExchangeTrial(
                 "InvalidPoint" -> share.size == profile.serverSize && share.takeLast(32).all { it == 0.toByte() }
                 else -> share.size == profile.serverSize
             }
-            observations.expect("fixture", intended && validSignature == (scenario != "BadSignature"))
+            val wrongHash = scenario == "BadSignature"
+            observations.expect(
+                "fixture",
+                intended && offered.signatureValid() != wrongHash && (!wrongHash || offered.signatureValid(otherHash = true)),
+            )
             observations.expect("protocolError", handshake.isCompleted && handshake.await() is ConnectResult.ProtocolError)
             refused(0)
             return
@@ -236,6 +310,7 @@ private class ExchangeTrial(
             observations.expect("noInstall", installed == 0 && decision.installed(0))
             return
         }
+        counters(initial)
         observations.expect("connected", handshake.isCompleted && handshake.await() is ConnectResult.Success)
         active(initial, 1)
         if (capture) initial.checkObservedBytes(initialInputs, initialKeys, checkNotNull(combined))
@@ -247,11 +322,12 @@ private class ExchangeTrial(
         transfer(session, initial)
 
         observations.epoch = "rekey"
+        selectFault()
         exchange = null
         decision.offered = null
         decision.release = CompletableDeferred()
         if (scenario == "ChangedHost") server.rotateHostKey()
-        server.corruptKexSignature = scenario == "BadRekeySignature"
+        server.signOtherExchangeHash = scenario == "BadRekeySignature"
         combined = null
         server.initiateRekey()
         val nextInputs = CryptoVerifInputs.during(capture) { runCurrent() }
@@ -261,6 +337,7 @@ private class ExchangeTrial(
             observations.expect(
                 "binding",
                 offered.signatureValid() == (scenario == "ChangedHost") &&
+                    (scenario != "BadRekeySignature" || offered.signatureValid(otherHash = true)) &&
                     pin.contentEquals(reply.hostKey) == (scenario == "BadRekeySignature"),
             )
             refused(1)
@@ -280,12 +357,18 @@ private class ExchangeTrial(
             observations.expect("noInstall", installed == 1 && decision.installed(1))
             return
         }
-        check(scenario == "Accept")
+        check(scenario in accepted)
+        // The server sent exactly its signed reply and NEWKEYS under the old key.
+        observations.expect(
+            "serverSwitch",
+            checkNotNull(beforeReply) + 2 == oldReceived && afterNewKeys == oldReceived && decision.inbound == 2,
+        )
         observations.expect(
             "switch",
             initial.fromClient.count == oldSent + 1 && initial.toClient.count == oldReceived &&
                 server.rekeyCount.value == 1 && next.fromClient.count == 0L && next.toClient.count == 0L,
         )
+        counters(next)
         active(next, 2)
         if (capture) next.checkObservedBytes(nextInputs, nextKeys, checkNotNull(combined))
         transfer(session, next)
@@ -296,7 +379,7 @@ private class ExchangeTrial(
         val (clientSide, serverSide) = PipedTransport.create()
         server = FakeSshServer(serverSide, backgroundScope, dispatcher)
         configurePeer()
-        server.start(ignoreTransportErrors = scenario != "Accept")
+        server.start(ignoreTransportErrors = scenario !in accepted)
         connection = SshConnection(
             transport = clientSide,
             hostKeyVerifier = decision,
@@ -328,9 +411,8 @@ internal object CryptoVerifWitness {
                 val parts = line.split('\t')
                 val (id, scenario, fault) = parts
                 require(parts.size == 10)
-                System.setProperty("cbssh.crypto.fault", fault)
-                require(!capture || (scenario == "Accept" && fault == "-"))
-                val trial = ExchangeTrial(VerificationProfile(parts.drop(3)), scenario, capture)
+                require(!capture || (scenario in accepted && fault == "-"))
+                val trial = ExchangeTrial(VerificationProfile(parts.drop(3)), scenario, capture, fault)
                 val result = try {
                     trial.run()
                     trial.observations.passed.joinToString(",")
@@ -339,7 +421,7 @@ internal object CryptoVerifWitness {
                 } catch (failure: Throwable) {
                     throw AssertionError("Incomplete crypto observation $id $scenario", failure)
                 }
-                val trace = if (scenario == "Accept" && fault == "-") {
+                val trace = if (scenario in traced && fault == "-") {
                     "\t" + trial.observations.trace.joinToString(",")
                 } else {
                     ""

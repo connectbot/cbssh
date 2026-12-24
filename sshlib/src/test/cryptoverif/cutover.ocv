@@ -3,7 +3,7 @@ type material [large, fixed].
 type secretK [large, fixed].
 type hash [large, fixed].
 type label [fixed].
-const A, C: label.
+const A, B, C, D: label.
 fun seed(hash, label, hash): bitstring [data].
 proba Pkdf.
 expand PRF(secretK, bitstring, material, derive, Pkdf).
@@ -19,10 +19,10 @@ proba Pprivacy.
 proba Pintegrity.
 expand AEAD_nonce(material, bitstring, ciphertext, header, nonce, seal, openPacket, ok, Z, Pprivacy, Pintegrity).
 
-(* The client-to-server stream around one strict rekey. Both peers have
+(* Both directions around one strict rekey. Both peers have
    agreed on the exchange hashes. Use a two-record old epoch and reset to
    its first position under the new key. NEWKEYS is a public control record
-   with fixed framing. The two data records carry equal-length challenges. *)
+   with fixed framing. All four data records carry equal-length challenges. *)
 const first, switchAt: seq.
 const newKeys: bitstring.
 const newKeysHeader: header.
@@ -40,6 +40,20 @@ query s <= N, sid, h: hash;
 query s <= N, sid, h: hash, a: header, p: bitstring;
     inj-event(ReadNew(s,sid,h,a,p)) ==> inj-event(WriteNew(s,sid,h,a,p)) && event(SwitchRead(s,sid,h)).
 
+event WriteOldD(N, header, bitstring).
+event ReadOldD(N, header, bitstring).
+event SwitchSendD(N, hash, hash).
+event SwitchReadD(N, hash, hash).
+event WriteNewD(N, hash, hash, header, bitstring).
+event ReadNewD(N, hash, hash, header, bitstring).
+
+query s <= N, a: header, p: bitstring;
+    inj-event(ReadOldD(s,a,p)) ==> inj-event(WriteOldD(s,a,p)).
+query s <= N, sid, h: hash;
+    inj-event(SwitchReadD(s,sid,h)) ==> inj-event(SwitchSendD(s,sid,h)).
+query s <= N, sid, h: hash, a: header, p: bitstring;
+    inj-event(ReadNewD(s,sid,h,a,p)) ==> inj-event(WriteNewD(s,sid,h,a,p)) && event(SwitchReadD(s,sid,h)).
+
 process
 foreach i <= N do
     Install(firstH: hash, currentH: hash) :=
@@ -49,7 +63,11 @@ foreach i <= N do
         v1 <- derive(K1, seed(currentH, A, firstH));
         k0 <- derive(K0, seed(firstH, C, firstH));
         k1 <- derive(K1, seed(currentH, C, firstH));
-        return (v0, v1);
+        v0D <- derive(K0, seed(firstH, B, firstH));
+        v1D <- derive(K1, seed(currentH, B, firstH));
+        k0D <- derive(K0, seed(firstH, D, firstH));
+        k1D <- derive(K1, seed(currentH, D, firstH));
+        return (v0, v1, v0D, v1D);
         ((Send(a0: header, left0: bitstring, right0: bitstring) :=
             if Z(left0) = Z(right0) then
             p0 <- diff[left0, right0];
@@ -75,4 +93,31 @@ foreach i <= N do
                 ReceiveNext(b1: header, c1: ciphertext) :=
                     let ok(m1) = openPacket(c1, b1, k1, counter(v1, first)) in
                     event ReadNew(i, firstH, currentH, b1, m1);
+                    return)
+        |
+         (SendD(a0D: header, left0D: bitstring, right0D: bitstring) :=
+            if Z(left0D) = Z(right0D) then
+            p0D <- diff[left0D, right0D];
+            event WriteOldD(i,a0D,p0D);
+            return (seal(p0D, a0D, k0D, counter(v0D, first)));
+            SendNewKeysD() :=
+                event SwitchSendD(i, firstH, currentH);
+                return (seal(newKeys, newKeysHeader, k0D, counter(v0D, switchAt)));
+                SendNextD(a1D: header, left1D: bitstring, right1D: bitstring) :=
+                    if Z(left1D) = Z(right1D) then
+                    p1D <- diff[left1D, right1D];
+                    event WriteNewD(i, firstH, currentH, a1D, p1D);
+                    return (seal(p1D, a1D, k1D, counter(v1D, first))))
+        |
+         (ReceiveD(b0D: header, c0D: ciphertext) :=
+            let ok(m0D) = openPacket(c0D, b0D, k0D, counter(v0D, first)) in
+            event ReadOldD(i,b0D,m0D);
+            return;
+            ReceiveNewKeysD(transitionD: ciphertext) :=
+                let ok(=newKeys) = openPacket(transitionD, newKeysHeader, k0D, counter(v0D, switchAt)) in
+                event SwitchReadD(i, firstH, currentH);
+                return;
+                ReceiveNextD(b1D: header, c1D: ciphertext) :=
+                    let ok(m1D) = openPacket(c1D, b1D, k1D, counter(v1D, first)) in
+                    event ReadNewD(i, firstH, currentH, b1D, m1D);
                     return))
