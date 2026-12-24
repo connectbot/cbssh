@@ -419,14 +419,16 @@ tasks.named("check") {
 val verificationJava = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(17))
 }
+// Python receives a classpath string in doFirst. Depend on the file collection
+// so a standalone replay also builds runtime artifacts such as :protocol:jar.
+val replayClasspath = sourceSets.test.get().runtimeClasspath
 listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamples", "Comparisons", "ChannelFlow", "System", "Contracts").forEach { profile ->
     tasks.register<Exec>("checkTla$profile") {
         group = "verification"
         description = "Runs isolated SSH TLC $profile checks"
-        val runtime = sourceSets.test.get().runtimeClasspath
         if (profile != "Extended") dependsOn(clearFormalEvidence)
         val replayKotlin = profile in setOf("Counterexamples", "ChannelFlow", "System")
-        if (replayKotlin) dependsOn(tasks.testClasses)
+        if (replayKotlin) dependsOn(replayClasspath)
         doFirst {
             commandLine(
                 "python3",
@@ -435,7 +437,7 @@ listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamp
                 verificationJava.get().executablePath.asFile.absolutePath,
                 file(requireNotNull(tla2toolsJar.orNull) { "Set TLA2TOOLS_JAR" }).absolutePath,
             )
-            if (replayKotlin) args(runtime.asPath)
+            if (replayKotlin) args(replayClasspath.asPath)
         }
     }
 }
@@ -462,9 +464,8 @@ listOf("Implementation", "Correspondence").forEach { profile ->
     tasks.register<Exec>("checkTla$profile") {
         group = "verification"
         description = "Checks Kotlin $profile traces and seeded implementation defects against TLC"
-        dependsOn(tasks.testClasses, clearFormalEvidence)
+        dependsOn(replayClasspath, clearFormalEvidence)
         val compiler = configurations.named("kotlinCompilerClasspath")
-        val runtime = sourceSets.test.get().runtimeClasspath
         val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
         doFirst {
             commandLine(
@@ -475,7 +476,7 @@ listOf("Implementation", "Correspondence").forEach { profile ->
                 verificationJava.get().executablePath.asFile.absolutePath,
                 file(requireNotNull(tla2toolsJar.orNull) { "Set TLA2TOOLS_JAR" }).absolutePath,
                 compiler.get().asPath,
-                runtime.asPath,
+                replayClasspath.asPath,
                 mainClasses.get().asFile.absolutePath,
             )
         }
