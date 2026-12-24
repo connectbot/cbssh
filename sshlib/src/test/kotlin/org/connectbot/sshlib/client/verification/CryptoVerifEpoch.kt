@@ -29,7 +29,6 @@ import org.connectbot.sshlib.transport.TransportException
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.Signature
-import java.security.SignatureException
 
 internal class VerificationProfile(row: List<String>) {
     val kex = row[0]
@@ -119,15 +118,10 @@ internal class CryptoVerifEpoch(
         observations.expect("transcript", actual.contentEquals(hash))
     }
 
-    fun signatureValid(): Boolean = Signature.getInstance("Ed25519").run {
+    fun signatureValid(otherHash: Boolean = false): Boolean = Signature.getInstance("Ed25519").run {
         initVerify(exchange.signingKey)
-        update(hash)
-        try {
-            verify(exchange.signature)
-        } catch (_: SignatureException) {
-            // A malformed Ed25519 point can be reported as a decoding error.
-            false
-        }
+        update(if (otherHash) ByteArray(hash.size) else hash)
+        verify(exchange.signature)
     }
 
     fun verifyInputs(connection: SshConnection, pin: ByteArray, offered: PublicKey) = with(observations) {
@@ -220,7 +214,13 @@ internal class CryptoVerifEpoch(
         val sender = outgoing()
         val receiver = receive()
         expect("encrypt", (0L..1L).all { seal(send, it, plain).matches(seal(sender, it, plain)) })
-        expect("decrypt", plain.contentEquals(open(receiver, 0, first)) && plain.contentEquals(open(receiver, 1, second)))
+        val opened = try {
+            plain.contentEquals(open(receiver, 0, first)) && plain.contentEquals(open(receiver, 1, second))
+        } catch (failure: TransportException) {
+            if (failure.message !in setOf("AEAD authentication failed", "ChaCha20-Poly1305 authentication failed")) throw failure
+            false
+        }
+        expect("decrypt", opened)
         fun reject(name: String, frame: Frame, target: PacketAead = receive(), seq: Long = 0) {
             val failure = runCatching { open(target, seq, frame) }.exceptionOrNull()
             expect(name, failure is TransportException)

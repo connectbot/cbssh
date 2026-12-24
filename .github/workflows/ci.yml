@@ -83,6 +83,19 @@ jobs:
             sshlib/build/cryptoverif/proofs.json
             sshlib/build/cryptoverif/witnesses.json
             sshlib/build/cryptoverif/bindings.json
+            sshlib/build/cryptoverif/observed.tsv
+            sshlib/build/cryptoverif/observed-bounds.tsv
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve changed assumptions and symbolic bounds
+        if: failure() && hashFiles('sshlib/build/cryptoverif/review.diff') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cryptoverif-review
+          path: |
+            sshlib/build/cryptoverif/review.diff
+            sshlib/build/cryptoverif/observed.tsv
+            sshlib/build/cryptoverif/observed-bounds.tsv
           if-no-files-found: error
           retention-days: 14
 

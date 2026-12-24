@@ -1,0 +1,119 @@
+--- a/rfc10042.m4.ocv
++++ b/traffic.m4.ocv
+@@ -54 +54,2 @@
+-key. The two fixed-width fields in each hybrid share are PQ first. Group
++key. Application traffic extension by ConnectBot contributors, 2026-12-24.
++The two fixed-width fields in each hybrid share are PQ first. Group
+@@ -97,0 +99,5 @@
++      (* Prove challenge confidentiality separately from queries that
++         mention the installed keys in their event parameters. *)
++      focus "query secret diff_bit [cv_bit]";
++      simplify;
++      auto;
+@@ -126 +132 @@
+-      insert before_nth 1 "HS: hash <-" "HS0 <- h(sidS, r_42); tuple_keysS <- tuple(HS0, ffinal(r_42, HS0)); ";
++      insert before_nth 1 "HS: hash <-" "HS0 <- h(sidS, r_41); tuple_keysS <- tuple(HS0, ffinal(r_41, HS0)); ";
+@@ -130 +136 @@
+-      insert before_nth 1 "HC: hash <-" "HC0 <- h(sidC, r_42[jS_1]); tuple_keysC0 <- tuple(HC0, ffinal(r_42[jS_1], HC0)); ";
++      insert before_nth 1 "HC: hash <-" "HC0 <- h(sidC, r_41[jS_1]); tuple_keysC0 <- tuple(HC0, ffinal(r_41[jS_1], HC0)); ";
+@@ -134 +140 @@
+-      insert before_nth 2 "HC: hash <-" "HC1 <- h(sidC, r_42[u_6]); tuple_keysC1 <- tuple(HC1, ffinal(r_42[u_6], HC1)); ";
++      insert before_nth 2 "HC: hash <-" "HC1 <- h(sidC, r_41[u_6]); tuple_keysC1 <- tuple(HC1, ffinal(r_41[u_6], HC1)); ";
+@@ -138 +144 @@
+-      insert before_nth 5 "HC: hash <-" "HC2 <- h(sidC, r_42[w]); tuple_keysC2 <- tuple(HC2, ffinal(r_42[w], HC2)); ";
++      insert before_nth 5 "HC: hash <-" "HC2 <- h(sidC, r_41[w]); tuple_keysC2 <- tuple(HC2, ffinal(r_41[w], HC2)); ";
+@@ -144,0 +151,5 @@
++      (* Prove challenge confidentiality separately from queries that
++         mention the installed keys in their event parameters. *)
++      focus "query secret diff_bit [cv_bit]";
++      simplify;
++      auto;
+@@ -280,10 +291,13 @@
+-(* Secret *)
+-
+-query secret IVCS public_vars IVSS, EKCS, EKSS, MKCS, MKSS.
+-query secret IVSS public_vars IVCS, EKCS, EKSS, MKCS, MKSS.
+-query secret EKCS public_vars IVCS, IVSS, EKSS, MKCS, MKSS.
+-query secret EKSS public_vars IVCS, IVSS, EKCS, MKCS, MKSS.
+-query secret MKCS public_vars IVCS, IVSS, EKCS, EKSS, MKSS.
+-query secret MKSS public_vars IVCS, IVSS, EKCS, EKSS, MKCS.
+-
+-(* Authentication property *)
++(* C packets travel from client to server. D packets travel from server
++   to client. Each role uses its own exchange outputs after NEWKEYS.
++   Only qualified sessions can use these application oracles. *)
++param NSendC, NSendD, NReadC, NReadD.
++type seq [fixed].
++type packet.
++type header [fixed].
++type nonce [fixed].
++fun position(iv, seq): nonce.
++equation forall v: iv, n, m: seq; (position(v,n) = position(v,m)) = (n = m).
++proba Pprivacy.
++proba Pintegrity.
++expand AEAD_nonce(symkey, bitstring, packet, header, nonce, seal, openPacket, ok, size, Pprivacy, Pintegrity).
+@@ -293,8 +307,15 @@
+-
+-query forall sid: bitstring, keys: bitstring;
+-      inj-event(endC(sid, keys)) ==> exists i <= NS; inj-event(endS(sid, keys, i))
+-      public_vars IVCS, IVSS, EKCS, EKSS, MKCS, MKSS.
+-
+-query forall sid: bitstring, keys, keys2: bitstring, i<=NS, i2<=NS;
+-      event(endS(sid, keys, i)) && event(endS(sid, keys2, i2)) ==>  i=i2
+-      public_vars IVCS, IVSS, EKCS, EKSS, MKCS, MKSS.
++event InstalledC(bitstring, bitstring).
++event InstalledS(bitstring, bitstring).
++event SentC(bitstring, bitstring, seq, header, bitstring).
++event SentD(bitstring, bitstring, seq, header, bitstring).
++event ReceivedC(bitstring, bitstring, seq, header, bitstring).
++event ReceivedD(bitstring, bitstring, seq, header, bitstring).
++
++query forall id, keys, p: bitstring, n: seq, hdr: header;
++    inj-event(ReceivedC(id, keys, n, hdr, p)) ==>
++        inj-event(SentC(id, keys, n, hdr, p)) && event(InstalledC(id, keys)) && event(InstalledS(id, keys)) &&
++        event(endC(id, keys)) && (exists i <= NS; event(endS(id, keys, i))).
++query forall id, keys, p: bitstring, n: seq, hdr: header;
++    inj-event(ReceivedD(id, keys, n, hdr, p)) ==>
++        inj-event(SentD(id, keys, n, hdr, p)) && event(InstalledC(id, keys)) && event(InstalledS(id, keys)) &&
++        event(endC(id, keys)) && (exists i <= NS; event(endS(id, keys, i))).
+@@ -373 +394 @@
+-          return (HS, leakval, pad(concatm(tag_kexhybrid_reply, concatKEXHYBRIDREPLY(pkS, server_reply(ctS, fS), sS))));
++          return (HS, leakval, pad(concatm(tag_kexhybrid_reply, concatKEXHYBRIDREPLY(pkS, server_reply(ctS, fS), sS))), pad(concatm(tag_newkeys, null_string)));
+@@ -381 +402,17 @@
+-	   return (pad(concatm(tag_newkeys, null_string))).
++          if leakval = Ok then
++          event InstalledS((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0));
++          return;
++          ((foreach lD <= NSendD do WriteD(nD: seq, aD: header, leftD: bitstring, rightD: bitstring) :=
++              if size(leftD) = size(rightD) then
++              find prior <= NSendD suchthat defined(wroteD[prior,iS]) && wroteD[prior,iS] = nD then yield else
++              wroteD: seq <- nD;
++              bodyD <- diff[leftD, rightD];
++              event SentD((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0), nD, aD, bodyD);
++              return (seal(bodyD, aD, EKSS0, position(IVSS0, nD))))
++          |
++           (foreach rC <= NReadC do ReadC(mC: seq, bC: header, cC: packet) :=
++              find prior <= NReadC suchthat defined(readC[prior,iS]) && readC[prior,iS] = mC then yield else
++              let ok(pC) = openPacket(cC, bC, EKCS0, position(IVCS0, mC)) in
++              readC: seq <- mC;
++              event ReceivedC((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0), mC, bC, pC);
++              return (true))).
+@@ -434 +471,17 @@
+- 	  return.
++          if leakval = Ok then
++          event InstalledC((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC));
++          return;
++          ((foreach lC <= NSendC do WriteC(nC: seq, aC: header, leftC: bitstring, rightC: bitstring) :=
++              if size(leftC) = size(rightC) then
++              find prior <= NSendC suchthat defined(wroteC[prior,iC]) && wroteC[prior,iC] = nC then yield else
++              wroteC: seq <- nC;
++              bodyC <- diff[leftC, rightC];
++              event SentC((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC), nC, aC, bodyC);
++              return (seal(bodyC, aC, EKCC, position(IVCC, nC))))
++          |
++           (foreach rD <= NReadD do ReadD(mD: seq, bD: header, cD: packet) :=
++              find prior <= NReadD suchthat defined(readD[prior,iC]) && readD[prior,iC] = mD then yield else
++              let ok(pD) = openPacket(cD, bD, EKSC, position(IVSC, mD)) in
++              readD: seq <- mD;
++              event ReceivedD((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC), mD, bD, pD);
++              return (true))).

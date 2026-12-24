@@ -57,6 +57,10 @@ def build(directory):
     template.write_text(header + marker + "".join(line.rstrip() + "\n" for line in body.splitlines()))
     subprocess.run(["patch", "--batch", "--fuzz=0", template, SOURCE / "rfc10042.patch"],
                    cwd=root, check=True, timeout=15)
+    traffic = root / "traffic.m4.ocv"
+    shutil.copyfile(template, traffic)
+    subprocess.run(["patch", "--batch", "--fuzz=0", traffic, SOURCE / "traffic.patch"],
+                   cwd=root, check=True, timeout=15)
     return root
 
 
@@ -68,24 +72,27 @@ class Case:
     library: str = "default"
 
 
+def configurations(stem, model, group, method):
+    yield Case(stem, model, group)
+    if method == "KEM":
+        yield Case(stem + "-pq", model, group, "pq")
+
+
 def cases(root):
     legacy = root / "cv2OCaml" / "ssh"
     yield Case("upstream-auth", legacy / "ssh.ocv", "legacy-auth")
     yield Case("upstream-keys", legacy / "ssh-secrecy-key-indiff.ocv", "legacy-keys")
-    for stage in ("upstream", "initial", "rekey"):
-        for method, flag in (("ODH", "PRF_ODH"), ("KEM", "PRF_OKEM")):
-            stem = stage + "-" + method.lower()
-            if stage == "upstream":
-                model = root / "examples" / "pq-ssh" / f"ssh.{method}.ocv"
-            else:
+    for method, flag in (("ODH", "PRF_ODH"), ("KEM", "PRF_OKEM")):
+        original = root / "examples" / "pq-ssh" / f"ssh.{method}.ocv"
+        yield from configurations("upstream-" + method.lower(), original, "hybrid", method)
+        for epoch in ("initial", "rekey"):
+            flags = ["-D", flag] + (["-D", "REKEY"] if epoch == "rekey" else [])
+            for group, prefix, template in (("hybrid", "", "rfc10042.m4.ocv"), ("traffic", "traffic-", "traffic.m4.ocv")):
+                stem = prefix + epoch + "-" + method.lower()
                 model = root / f"{stem}.ocv"
-                flags = ["-D", flag] + (["-D", "REKEY"] if stage == "rekey" else [])
                 with model.open("w") as out:
-                    subprocess.run(["m4", *flags, "rfc10042.m4.ocv"], cwd=root,
-                                   stdout=out, check=True, timeout=15)
-            yield Case(stem, model, "hybrid")
-            if method == "KEM":
-                yield Case(stem + "-pq", model, "hybrid", "pq")
+                    subprocess.run(["m4", *flags, template], cwd=root, stdout=out, check=True, timeout=15)
+                yield from configurations(stem, model, group, method)
     yield Case("key-schedule", SOURCE / "key-schedule.ocv", "schedule")
     yield Case("records", SOURCE / "records.ocv", "records")
     yield Case("cutover", SOURCE / "cutover.ocv", "cutover")
@@ -99,17 +106,19 @@ class Control:
     parent: str
     edits: tuple[tuple[str, str], ...]
     conclusions: tuple[str, ...]
-    changed_terms: tuple[str, ...]
-    divergence: str
+    changed_terms: tuple[str, ...] = ()
+    divergence: str | None = None
 
-    def model(self, root, name, parent):
-        source = parent.model.read_text()
+    def apply(self, name, source):
         for before, after in self.edits:
-            if source.count(before) != 1:
+            if before == after or source.count(before) != 1:
                 raise ValueError(f"Stale model control {name} at {before}")
             source = source.replace(before, after)
+        return source
+
+    def model(self, root, name, parent):
         path = root / f"{name}.ocv"
-        path.write_text(source)
+        path.write_text(self.apply(name, parent.model.read_text()))
         return replace(parent, name=name, model=path)
 
 
@@ -155,6 +164,19 @@ CONTROLS = {
         (("event ReadNew(i, firstH, currentH, b1, m1);", "event ReadNew(i, firstH, currentH, b1, newKeys);"),),
         ("inj-event(ReadNew(",), ("read-new",), "New",
     ),
+    "wrong-old-D": Control(
+        "cutover", (("event ReadOldD(i,b0D,m0D);", "event ReadOldD(i,b0D,newKeys);"),),
+        ("inj-event(ReadOldD(",), ("read-old-D",), "OldD",
+    ),
+    "wrong-cutover-D": Control(
+        "cutover", (("event SwitchReadD(i, firstH, currentH);", "event SwitchReadD(i, currentH, firstH);"),),
+        ("inj-event(ReadNewD(", "inj-event(SwitchReadD("), ("receive-switch-D",), "switchD",
+    ),
+    "wrong-new-D": Control(
+        "cutover",
+        (("event ReadNewD(i, firstH, currentH, b1D, m1D);", "event ReadNewD(i, firstH, currentH, b1D, newKeys);"),),
+        ("inj-event(ReadNewD(",), ("read-new-D",), "NewD",
+    ),
     "swapped-kexinit": Control(
         "initial-kem",
         (("exchange_prefix(idCC, idSC, initCC, initSC,", "exchange_prefix(idCC, idSC, initSC, initCC,"),
@@ -163,12 +185,60 @@ CONTROLS = {
     ),
 }
 
+# Alter a copy of each historical example. Keep the upstream runs intact
+# and do not assign Kotlin observations to these reference configurations.
+for example in ("auth", "keys", *VARIANTS):
+    parent = f"upstream-{example}"
+    for role in "CS":
+        if example in ("auth", "keys"):
+            prefix = f"event end{role}(idC{role}, idS{role}, "
+            a, b = f"initC{role}", f"initS{role}"
+        else:
+            prefix = f"event end{role}(sid{role}, ("
+            a, b = ("IVCC", "IVSC") if role == "C" else ("IVCS0", "IVSS0")
+        CONTROLS[f"{parent}-wrong-{role}"] = Control(
+            parent, ((f"{prefix}{a}, {b},", f"{prefix}{b}, {a},"),), ("inj-event(endC(",),
+        )
+
+for pair in ("CD", "EF"):
+    a, b = pair
+    CONTROLS["swapped-initial-" + pair] = Control(
+        "key-schedule", ((f"initial{a}Input, initial{b}Input,", f"initial{b}Input, initial{a}Input,"),),
+        ("event(Schedule(",), ("initial-schedule",), "Install",
+    )
+for label in "BCDEF":
+    CONTROLS["wrong-session-" + label] = Control(
+        "key-schedule", ((f"new{label}Input <- seed(current, {label}, sessionId);",
+                          f"new{label}Input <- seed(current, {label}, current);"),),
+        ("event(Schedule(",), ("new" + label,), "Rekey",
+    )
+for prefix, digest, step in (("initial", "sessionId", "Install"), ("new", "current", "Rekey")):
+    for d, other in (("C", "D"), ("D", "C")):
+        # Reusing the other direction's block also loses both individual
+        # secrecy goals, since each goal makes the other block public.
+        CONTROLS[f"wrong-extension-{prefix}-{d}"] = Control(
+            "key-schedule", ((f"{prefix}{d}2Input <- extension({digest}, {prefix}{d});",
+                              f"{prefix}{d}2Input <- extension({digest}, {prefix}{other});"),),
+            (f"secrecy of {prefix}D2 ", f"secrecy of {prefix}C2 ", "event(Schedule("),
+            (prefix + d + "2",), step,
+        )
+
 for stage in ("initial", "rekey"):
     for variant in VARIANTS:
+        parent = f"{stage}-{variant}"
         for name in ("wrong-agreement", "swapped-kexinit"):
-            parent = f"{stage}-{variant}"
             if parent != CONTROLS[name].parent:
                 CONTROLS[f"{name}-{parent}"] = replace(CONTROLS[name], parent=parent)
+        CONTROLS[f"wrong-server-{parent}"] = Control(
+            parent, (("event endS((sidS, HS),", "event endS((HS, sidS),"),),
+            ("inj-event(endC(",), ("issue",), "agreement",
+        )
+        for d in "CD":
+            # A single misreported delivery must lose only its own direction.
+            CONTROLS[f"wrong-traffic-{parent}-{d}"] = Control(
+                f"traffic-{parent}", ((f", m{d}, b{d}, p{d});", f", m{d}, b{d}, null_string);"),),
+                (f"inj-event(Received{d}(",), (f"traffic-receive-{d}",), f"delivery.{d}",
+            )
 
 
 def inventory():
@@ -272,7 +342,8 @@ def run():
     result.unlink(missing_ok=True)
     (BUILD / "coverage.md").unlink(missing_ok=True)
     (BUILD / "bindings.json").unlink(missing_ok=True)
-    (BUILD / "observed.tsv").unlink(missing_ok=True)
+    for artifact in ("observed.tsv", "observed-bounds.tsv", "review.diff"):
+        (BUILD / artifact).unlink(missing_ok=True)
     inputs = inputs_digest()
     logs = BUILD / "proofs"
     if logs.exists():
@@ -288,9 +359,15 @@ def run():
         for name, control in CONTROLS.items():
             plan.append(control.model(root, name, by_name[control.parent]))
         project = {case.name: case for case in plan if not case.name.startswith("upstream-")}
-        replay = verify_games(root, project, CONTROLS)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            rows = list(pool.map(lambda case: prove(root, case, goals[case.goals]), plan))
+        controls = {name: c for name, c in CONTROLS.items() if c.parent in project}
+        # Submit the slowest games first. The reader and prover use separate
+        # output directories and must independently identify the same models.
+        order = sorted(plan, key=lambda c: (c.goals != "traffic", c.goals != "hybrid", "odh" not in c.name))
+        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+            execution = pool.submit(verify_games, root, project, controls)
+            futures = {case.name: pool.submit(prove, root, case, goals[case.goals]) for case in order}
+            replay = execution.result()
+            rows = [futures[case.name].result() for case in plan]
     positive = [row for row in rows if row["name"] not in CONTROLS]
     if replay["models"] != {r["name"]: r["model_sha256"] for r in rows if r["name"] in project}:
         raise ValueError("The models executed during replay differ from the proof inputs")

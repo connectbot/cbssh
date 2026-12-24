@@ -45,9 +45,23 @@ client-open	records	both	decrypt header ciphertext tag direction serverData0 ser
 client-replay	records	both	replay	find u <= NReadD suchthat defined(readD[u,i]) && readD[u,i] = mD then yield else
 iv-context	cutover	both	sessionId installedA	v0 <- derive(K0, seed(firstH, A, firstH)); v1 <- derive(K1, seed(currentH, A, firstH));
 key-context	cutover	both	sessionId installedC	k0 <- derive(K0, seed(firstH, C, firstH)); k1 <- derive(K1, seed(currentH, C, firstH));
-old-record	cutover	initial	activation sequence clientData0	event WriteOld(i,a0,p0); return (seal(p0, a0, k0, counter(v0, first)));
-read-old	cutover	initial	sequence clientData0	let ok(m0) = openPacket(c0, b0, k0, counter(v0, first)) in event ReadOld(i,b0,m0);
+old-record	cutover	initial	activation sendSequence clientData0	event WriteOld(i,a0,p0); return (seal(p0, a0, k0, counter(v0, first)));
+read-old	cutover	initial	sendSequence clientData0	let ok(m0) = openPacket(c0, b0, k0, counter(v0, first)) in event ReadOld(i,b0,m0);
 send-switch	cutover	rekey	switch strict	event SwitchSend(i, firstH, currentH); return (seal(newKeys, newKeysHeader, k0, counter(v0, switchAt)));
 receive-switch	cutover	rekey	switch activation	let ok(=newKeys) = openPacket(transition, newKeysHeader, k0, counter(v0, switchAt)) in event SwitchRead(i, firstH, currentH);
-new-record	cutover	rekey	strict sequence clientData0	event WriteNew(i, firstH, currentH, a1, p1); return (seal(p1, a1, k1, counter(v1, first)))
-read-new	cutover	rekey	sequence clientData0	let ok(m1) = openPacket(c1, b1, k1, counter(v1, first)) in event ReadNew(i, firstH, currentH, b1, m1);
+new-record	cutover	rekey	strict sendSequence clientData0	event WriteNew(i, firstH, currentH, a1, p1); return (seal(p1, a1, k1, counter(v1, first)))
+read-new	cutover	rekey	sendSequence clientData0	let ok(m1) = openPacket(c1, b1, k1, counter(v1, first)) in event ReadNew(i, firstH, currentH, b1, m1);
+iv-context-D	cutover	both	sessionId installedB	v0D <- derive(K0, seed(firstH, B, firstH)); v1D <- derive(K1, seed(currentH, B, firstH));
+key-context-D	cutover	both	sessionId installedD	k0D <- derive(K0, seed(firstH, D, firstH)); k1D <- derive(K1, seed(currentH, D, firstH));
+old-record-D	cutover	initial	activation receiveSequence serverData0	event WriteOldD(i,a0D,p0D); return (seal(p0D, a0D, k0D, counter(v0D, first)));
+read-old-D	cutover	initial	receiveSequence serverData0	let ok(m0D) = openPacket(c0D, b0D, k0D, counter(v0D, first)) in event ReadOldD(i,b0D,m0D);
+send-switch-D	cutover	rekey	serverSwitch strict	event SwitchSendD(i, firstH, currentH); return (seal(newKeys, newKeysHeader, k0D, counter(v0D, switchAt)));
+receive-switch-D	cutover	rekey	serverSwitch activation	let ok(=newKeys) = openPacket(transitionD, newKeysHeader, k0D, counter(v0D, switchAt)) in event SwitchReadD(i, firstH, currentH);
+new-record-D	cutover	rekey	strict receiveSequence serverData0	event WriteNewD(i, firstH, currentH, a1D, p1D); return (seal(p1D, a1D, k1D, counter(v1D, first)))
+read-new-D	cutover	rekey	receiveSequence serverData0	let ok(m1D) = openPacket(c1D, b1D, k1D, counter(v1D, first)) in event ReadNewD(i, firstH, currentH, b1D, m1D);
+install-client	traffic	both	activation installedA installedB installedC installedD	if leakval = Ok then event InstalledC((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC));
+install-server	traffic	both	activation encrypt decrypt	if leakval = Ok then event InstalledS((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0));
+traffic-send-C	traffic	both	installedA installedC clientData0 clientData1	event SentC((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC), nC, aC, bodyC); return (seal(bodyC, aC, EKCC, position(IVCC, nC)))
+traffic-receive-C	traffic	both	clientData0 clientData1	let ok(pC) = openPacket(cC, bC, EKCS0, position(IVCS0, mC)) in readC: seq <- mC; event ReceivedC((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0), mC, bC, pC);
+traffic-send-D	traffic	both	serverData0 serverData1	event SentD((sidS, HS), (IVCS0, IVSS0, EKCS0, EKSS0, MKCS0, MKSS0), nD, aD, bodyD); return (seal(bodyD, aD, EKSS0, position(IVSS0, nD)))
+traffic-receive-D	traffic	both	installedB installedD serverData0 serverData1	let ok(pD) = openPacket(cD, bD, EKSC, position(IVSC, mD)) in readD: seq <- mD; event ReceivedD((sidC, HC), (IVCC, IVSC, EKCC, EKSC, MKCC, MKSC), mD, bD, pD);

@@ -12,6 +12,10 @@ from game import Blocked, Game, build_reader, read_game
 
 VARIANTS = ("odh", "kem", "kem-pq")
 LABELS = "ABCDEF"
+# Independent of how the JVM selects messages and drives its test peer.
+FLOWS = {"Accept": (True, "CD"), "AcceptRight": (False, "CD"),
+         "PeerFirst": (True, "DC"), "PeerFirstRight": (False, "DC")}
+REFUSALS = ("BadSignature", "BadRekeySignature", "ChangedHost")
 
 
 class Divergence(ValueError):
@@ -39,39 +43,107 @@ class Epoch:
     def block(self, label):
         return ("derive", self.secret, self.seed(label))
 
+    def output(self, label):
+        return ("output", self.secret, self.digest, label, self.sid)
 
-def exchange(trees, variant, previous=None):
+    def context(self):
+        return (("@tuple", self.digest[1], self.digest),
+                ("@tuple", *(self.output(label) for label in LABELS)))
+
+
+def exchange(trees, variant, previous=None, *, left=None, reject=None):
+    """Execute either the key-only model or a role pair with application oracles."""
     stage = "initial" if previous is None else "rekey"
-    name = stage + "-" + variant
-    samples = {"skeyseed": "pinned"}
-    if previous:
-        samples["first_H"] = previous.digest
-    game = Game(trees[name], name, samples)
-    host, = game.call("Ostart")
-    require(game.trusted == [host] and host == ("spkgen", "pinned"), name + ".host")
-    client, = game.call("negotiationC")
-    server, = game.call("negotiationS")
-    init, = game.call("key_exchange1C", server)
-    hs, server_ok, reply = game.call("key_exchange2S", "client", "server", client, init)
+    name = ("traffic-" if left is not None else "") + stage + "-" + variant
+    # The key-only and combined games run with the same symbolic cookies,
+    # coins and ephemeral inputs in one epoch. Rekey draws fresh samples.
+    def begin(seed):
+        samples = {"skeyseed": seed, "diff_bit": left}
+        if previous:
+            samples["first_H"] = previous.digest
+        game = Game(trees[name], name, samples, random_scope=(stage, variant))
+        if left is not None:
+            game.call("diff_o")
+        host, = game.call("Ostart")
+        require(game.trusted == [host] and host == ("spkgen", seed), name + ".host")
+        client, = game.call("negotiationC")
+        server, = game.call("negotiationS")
+        init, = game.call("key_exchange1C", server)
+        return game, host, (client, server, init)
+
+    game, host, messages = begin("pinned")
+    peer = game
+    if reject == "ChangedHost":
+        # Change only the host identity. A client pinned to the replacement
+        # key must validate this very reply before the original client sees it.
+        peer, other, alternate = begin("rotated")
+        require(other != host and alternate == messages, name + ".rotated")
+    client, server, init = messages
+    hs, server_ok, reply, *early = peer.call("key_exchange2S", "client", "server", client, init)
+    require(server_ok == "Ok" and [e[0] for e in peer.events] == ["endS"], name + ".server")
+    newkeys = ("concatm", "tag_newkeys", "null_string")
+    if left is not None:
+        require(len(early) == 1 and early[0][1] == newkeys, name + ".serverNEWKEYS")
+    if reject:
+        if peer is not game:
+            accepted, ok, _ = peer.call("key_exchange3C", "client", "server", reply)
+            require(accepted == hs and ok == "Ok" and peer.events[-1][0] == "endC", name + ".replacement")
+        return refused(game, reply, reject, peer.events[0])
     hc, client_ok, next_c = game.call("key_exchange3C", "client", "server", reply)
-    next_s, = game.call("key_exchange4S", next_c)
-    game.call("get_keysC", next_s)
-    require(client_ok == server_ok == "Ok", name + ".qualified")
-    require(next_c[1] == next_s[1] == ("concatm", "tag_newkeys", "null_string"), name + ".NEWKEYS")
+    require(client_ok == "Ok", name + ".qualified")
     k = game.value("KC")
     require(k == game.value("KS") and (previous is None or k != previous.secret), name + ".secret")
     # Independently reconstruct the transcript from the messages delivered to the peer.
     prefix = ("exchange_prefix", "client", "server", client[1], server[1], host, init[1][2], reply[1][2][2])
     require(hs == hc == ("digest", prefix, ("string_K", k)), name + ".transcript")
-    sid = previous.digest if previous else hc
-    identity = ("@tuple", prefix, hc)
-    outputs = ("@tuple", *(("output", k, hc, label, sid) for label in LABELS))
+    epoch = Epoch(stage, k, hc, previous.digest if previous else hc)
+    identity, outputs = epoch.context()
     require(game.events == [("endS", identity, outputs, 1), ("endC", identity, outputs)], name + ".agreement")
     require([(op, events) for op, events in game.calls if events] ==
             [("key_exchange2S", ["endS"]), ("key_exchange3C", ["endC"])], name + ".completion")
     for index, key in enumerate(("IVCS", "IVSS", "EKCS", "EKSS", "MKCS", "MKSS"), 1):
         require(game.value(key) == outputs[index], name + "." + key)
-    return Epoch(stage, k, hc, sid, [event[0] for event in game.events])
+    epoch.trace.extend(event[0] for event in game.events)
+    game.events.clear()
+    require(not application_oracles(game), name + ".early")
+    late = game.call("key_exchange4S", next_c)
+    next_s, = (*early, *late)
+    require(next_c[1] == next_s[1] == newkeys, name + ".NEWKEYS")
+    if left is not None:
+        require(game.events == [("InstalledS", identity, outputs)]
+                and application_oracles(game) == {"WriteD", "ReadC"}, name + ".install.S")
+    game.call("get_keysC", next_s)
+    if left is not None:
+        require(game.events == [("InstalledS", identity, outputs), ("InstalledC", identity, outputs)]
+                and application_oracles(game) == {"WriteC", "WriteD", "ReadC", "ReadD"}, name + ".install.C")
+    else:
+        require(not game.events and not application_oracles(game), name + ".finish")
+    return epoch, game
+
+
+def application_oracles(game):
+    return set(game.enabled).intersection({"WriteC", "WriteD", "ReadC", "ReadD"})
+
+
+def refused(game, reply, reason, server_event):
+    if reason != "ChangedHost":
+        pad, (message, tag, (fields, key, share, signature)), coins = reply
+        signature = ("sign_r", ("block_of_hash", "other"), *signature[2:])
+        reply = (pad, (message, tag, (fields, key, share, signature)), coins)
+    try:
+        game.call("key_exchange3C", "client", "server", reply)
+    except Blocked as stop:
+        expected_events = [] if reason == "ChangedHost" else [server_event]
+        require(stop.oracle == "key_exchange3C" and not application_oracles(game)
+                and game.events == expected_events, game.name + "." + reason)
+        if game.failed_tests == [("equal", game.trusted[0])]:
+            cause = "pin"
+        elif game.failed_tests == [("guard", ["apply", "check"])]:
+            cause = "signature"
+        else:
+            raise Divergence(game.name + ".unexpected refusal")
+        return [server_event[0], "SendNewKeysD", "Rejected." + cause]
+    raise Divergence(game.name + "." + reason)
 
 
 def schedule(tree, first, second):
@@ -97,83 +169,136 @@ def challenge(epoch, direction, position):
     return left, bytes(len(left))
 
 
-def records(tree, epoch, left):
+def records(tree, epoch, left, order):
     game = Game(tree, "records", {"diff_bit": left, "K": epoch.secret})
     game.call("diff_o")
     ivs = game.call("Install", epoch.sid, epoch.digest)
     require(ivs == (epoch.block("A"), epoch.block("B")), "records.IV")
-    trace = ["Active"]
+    return transfer(game, epoch, left, order, connected=False)
+
+
+def transfer(game, epoch, left, order, *, connected):
+    """Validate the concrete event arguments before projecting them to public observations."""
+    trace = []
+    name = game.name
     for position in range(2):
-        for direction, iv in (("C", "A"), ("D", "B")):
-            header = ("header", direction, position)
-            alternatives = challenge(epoch, direction, position)
+        for d in order:
+            iv = "A" if d == "C" else "B"
+            header = ("header", d, position)
+            alternatives = challenge(epoch, d, position)
             body = alternatives[0 if left else 1]
-            packet, = game.call("Write" + direction, position, header, *alternatives)
-            expected = ("seal", body, header, epoch.block(direction), ("counter", epoch.block(iv), position))
-            require(packet == expected, "records.Write" + direction)
-            require(game.events == [("Sent", 1, direction, position, header, body)], "records.send." + direction)
-            require(game.call("Read" + direction, position, header, packet) == (True,), "records.Read" + direction)
-            fields = (1, direction, position, header, body)
-            require(game.events == [("Sent", *fields), ("Delivered", *fields)], "records.delivery." + direction)
-            trace.extend(f"{event}.{d}.{n}" for event, _, d, n, _, _ in game.events)
+            if connected:
+                key = epoch.output(d)
+                nonce = ("position", epoch.output(iv), position)
+                sent, delivered = "Sent" + d, "Received" + d
+                context = epoch.context()
+            else:
+                key = epoch.block(d)
+                nonce = ("counter", epoch.block(iv), position)
+                sent, delivered = "Sent", "Delivered"
+                context = (1, d)
+            packet, = game.call("Write" + d, position, header, *alternatives)
+            require(packet == ("seal", body, header, key, nonce), name + ".Write" + d)
+            fields = (*context, position, header, body)
+            require(game.events == [(sent, *fields)], name + ".send." + d)
+            require(game.call("Read" + d, position, header, packet) == (True,), name + ".Read" + d)
+            require(game.events == [(sent, *fields), (delivered, *fields)], name + ".delivery." + d)
+            actual = game.events[-1][-1]
+            kind = "left" if actual == alternatives[0] else "right"
+            trace.extend([f"Sent.{d}.{position}", f"Delivered.{d}.{position}.{kind}.{len(actual)}"])
             game.events.clear()
-            # A second call at the same position must take the replay guard.
+            # No second write or delivery can consume the same position.
             for op, args in (("Write", alternatives), ("Read", (packet,))):
                 try:
-                    game.call(op + direction, position, header, *args)
+                    game.call(op + d, position, header, *args)
                 except Blocked:
-                    require(not game.events, "records.duplicate event")
+                    require(not game.events, name + ".duplicate event")
                 else:
-                    raise ValueError(f"Unexpected duplicate {op}{direction} at {position}")
+                    raise Divergence(f"{name}.duplicate.{op}{d}")
     return trace
 
 
-def cutover(tree, first, second, left):
+def cutover(tree, first, second, left, order):
     game = Game(tree, "cutover", {"diff_bit": left, "K0": first.secret, "K1": second.secret})
     game.call("diff_o")
     context = (first.digest, second.digest)
-    require(game.call("Install", *context) == (first.block("A"), second.block("A")), "cutover.IV")
-    for epoch, send, receive, suffix in ((first, "Send", "Receive", "Old"),
-                                         (second, "SendNext", "ReceiveNext", "New")):
-        header = ("header", "C", 0)
-        alternatives = challenge(epoch, "C", 0)
-        body = alternatives[0 if left else 1]
-        packet, = game.call(send, header, *alternatives)
-        require(packet == ("seal", body, header, epoch.block("C"), ("counter", epoch.block("A"), "first")), send)
-        fields = (1, *(context if epoch is second else ()), header, body)
-        require(game.events == [("Write" + suffix, *fields)], "cutover." + send)
-        game.call(receive, header, packet)
-        require(game.events == [("Write" + suffix, *fields), ("Read" + suffix, *fields)], "cutover." + suffix)
-        game.events.clear()
-        if epoch is first:
-            switch, = game.call("SendNewKeys")
-            require(game.events == [("SwitchSend", 1, *context)], "cutover.SendNewKeys")
-            require(switch == ("seal", "newKeys", "newKeysHeader", first.block("C"),
-                               ("counter", first.block("A"), "switchAt")), "cutover.NEWKEYS")
-            game.call("ReceiveNewKeys", switch)
-            require(game.events == [("SwitchSend", 1, *context), ("SwitchRead", 1, *context)], "cutover.switch")
-            transition = [op for op, events in game.calls if "SwitchSend" in events or "SwitchRead" in events]
+    require(game.call("Install", *context) == tuple(epoch.block(iv) for iv in "AB" for epoch in (first, second)),
+            "cutover.IV")
+    for epoch in (first, second):
+        for direction in order:
+            iv, suffix = ("A", "") if direction == "C" else ("B", "D")
+            edge = ("Old" if epoch is first else "New") + suffix
+            send = ("Send" if epoch is first else "SendNext") + suffix
+            receive = ("Receive" if epoch is first else "ReceiveNext") + suffix
+            header = ("header", direction, 0)
+            alternatives = challenge(epoch, direction, 0)
+            body = alternatives[0 if left else 1]
+            packet, = game.call(send, header, *alternatives)
+            require(packet == ("seal", body, header, epoch.block(direction), ("counter", epoch.block(iv), "first")), send)
+            fields = (1, *(context if epoch is second else ()), header, body)
+            require(game.events == [("Write" + edge, *fields)], "cutover." + send)
+            game.call(receive, header, packet)
+            require(game.events == [("Write" + edge, *fields), ("Read" + edge, *fields)], "cutover." + edge)
             game.events.clear()
-    return transition
+        if epoch is first:
+            packets = {}
+            for d, iv, suffix in (("D", "B", "D"), ("C", "A", "")):
+                packet, = game.call("SendNewKeys" + suffix)
+                require(game.events == [("SwitchSend" + suffix, 1, *context)], "cutover.SendNewKeys" + suffix)
+                require(packet == ("seal", "newKeys", "newKeysHeader", first.block(d),
+                                   ("counter", first.block(iv), "switchAt")), "cutover.NEWKEYS" + suffix)
+                packets[suffix] = packet
+                game.events.clear()
+            for suffix in ("", "D"):
+                game.call("ReceiveNewKeys" + suffix, packets[suffix])
+                require(game.events == [("SwitchRead" + suffix, 1, *context)], "cutover.switch" + suffix)
+                game.events.clear()
+    return [op for op, events in game.calls if any(event.startswith("Switch") for event in events)]
+
+
+def compare_exchange(name, keys, live):
+    require(live.trace == keys.trace[:2], name + ".roles")
+    require(live.context() == keys.context(), name + ".context")
 
 
 def run_traces(trees):
     traces = {}
     for variant in VARIANTS:
-        first = exchange(trees, variant)
-        second = exchange(trees, variant, first)
+        first, _ = exchange(trees, variant)
+        second, _ = exchange(trees, variant, first)
         schedule(trees["key-schedule"], first, second)
-        for left in (True, False):
-            transition = cutover(trees["cutover"], first, second, left)
+        for scenario, (left, order) in FLOWS.items():
+            transition = cutover(trees["cutover"], first, second, left, order)
             trace = []
+            previous = None
             for epoch in (first, second):
-                transfers = records(trees["records"], epoch, left)
-                # Initial NEWKEYS are checked in the handshake. Only the
-                # rekey also has the old-key control packet in cutover.
-                switch = ["SendNewKeys", "ReceiveNewKeys"] if epoch is first else transition
-                steps = [*epoch.trace, *switch, *transfers]
-                trace.extend(epoch.name + "." + step for step in steps)
-            traces[variant + ("/left" if left else "/right")] = trace
+                # Only the combined games consume handshake keys directly. The
+                # standalone schedule and record games check the same contexts.
+                live, game = exchange(trees, variant, previous, left=left)
+                compare_exchange(game.name, epoch, live)
+                steps = []
+                for op, events in game.calls:
+                    if op == "key_exchange2S":
+                        steps.extend([*events, "SendNewKeysD"])
+                    elif op == "key_exchange3C":
+                        steps.extend([*events, epoch.trace[-1], "SendNewKeys"])
+                    elif op == "key_exchange4S":
+                        steps.extend(["ReceiveNewKeys", *events])
+                    elif op == "get_keysC":
+                        steps.extend(["ReceiveNewKeysD", *events])
+                if previous:
+                    require([step for step in steps if "NewKeys" in step] == transition, "cutover.order")
+                game.events.clear()
+                traffic = transfer(game, live, left, order, connected=True)
+                require(traffic == records(trees["records"], epoch, left, order), game.name + ".records")
+                if scenario == "Accept":
+                    for refusal in REFUSALS:
+                        if (refusal == "BadSignature") == (previous is None):
+                            rejected = exchange(trees, variant, previous, left=left, reject=refusal)
+                            traces[variant + "/" + refusal] = trace + [live.name + "." + e for e in rejected]
+                trace.extend(live.name + "." + step for step in [*steps, "Active", *traffic])
+                previous = live
+            traces[variant + "/" + scenario] = trace
     return traces
 
 
@@ -183,11 +308,17 @@ def run_traces(trees):
 def stops():
     for variant in VARIANTS:
         for stage in ("initial", "rekey"):
-            name = stage + "-" + variant
-            yield name, "key_exchange2S", "let injbot(initCS) = unpad(m1)"
-            yield name, "key_exchange3C", "let injbot(concatm(=tag_kexhybrid_reply"
-            yield name, "key_exchange4S", "let injbot(nkCS) = unpad(m)"
-            yield name, "get_keysC", "let injbot(nkSC) = unpad(mf)"
+            for name in (f"{stage}-{variant}", f"traffic-{stage}-{variant}"):
+                yield name, "key_exchange2S", "let injbot(initCS) = unpad(m1)"
+                yield name, "key_exchange3C", "let injbot(concatm(=tag_kexhybrid_reply"
+                yield name, "key_exchange4S", "let injbot(nkCS) = unpad(m)"
+                yield name, "get_keysC", "let injbot(nkSC) = unpad(mf)"
+            traffic = f"traffic-{stage}-{variant}"
+            yield traffic, "key_exchange4S", "event InstalledS(("
+            yield traffic, "get_keysC", "event InstalledC(("
+            for d in "CD":
+                yield traffic, "Write" + d, f"if size(left{d})"
+                yield traffic, "Read" + d, f"let ok(p{d}) = openPacket"
     yield "key-schedule", "Install", "event Initial(i,"
     yield "key-schedule", "Install", "event Schedule(i, sessionId, sessionId,"
     yield "key-schedule", "Rekey", "event Schedule(i, sessionId, current,"
@@ -196,14 +327,22 @@ def stops():
         yield "records", "Read" + d, "let ok(p" + d + ") = openPacket"
     for oracle, event in (("Send", "WriteOld"), ("SendNewKeys", "SwitchSend"), ("SendNext", "WriteNew"),
                           ("Receive", "ReadOld"), ("ReceiveNewKeys", "SwitchRead"), ("ReceiveNext", "ReadNew")):
-        yield "cutover", oracle, "event " + event + "(i,"
+        for suffix in ("", "D"):
+            yield "cutover", oracle + suffix, "event " + event + suffix + "(i,"
 
 
 def omissions():
     for variant in VARIANTS:
         for stage in ("initial", "rekey"):
+            traffic = f"traffic-{stage}-{variant}"
+            for name in (f"{stage}-{variant}", traffic):
+                yield name, "event endS((", "server"
+                yield name, "event endC((", "agreement"
             for role in "SC":
-                yield stage + "-" + variant, "event end" + role + "((", "agreement"
+                yield traffic, f"event Installed{role}((", "install." + role
+            for d in "CD":
+                yield traffic, f"event Sent{d}((", "send." + d
+                yield traffic, f"event Received{d}((", "delivery." + d
     yield "key-schedule", "event Initial(i,", "Install"
     yield "key-schedule", "event Schedule(i, sessionId, sessionId,", "Install"
     yield "key-schedule", "event Schedule(i, sessionId, current,", "Rekey"
@@ -212,7 +351,8 @@ def omissions():
         yield "records", f"event Delivered(i, {d},", "delivery." + d
     for event, check in (("WriteOld", "Send"), ("ReadOld", "Old"), ("SwitchSend", "SendNewKeys"),
                          ("SwitchRead", "switch"), ("WriteNew", "SendNext"), ("ReadNew", "New")):
-        yield "cutover", "event " + event + "(i,", check
+        for suffix in ("", "D"):
+            yield "cutover", "event " + event + suffix + "(i,", check + suffix
 
 
 def expect_divergence(trees, parent, changed, expected):
@@ -270,24 +410,50 @@ def verify_games(root, cases, controls):
     return {"models": digests, "traces": traces, "blocked": blocked, "omitted": omitted, "divergences": divergences}
 
 
+def required_trace(scenario):
+    """Public trace contract independent of both the game interpreter and the client."""
+    trace = []
+    for epoch in ("initial", "rekey"):
+        def event(step):
+            trace.append(epoch + "." + step)
+
+        event("endS")
+        event("SendNewKeysD")
+        refusal = "initial" if scenario == "BadSignature" else "rekey"
+        if scenario in REFUSALS and epoch == refusal:
+            event("Rejected.pin" if scenario == "ChangedHost" else "Rejected.signature")
+            break
+        for step in ("endC", "Schedule", "SendNewKeys", "ReceiveNewKeys", "InstalledS",
+                     "ReceiveNewKeysD", "InstalledC", "Active"):
+            event(step)
+        left, order = FLOWS.get(scenario, FLOWS["Accept"])
+        kind = "left" if left else "right"
+        lengths = {"C": 17, "D": 15} if epoch == "initial" else {"C": 15, "D": 13}
+        for position in range(2):
+            for d in order:
+                event(f"Sent.{d}.{position}")
+                event(f"Delivered.{d}.{position}.{kind}.{lengths[d]}")
+    return trace
+
+
 def verify_traces(replay, models, observations, profiles):
     """All variants, normal clients and instrumented clients must match in order."""
     require(replay["models"] == models, "proved and executed model digests")
     require(replay["blocked"] == list(map(list, stops())), "blocked paths")
     require(replay["omitted"] == list(map(list, omissions())), "missing events")
     traces = replay["traces"]
-    require(set(traces) == {v + "/" + b for v in VARIANTS for b in ("left", "right")}, "model traces")
-    # Require a complete trace even if the test peer and all models lose the same step.
-    setup = ["endS", "endC", "Schedule", "SendNewKeys", "ReceiveNewKeys", "Active"]
-    traffic = [f"{action}.{direction}.{n}" for n in range(2) for direction in "CD"
-               for action in ("Sent", "Delivered")]
-    required = [epoch + "." + step for epoch in ("initial", "rekey") for step in setup + traffic]
-    for name, trace in traces.items():
-        require(trace == required, "model trace " + name)
-    for key in ("traces", "capture_traces"):
-        require(profiles and set(observations[key]) == set(profiles), key + " profiles")
+    scenarios = (*FLOWS, *REFUSALS)
+    require(set(traces) == {v + "/" + s for v in VARIANTS for s in scenarios}, "model traces")
+    # A shared omission cannot pass even if all models and clients agree.
+    for scenario in scenarios:
+        expected = required_trace(scenario)
+        for variant in VARIANTS:
+            name = f"{variant}/{scenario}"
+            require(traces[name] == expected, "model trace " + name)
+    for key, required in (("traces", scenarios), ("capture_traces", FLOWS)):
+        trials = {f"{profile}/{scenario}" for profile in profiles for scenario in required}
+        require(trials and set(observations[key]) == trials, key + " profiles")
         for name, trace in observations[key].items():
-            # The actual client sends the left challenge. Right uses a distinct
-            # equal-length body and is exercised only by the game replay.
+            scenario = name.split("/")[1]
             for variant in VARIANTS:
-                require(trace == traces[variant + "/left"], f"{key} {name} vs {variant}")
+                require(trace == traces[f"{variant}/{scenario}"], f"{key} {name} vs {variant}")

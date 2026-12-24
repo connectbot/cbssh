@@ -3,17 +3,18 @@ from collections import Counter
 from itertools import product
 import hashlib
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from bindings import bindings, matches_once, process, read_model, tokens, verify_bindings, verify_control_terms
-from mutations import CHANGES
+from game import Game
 from proofs import CONTROLS, archive, check_verdict, inventory, verify_run
 from report import REQUIRED, audit_witnesses
-from replay import Divergence, omissions, stops, verify_traces
-from review import inputs_digest, review_row
-from witnesses import BYTE_CHECKS, SCENARIOS, compare, expected, profiles
+from replay import Divergence, Epoch, compare_exchange, omissions, required_trace, stops, verify_traces
+from review import BOUNDS, BOUNDS_HEADER, HEADER, bound_rows, check_review, inputs_digest, review_row
+from witnesses import BYTE_CHECKS, CHANGES, SCENARIOS, compare, expected, profiles
 
 
 class VerdictTest(unittest.TestCase):
@@ -64,6 +65,42 @@ class VerdictTest(unittest.TestCase):
         self.assertNotEqual(review(results=[lines[0]]), baseline)
         self.assertNotEqual(review(results=[lines[0].split(" up to")[0], lines[1]]), baseline)
 
+    def test_bound_report_names_the_changed_query_and_preserves_the_review(self):
+        source = "param N.\nproba P.\nexpand PRF(K, m, out, derive, P).\nprocess"
+        lines = ["RESULT Proved secrecy of key up to probability 2 * N * P(time_1)",
+                 "RESULT time_1 = t + N * time(derive)"]
+        case = dict(name="sample", library="default", results=lines)
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory)
+            model = build / "proofs/sample/model.ocv"
+            model.parent.mkdir(parents=True)
+            model.write_text(source)
+            review, bounds = build / "expected.tsv", build / "expected-bounds.tsv"
+            review.write_text(HEADER + "\n" + review_row("sample", "default", source, lines) + "\n")
+            baseline = BOUNDS_HEADER + "\nsample\tkey\t2 * N * P(time_1)\n"
+            bounds.write_text(baseline)
+            with patch("review.REVIEW", review), patch("review.BOUNDS", bounds):
+                check_review(build, [case])
+                changed = [lines[0].replace("2 *", "4 *"), lines[1]]
+                with self.assertRaisesRegex(ValueError, "bounds"):
+                    check_review(build, [case | dict(results=changed)])
+                diff = (build / "review.diff").read_text()
+                self.assertIn("-sample\tkey\t2 * N", diff)
+                self.assertIn("+sample\tkey\t4 * N", diff)
+                self.assertEqual(bounds.read_text(), baseline)
+                with self.assertRaisesRegex(ValueError, "bounds"):
+                    check_review(build, [case | dict(results=[lines[0], lines[1] + " + t"])])
+                check_review(build, [case])
+                self.assertFalse((build / "review.diff").exists())
+
+    def test_bound_extraction_rejects_unresolved_times_and_ambiguous_queries(self):
+        line = "RESULT Proved secrecy of key up to probability P(time_1)"
+        time = "RESULT time_1 = t"
+        for invalid in ([line], [line, line, time], [line, time, time], [line, time, "RESULT time_2 = t"],
+                        [line.replace("P(time_1)", "")], ["RESULT Proved something unfamiliar"]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                bound_rows("example", invalid)
+
     def test_each_record_direction_must_lose_delivery_independently(self):
         # A dead ReadD still proves the delivery implication and the ReadC control.
         for label in "CD":
@@ -103,31 +140,83 @@ class VerdictTest(unittest.TestCase):
             with self.subTest(broken=broken), self.assertRaises(ValueError):
                 check_verdict("hybrid", goals, broken, "", ["agreement"])
 
+    def test_qualified_traffic_requires_both_installs_and_both_roles_in_every_configuration(self):
+        traffic = {f"traffic-{epoch}-{variant}" for epoch in ("initial", "rekey")
+                   for variant in ("odh", "kem", "kem-pq")}
+        self.assertEqual({case for case, group in REQUIRED.items() if group == "traffic"}, traffic)
+        goals = inventory()["traffic"]
+        self.assertIn("diff-indistinguishability encoded as bit secrecy of diff_bit", goals)
+        for direction in "CD":
+            event = f"inj-event(Received{direction}("
+            goal, = (g for g in goals if event in g)
+            for requirement in (f"inj-event(Sent{direction}(id, keys, n, hdr, p))", "event(InstalledC(id, keys))",
+                                "event(InstalledS(id, keys))", "event(endC(id, keys))", "event(endS(id, keys, i))"):
+                self.assertIn(requirement, goal)
+            affected = [c.parent for c in CONTROLS.values() if c.conclusions == (event,)]
+            self.assertCountEqual(affected, traffic)
+
     def test_reviewed_denominators(self):
         counts = {group: len(items) for group, items in inventory().items()}
         self.assertEqual(counts, {"legacy-auth": 2, "legacy-keys": 8, "hybrid": 8,
-                                  "schedule": 17, "records": 2, "cutover": 4})
-        self.assertEqual(len(REQUIRED), 14)
-        self.assertEqual(sum(counts[group] for group in REQUIRED.values()), 105)
-        self.assertEqual(len(CONTROLS), 19)
+                                  "schedule": 17, "records": 2, "cutover": 7, "traffic": 3})
+        self.assertEqual(len(REQUIRED), 20)
+        self.assertEqual(sum(counts[group] for group in REQUIRED.values()), 126)
+        self.assertEqual(len(CONTROLS), 61)
+        self.assertEqual({c.parent for c in CONTROLS.values()}, set(REQUIRED))
+        for parent in (n for n in REQUIRED if n.startswith("upstream-")):
+            references = [c for c in CONTROLS.values() if c.parent == parent]
+            self.assertCountEqual([c.edits[0][0].split("(")[0] for c in references], ["event endS", "event endC"])
+            for control in references:
+                self.assertEqual(control.conclusions, ("inj-event(endC(",))
+                self.assertIsNone(control.divergence)
         variants = {name for name in REQUIRED if name.startswith(("initial-", "rekey-"))}
-        self.assertEqual({c.parent for c in CONTROLS.values() if "inj-event(endC(" in c.conclusions}, variants)
+        for parent in variants:
+            agreement = [c.changed_terms for c in CONTROLS.values()
+                         if c.parent == parent and c.conclusions == ("inj-event(endC(",)]
+            self.assertCountEqual(agreement, [("accept",), ("issue",)])
         self.assertEqual({c.parent for c in CONTROLS.values() if not c.conclusions}, variants)
-        self.assertEqual(Counter(c.parent for c in CONTROLS.values() if c.parent not in variants),
-                         {"records": 2, "cutover": 3, "key-schedule": 2})
-        self.assertEqual({c.divergence for c in CONTROLS.values()},
+        self.assertEqual(Counter(c.parent for c in CONTROLS.values() if c.parent not in variants
+                                 and not c.parent.startswith(("traffic-", "upstream-"))),
+                         {"records": 2, "cutover": 6, "key-schedule": 13})
+        self.assertEqual({c.divergence for c in CONTROLS.values() if not c.parent.startswith("upstream-")},
                          {"agreement", "transcript", "Install", "Rekey", "delivery.C", "delivery.D",
-                          "Old", "switch", "New"})
+                          "Old", "switch", "New", "OldD", "switchD", "NewD"})
+        schedule = {term for c in CONTROLS.values() if c.parent == "key-schedule" for term in c.changed_terms}
+        self.assertTrue({f"new{x}" for x in "ABCDEF"} <= schedule)
+        for epoch in ("initial", "new"):
+            for direction in "CD":
+                self.assertIn(epoch + direction + "2", schedule)
         self.assertEqual(CONTROLS["swapped-kexinit"].changed_terms, ("client-transcript", "server-transcript"))
         for control in CONTROLS.values():
             self.assertIn(control.parent, REQUIRED)
+
+    def test_reviewed_bounds_cover_all_goals_and_retain_both_assumption_families(self):
+        goals = {}
+        for row in BOUNDS.read_text().splitlines()[1:]:
+            case, names, bound = row.split("\t")
+            for name in names.split():
+                self.assertNotIn((case, name), goals)
+                goals[case, name] = set(re.findall(r"\w+", bound))
+        self.assertEqual(Counter(case for case, _ in goals),
+                         Counter({case: len(inventory()[group]) for case, group in REQUIRED.items()}))
+        for case, group in REQUIRED.items():
+            if group != "traffic":
+                continue
+            for name, directions in (("diff_bit", "CD"), ("inj-event(ReceivedC)", "C"), ("inj-event(ReceivedD)", "D")):
+                terms = goals[case, name]
+                self.assertLessEqual({"Psign", "colH", "Pprf2", "Pintegrity", "NC", "NS"}, terms)
+                self.assertEqual(terms & {"Pkemcca", "Pprf", "pPRF_ODH"},
+                                 {"pPRF_ODH"} if case.endswith("odh") else {"Pkemcca", "Pprf"})
+                self.assertEqual("Pprivacy" in terms, name == "diff_bit")
+                for label in directions:
+                    self.assertLessEqual({"NSend" + label, "NRead" + label}, terms)
 
 
 class BindingTest(unittest.TestCase):
     def test_binding_inventory_and_witness_names(self):
         rows = list(bindings())
         self.assertEqual(Counter(row.group for row in rows),
-                         {"hybrid": 19, "schedule": 19, "records": 6, "cutover": 8})
+                         {"hybrid": 19, "schedule": 19, "records": 6, "cutover": 16, "traffic": 6})
         checks = expected("Accept", capture=True)
         normal = expected("Accept")
         extra = {f"{epoch}.{key}" for epoch in ("initial", "rekey") for key in BYTE_CHECKS.split()}
@@ -156,7 +245,7 @@ class BindingTest(unittest.TestCase):
                 verify_bindings(cases, {})
         with patch("bindings.bindings", return_value=[row]), patch("bindings.read_model", return_value=tokens(row.term)):
             with self.assertRaisesRegex(ValueError, "initial.transcriptBytes"):
-                verify_bindings(cases, {"captures": {suite: [] for suite in profiles()}})
+                verify_bindings(cases, {"captures": {suite + "/Accept": [] for suite in profiles()}})
 
     def test_agreeing_but_incorrect_transcripts_must_change_both_bindings(self):
         spec = CONTROLS["swapped-kexinit"]
@@ -183,19 +272,37 @@ class BindingTest(unittest.TestCase):
 
 
 class WitnessTest(unittest.TestCase):
+    def test_shared_event_names_do_not_hide_different_exchange_values(self):
+        key = Epoch("initial", ("K",), ("digest", "prefix", "K"), ("first",), ["endS", "endC", "Schedule"])
+        live = Epoch(key.name, key.secret, key.digest, key.sid, ["endS", "endC"])
+        compare_exchange("traffic", key, live)
+        for field in ("secret", "digest", "sid"):
+            with self.subTest(field=field), patch.object(live, field, ("other", "prefix")), self.assertRaises(Divergence):
+                compare_exchange("traffic", key, live)
+
+    def test_abstract_random_inputs_are_shared_only_within_the_selected_exchange(self):
+        tree = ["oracle", "Get", [], ["new", ["bind", "cookie", []], "cookie",
+                ["return", [["var", "cookie", []]], ["done"]]]]
+
+        def sample(name, epoch):
+            return Game(tree, name, {}, random_scope=(epoch, "kem")).call("Get")
+
+        self.assertEqual(sample("keys", "initial"), sample("traffic", "initial"))
+        self.assertNotEqual(sample("keys", "initial"), sample("traffic", "rekey"))
+
     def test_saved_summaries_require_the_actual_jvm_inputs_and_observations(self):
         profile, params = next(iter(profiles().items()))
         change = next(m for m in CHANGES if m.profile == profile)
-        trace = {profile: ["initial.endS", "initial.endC"]}
         accept = profile + "/Accept"
+        trace = {accept: ["initial.endS", "initial.endC"]}
         evidence = dict(trials={accept: expected("Accept")}, traces=trace,
-                        captures={profile: expected("Accept", capture=True)}, capture_traces=trace,
+                        captures={accept: expected("Accept", capture=True)}, capture_traces=trace,
                         controls={change.name: ["Divergence=" + change.divergence]})
         with tempfile.TemporaryDirectory() as directory, patch("report.profiles", return_value={profile: params}), \
-                patch("report.SCENARIOS", ("Accept",)), patch("report.CHANGES", [change]):
+                patch("report.SCENARIOS", ("Accept",)), patch("report.FLOWS", ("Accept",)), patch("report.CHANGES", [change]):
             build = Path(directory)
-            for name, identifier, fault, key in (("client", accept, "-", "trials"), ("clean", profile, "-", "captures"),
-                                                  ("mutants", change.name, change.name, "controls")):
+            for name, identifier, fault, key in (("client", accept, "-", "trials"), ("clean", accept, "-", "captures"),
+                                                  ("mutants", change.name, change.fault, "controls")):
                 request = "\t".join([identifier, "Accept", fault, *params])
                 response = "\t".join([identifier, ",".join(evidence[key][identifier])])
                 if fault == "-":
@@ -213,19 +320,18 @@ class WitnessTest(unittest.TestCase):
                 path.write_text(valid)
 
     def test_every_milestone_must_appear_once_in_order_in_each_trace(self):
-        path = []
-        for epoch in ("initial", "rekey"):
-            for step in ("endS", "endC", "Schedule", "SendNewKeys", "ReceiveNewKeys", "Active",
-                         "Sent.C.0", "Delivered.C.0", "Sent.D.0", "Delivered.D.0",
-                         "Sent.C.1", "Delivered.C.1", "Sent.D.1", "Delivered.D.1"):
-                path.append(epoch + "." + step)
+        accept = ("Accept", "AcceptRight", "PeerFirst", "PeerFirstRight")
+        scenarios = (*accept, "BadSignature", "BadRekeySignature", "ChangedHost")
         models = {name: name for name in REQUIRED if not name.startswith("upstream-")}
-        replay = {"models": models.copy(), "traces": {v + "/" + b: path.copy()
-                  for v in ("odh", "kem", "kem-pq") for b in ("left", "right")},
+
+        def traces(variants, trials):
+            return {v + "/" + s: required_trace(s) for v in variants for s in trials}
+
+        replay = {"models": models.copy(), "traces": traces(("odh", "kem", "kem-pq"), scenarios),
                   "blocked": list(map(list, stops())), "omitted": list(map(list, omissions()))}
         suites = profiles()
-        evidence = {key: {suite: path.copy() for suite in suites} for key in ("traces", "capture_traces")}
-        traces = [*replay["traces"].values(), *evidence["traces"].values(), *evidence["capture_traces"].values()]
+        evidence = {"traces": traces(suites, scenarios), "capture_traces": traces(suites, accept)}
+        sets = [replay["traces"], evidence["traces"], evidence["capture_traces"]]
 
         def verify():
             verify_traces(replay, models, evidence, suites)
@@ -235,30 +341,46 @@ class WitnessTest(unittest.TestCase):
                 verify()
 
         verify()
-        for key, count in (("blocked", 37), ("omitted", 25)):
+        for key, count in (("blocked", 103), ("omitted", 79)):
             checks = replay[key]
             self.assertEqual(len(set(map(tuple, checks))), count)
             last = checks.pop()
             rejected(f"missing {key} test")
             checks.append(last)
-        self.assertEqual((len(traces), len(path)), (24, 28))
-        for i, event in enumerate(path):
-            missing = path[:i] + path[i + 1:]
-            for n, trace in enumerate(traces):
-                trace[:] = missing
-                rejected(f"missing {event} in trace {n}")
-                trace[:] = path[:i] + [event] + path[i:]
-                rejected(f"duplicate {event} in trace {n}")
-                if i:
-                    trace[:] = path[:i - 1] + [event, path[i - 1]] + path[i + 1:]
-                    rejected(f"reordered {event} in trace {n}")
-                trace[:] = path
-            # Both sides can agree on an incomplete trace.
-            for trace in traces:
-                trace[:] = missing
-            rejected(f"shared omission of {event}")
-            for trace in traces:
-                trace[:] = path
+        self.assertEqual([len(group) for group in sets], [21, 63, 36])
+        for scenario in scenarios:
+            path = required_trace(scenario)
+            if scenario in accept:
+                self.assertEqual(len(path), 36)
+                self.assertIn("initial.ReceiveNewKeysD", path)
+                self.assertIn("rekey.InstalledS", path)
+                direction = "D" if scenario.startswith("PeerFirst") else "C"
+                self.assertEqual(path[10], f"initial.Sent.{direction}.0")
+                choice = "right" if scenario.endswith("Right") else "left"
+                self.assertIn(f"rekey.Delivered.D.1.{choice}.13", path)
+            else:
+                self.assertEqual(len(path), 3 if scenario == "BadSignature" else 21)
+                cause = "pin" if scenario == "ChangedHost" else "signature"
+                self.assertTrue(path[-1].endswith(".Rejected." + cause))
+                self.assertNotIn("rekey.InstalledC", path)
+            matching = [row for group in sets for key, row in group.items() if key.endswith("/" + scenario)]
+            for i, event in enumerate(path):
+                missing = path[:i] + path[i + 1:]
+                for n, trace in enumerate(matching):
+                    trace[:] = missing
+                    rejected(f"missing {event} in trace {n}")
+                    trace[:] = path[:i] + [event] + path[i:]
+                    rejected(f"duplicate {event} in trace {n}")
+                    if i:
+                        trace[:] = path[:i - 1] + [event, path[i - 1]] + path[i + 1:]
+                        rejected(f"reordered {event} in trace {n}")
+                    trace[:] = path
+                # Matching identities cannot compensate for a shared omission.
+                for trace in matching:
+                    trace[:] = missing
+                rejected(f"shared omission of {event}")
+                for trace in matching:
+                    trace[:] = path
         verify()
 
     def test_every_declared_pair_and_refusal_is_required(self):
@@ -266,15 +388,32 @@ class WitnessTest(unittest.TestCase):
         ciphers = ("aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com")
         suites = profiles()
         self.assertEqual(Counter((row[0], row[4]) for row in suites.values()), Counter(product(kex, ciphers)))
-        self.assertEqual(len(set(SCENARIOS)), 9)
-        self.assertEqual(len({m.name for m in CHANGES}), 8)
-        for control in CHANGES:
-            self.assertIn(control.profile, suites)
-            self.assertIn(control.divergence, expected("Accept"))
+        self.assertEqual(len(set(SCENARIOS)), 12)
         for scenario in SCENARIOS:
             checks = expected(scenario)
             self.assertEqual(len(set(checks)), len(checks))
-        self.assertEqual(sum(len(expected(s)) for s in SCENARIOS) * len(suites), 2538)
+        self.assertEqual(sum(len(expected(s)) for s in SCENARIOS) * len(suites), 4779)
+
+    def test_each_profile_must_detect_both_directions_in_each_epoch(self):
+        required = []
+        for profile, params in profiles().items():
+            cipher = "chacha" if params[4].startswith("chacha") else "gcm"
+            for epoch in ("initial", "rekey"):
+                checks = {
+                    "transcript": "transcript", "host-identity": "pin",
+                    **{f"label-{label}": label for label in "ABCDEF"},
+                    "expand-C": "C2", "expand-D": "D2",
+                    "reset-send": "sendSequence", "reset-receive": "receiveSequence",
+                    f"record-{cipher}-send": "encrypt", f"record-{cipher}-receive": "decrypt",
+                }
+                if epoch == "rekey":
+                    checks["session-id"] = "sessionId"
+                for site, check in checks.items():
+                    required.append((profile, f"{epoch}.{site}", f"{epoch}.{check}"))
+        self.assertEqual(Counter((m.profile, m.fault, m.divergence) for m in CHANGES), Counter(required))
+        self.assertEqual(len({m.name for m in CHANGES}), 261)
+        for control in CHANGES:
+            self.assertIn(control.divergence, expected("Accept"))
 
     def test_missing_duplicate_or_reordered_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
