@@ -578,6 +578,16 @@ CHECK_DEADLOCK FALSE
     mutant("late-open", "SshServices", services + "PROPERTY Progress",
            'IF link = "Cancelled" THEN "Retired"', 'IF FALSE THEN "Retired"', "Progress")
 
+    check("channel-reply", "SshChannelReply", services + "PROPERTY Progress")
+    for goal in ("NoLateSuccess", "NoRefusal", "NoPendingClose", "NoCancelledReply"):
+        check(goal, "SshChannelReply", services + "INVARIANT " + goal, expected=goal, dump=True)
+    mutant("exec-overwrite", "SshChannelReply", services,
+           "caller' = slot", "caller' = (IF shutdown THEN \"Closed\" ELSE slot)", "Safety")
+    mutant("exec-cleanup", "SshChannelReply", services + "PROPERTY Progress",
+           "Resume ==\n", "Resume ==\n    /\\ ~saturated\n", "Progress")
+    mutant("exec-unsettled", "SshChannelReply", services,
+           'THEN "Closed" ELSE slot', 'THEN "Pending" ELSE slot', "Safety")
+
     check("agent", "SshAgentWorker", services + "PROPERTY Progress")
     for goal in ("NoAnswer", "NoFailure", "NoCancel"):
         check(goal, "SshAgentWorker", services + "INVARIANT " + goal, expected=goal, dump=True)

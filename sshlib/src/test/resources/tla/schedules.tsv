@@ -64,6 +64,13 @@ Opening	Session|Forward	Cancel,Refuse	-	Stop
 Opening	Session|Forward	Cancel,Invalid	-	Stop
 Opening	Session|Forward	Cancel,Stop	-	-
 Opening	Session|Forward,Confirm,Duplicate	-	-	Stop
+Exec	Busy|Normal|Keep	Success,Remote,Resume	Success<Remote	Stop
+Exec	Busy|Normal|Keep	Refusal,Remote,Resume	Refusal<Remote	Stop
+Exec	Busy|Normal|Keep	Remote,Resume	-	Stop
+Exec	Busy|Normal|Keep	Success,Remote,Resume,Cancel	Success<Remote	Stop
+Exec	Busy|Normal|Keep	Refusal,Remote,Resume,Cancel	Refusal<Remote	Stop
+Exec	Busy|Normal|Keep	Remote,Resume,Cancel	-	Stop
+Exec	Busy|Normal	Stop,Resume	-	-
 Owner	Buffered|Handed|Gated	Cancel,Run,Stop	-	-
 OwnerTasks	Buffered|Handed	Owner,Halt,Cancel,A,B,ResumeOwner	Owner<Halt,Halt<ResumeOwner,Owner<A,Owner<B	-
 OwnerTasks	Buffered|Handed	Owner,Halt,Cancel,A,B,ResumeOwner	Owner<Halt,Halt<ResumeOwner,Cancel<A,A<Owner,Owner<B	-

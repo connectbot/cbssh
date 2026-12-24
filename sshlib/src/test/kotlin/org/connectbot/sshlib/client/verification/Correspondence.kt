@@ -124,6 +124,7 @@ internal object Correspondence {
                         "File", "Handles", "Pending", "Wrap" -> history.files(ops)
                         "ChannelTasks" -> history.channelTasks(ops)
                         "SftpTasks" -> history.sftpTasks(ops)
+                        "Exec" -> history.exec(ops)
                         "Opening" -> history.opening(ops)
                         "Sessions" -> history.sessions(ops)
                         "Owner" -> history.owner(ops)

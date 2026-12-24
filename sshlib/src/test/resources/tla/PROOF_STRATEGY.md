@@ -32,7 +32,7 @@ different subsystem has thousands of checks.
 A row covers one client behavior whose failure could admit an unauthorized
 operation, corrupt or misroute a message, lose data or a reply, strand a
 caller, leak ownership or prevent progress under promised service conditions.
-The initial inventory has 55 rows. It groups related inputs that share a
+The inventory has 56 rows. It groups related inputs that share a
 single decision and lists the evidence for each. Audit the inventory when
 adding a feature, changing an assumption or investigating a defect.
 
@@ -132,14 +132,14 @@ could conceal the missing slot.
 
 | Reviewed denominator | Required observation |
 |---|---|
-| 55 critical rows | All L4 prerequisites and every mapped L4+ family and mutation pass. Unmapped rows, families and mutations fail. |
+| 56 critical rows | All L4 prerequisites and every mapped L4+ family and mutation pass. Unmapped rows, families and mutations fail. |
 | 5,435 command cases | Try each outgoing input from every reachable bounded menu node, including refusals, self-loops and returns to visited states. |
 | 121 Kotlin transitions and six constructor outcomes | Fire every declared protocol transition in the five machines. Match startup leaves and the commands triggering each transition. |
-| 1,661 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
+| 1,779 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
 | 1,248 runnable choices | At each of the 813 distinct prefixes with runnable work, exercise every reported next coroutine. Check this independently on the TLC and JVM traces. |
-| 10,093 distinct steps | Compare 5,592 positive and 4,501 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
-| 2,470 effect slots and 8,516 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
-| 91 implementation mutations | Detect 84 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 270 registered control runs. |
+| 10,441 distinct steps | Compare 5,940 positive and 4,501 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
+| 2,557 effect slots and 8,780 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
+| 93 implementation mutations | Detect 86 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 275 registered control runs. |
 
 These counts describe the current [inventory](correspondence.tsv).
 The [report](README.md#critical-requirement-coverage) gives measured and
@@ -214,7 +214,7 @@ of omitted fields, private state or arbitrary bytes.
 | Transport, Channel, Global, HostUpdate, Sftp | Run the five real machines. Check transport phase and flags, callback arguments, channel effect sets, two FIFO promises, one-shot advertisement and two typed SFTP slots. |
 | Banner, Length, Protection, Handshake | Identification and trailing bytes, framing limits, packet outcomes and counters, negotiated policy, trust callback, key activation, rekey and handshake expiry. |
 | Authentication, Extensions, Certificate, Trust | Direct and strategy ownership, challenges, method changes and retry, extension retention, ping recipients, trust decisions, advertisement and update completion alongside forwarding requests. |
-| Opening, Sessions, Ownership, RemoteForward, Socks | Session and forwarding opens, cancellation, sibling traffic, EOF and exit notifications, local and remote ID reuse, forwarding handlers and SOCKS reply timing. |
+| Opening, Exec, Sessions, Ownership, RemoteForward, Socks | Session and forwarding opens, exec decisions during teardown, cancellation, sibling traffic, EOF and exit notifications, local and remote ID reuse, forwarding handlers and SOCKS reply timing. |
 | SessionSend, ForwardSend, Streams, ChannelTasks | Window grants and debit, packet boundaries, stdout and stderr retention, blocked reads, local and remote close, EOF, cancellation and write resumption. |
 | Owner, OwnerTasks, Writer, WriterTasks, Sustained, Pipeline, Capacity, GlobalTasks | Protocol executor ownership, permits, selection, transport return, receipts, gate and shutdown, two outstanding global requests in the connection and the real 128-request boundary. |
 | Agent, Binding | Worker responses and close, agent access, session binding, destination constraints and sign outcomes. |
@@ -258,6 +258,7 @@ or schedules a callback.
 | WIRE-05 | Expiring a handshake while trust verification is suspended closes the transport. Releasing the verifier later cannot install keys. A zero deadline still permits the wait. |
 | AUTH-02, AUTH-04 | Direct and strategy-based authentication share one owner. An interactive challenge keeps the request pending. Closing the connection releases an outstanding result wait. |
 | AUTH-04 | A retained prompt response can send at most one answer. After cancellation or a new attempt, invoking it must produce no packet. |
+| CHAN-06 | A successful or refused exec reply stays settled when the last channel closes before the caller runs. Closing a channel without a reply releases the waiter even if the connection remains live. |
 | REQ-05, WRITE-03 | Shutdown settles buffered commands and a command already handed to a worker that has yet to resume. None of these commands may run after shutdown wins. |
 | FWD-01 | A close callback from an old channel cannot retire a replacement with the same local and remote numbers. Inspect both indexes. |
 | SFTP-04, SFTP-05, SFTP-06 | Match response kind and ownership to the actual request ID. Out-of-order STATUS, stale replies and cancelled calls must leave each live sibling intact. |
@@ -480,6 +481,41 @@ Separate the decision to deliver or send from the execution of that effect.
 | Preserve channels across global operations except for disconnect, which closes every allocated channel and leaves unused slots unallocated. | `GlobalOperationsPreserveChannels`, `GlobalChannelMutationIsDisconnectCascade`, `DisconnectedClosesChannels` |
 | A delivered incoming channel request with want_reply requires a reply effect. Requests without it must be silent. | `ChannelRequestsWithReplyAreAnswered`, `ChannelRequestsWithoutReplyAreSilent` |
 | Register and send a reply-bearing global request together at the effect boundary. Distinguish success and failure and forbid unrelated events from producing those effects. | `GlobalRequestEffects` |
+
+#### Channel reply ownership and exec
+
+[CHAN-06](requirements.tsv) starts with one transmitted request carrying
+`want_reply`. Under [RFC 4254 §§4, 5.3–5.4 and 6.5](https://www.rfc-editor.org/rfc/rfc4254.html#section-5.4),
+replies are ordered within a channel. The protocol owner removes the
+pending entry before completing its deferred. A cancelled waiter leaves
+the entry in place until a reply, channel close or connection teardown.
+The caller must never need another command permit to return a result.
+
+- [SshChannelReply](SshChannelReply.tla) separates the peer decision, stored
+  result and caller continuation. `Safety` preserves the first outcome and
+  permits at most one delivery. `Progress` assumes weak fairness only for
+  resuming a settled waiter. The peer can remain silent forever on an open
+  channel. There is no assumption of spare local capacity.
+- The four reachability checks cover delayed success, refusal at capacity,
+  close without a reply on a live connection and cancellation with a late
+  reply. Three broken variants overwrite success on shutdown, require a
+  permit to resume, or leave an unanswered request pending.
+- The independent [Exec schedule contract](ConnectionSchedules.tla) and
+  [Kotlin driver](../../kotlin/org/connectbot/sshlib/client/verification/ConnectionSchedules.kt)
+  compare 118 programs and 348 distinct steps. The driver holds the
+  caller's dispatcher while the reader and protocol worker continue.
+  `Busy` holds all eight local permits, `Keep` leaves the transport running
+  after close, and `Normal` uses automatic shutdown. Observe the reply
+  slot, caller result, transport closure and ordered peer messages.
+- [SshChannelDrainTest](../../kotlin/org/connectbot/sshlib/client/SshChannelDrainTest.kt)
+  also exercises data, EOF, exit status and close after success. Its
+  no-reply case closes one of two channels with outstanding exec requests.
+  Only that caller fails. The sibling stays pending until its own success.
+  The private Kotlin controls reintroduce a second submission
+  and strand a waiter after channel close. Each must diverge at its
+  declared step.
+
+#### Global reply ownership
 
 **Global replies provide a worked example of the evidence chain.** SSH global
 replies carry no request ID. For requests A then B, cancellation of A's caller

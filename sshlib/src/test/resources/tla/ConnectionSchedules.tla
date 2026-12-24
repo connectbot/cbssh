@@ -46,4 +46,22 @@ Sessions(s) ==
                      [] OTHER -> <<>>
     IN Result(s,<<owned,stop,IF Has(s,"Rekey") THEN 1 ELSE 0,global,
                   result,inboundClosed,inboundClosed,IF stop THEN "None" ELSE "Waiting",stop,stop>>,effects)
+
+\* A transmitted request owns its reply slot even when its waiter is cancelled.
+\* Resume releases the caller. Busy holds all local permits, Keep leaves the
+\* transport running after the last channel closes.
+Exec(s) ==
+    LET terminal == {"Success","Refusal","Remote","Stop"}
+        settled == \E k \in terminal : Has(s,k)
+        cancelled == Has(s,"Cancel") /\
+                     (~Earlier(s,"Resume","Cancel") \/ \A k \in terminal : ~Earlier(s,k,"Cancel"))
+        outcome == IF cancelled THEN "Cancelled"
+                   ELSE IF ~settled \/ ~Has(s,"Resume") THEN "Waiting"
+                   ELSE IF Has(s,"Success") THEN "Success"
+                   ELSE IF Has(s,"Refusal") THEN "Refused" ELSE "Closed"
+        stopped == Has(s,"Stop") \/ (Has(s,"Remote") /\ s[1] # "Keep")
+        effects == CASE Len(s) = 1 -> <<"opensession0","requestexec100.1">>
+                     [] Last(s) = "Remote" -> <<"close100">>
+                     [] OTHER -> <<>>
+    IN Result(s,<<outcome,~settled,stopped>>,effects)
 ====

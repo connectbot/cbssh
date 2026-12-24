@@ -20,7 +20,7 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 | checkTlaModels | CI group for the remaining baseline models, comparisons, contracts, progress and mutations |
 | checkTlaKotlin | CI group for replay, trace recording, implementation checks, Kotlin tests and coverage gate tests |
 | checkTlaCorrespondence | CI group for the bounded command menus, schedule exploration, exact Kotlin effects and private mutation replays |
-| checkTlaContracts | Admission decisions, service races and concurrent SFTP settlement |
+| checkTlaContracts | Admission decisions, exec reply ownership, service races and concurrent SFTP settlement |
 | formalKotlin | Kotlin observations for the register, including both generation checks |
 | testFormalCoverage | Unit tests for the coverage gate |
 | checkTlaReference | Run the existing SSH lifecycle invariants on one channel without state projection |
