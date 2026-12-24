@@ -492,7 +492,7 @@ val formalKotlin = tasks.register<Test>("formalKotlin") {
     filter {
         // PacketWriterTest and ConnectionBackpressureTest already run in recordSshTraces.
         listOf(
-            "SshStateMachineFormalModelTest", "GlobalRequestStateMachineTest",
+            "SshStateMachineFormalModelTest", "GlobalRequestStateMachineTest", "ProtocolExecutorTest", "ContinuationSchedulesTest",
             "SshClientStateMachineTest", "SshChannelStateMachineTest", "SftpStateMachineTest",
             "SshConnectionFlowTest", "SshConnectionCloseTest", "SshConnectionHandshakeTimeoutTest",
             "SshMultiFactorAuthTest", "ExtInfoNegotiationTest", "PingConnectionTest",
@@ -549,7 +549,7 @@ val formalVerificationCoverage = tasks.register<Exec>("formalVerificationCoverag
     group = "verification"
     description = "Check critical protocol obligations and publish formal coverage"
     commandLine("python3", "-B", "src/test/python/formal_coverage.py")
-    dependsOn("checkSshStateMachineHostilePeerTla", tlaModels, tlaKotlin)
+    dependsOn("checkSshStateMachineHostilePeerTla", tlaModels, tlaKotlin, "checkTlaCorrespondence")
 }
 
 tasks.register("checkTla") {
