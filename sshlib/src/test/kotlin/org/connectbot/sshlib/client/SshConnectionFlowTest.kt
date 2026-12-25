@@ -1231,6 +1231,32 @@ class SshConnectionFlowTest {
     }
 
     @Test
+    fun `agent request split over two packets gets one answer`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            authenticate(connection, server, dispatcher)
+            val identity = AgentIdentity(publicKeyBlob = byteArrayOf(1, 2, 3), comment = "key")
+            connection.enableAgentForwarding(
+                object : AgentProvider {
+                    override suspend fun getIdentities() = AgentResult.Success(listOf(identity))
+                    override suspend fun signData(context: AgentSigningContext) = AgentResult.Success(null)
+                },
+            )
+
+            server.sendChannelOpen("auth-agent@openssh.com", senderChannel = 80)
+            val agentLocalChannel = withTimeout(5_000) { server.awaitChannelOpenConfirmation() }.senderChannel().toInt()
+            server.sendChannelData(agentLocalChannel, ByteBuffer.allocate(4).putInt(1).array())
+            server.sendChannelData(agentLocalChannel, byteArrayOf(11))
+
+            val response = ByteBuffer.wrap(withTimeout(5_000) { server.awaitChannelData() }.data().data())
+            assertEquals(12, response.get(4).toInt() and 0xFF)
+            assertEquals(1, response.getInt(5))
+
+            server.sendChannelClose(agentLocalChannel)
+            yield()
+        }
+    }
+
+    @Test
     fun `incoming agent channel starts with the verified connection binding`() = runTest {
         connectedFixture { connection, server, dispatcher ->
             authenticate(connection, server, dispatcher)
