@@ -59,6 +59,38 @@ class LocalChannelWindowTest {
     }
 
     @Test
+    fun `window arithmetic rejects invalid signed inputs without changing credit`() {
+        val window = LocalChannelWindow(Int.MAX_VALUE, remoteInitial = 1L, adjustmentThreshold = Int.MAX_VALUE)
+        for (amount in listOf(Long.MIN_VALUE, -1L, 0L, 0xffff_ffffL, Long.MAX_VALUE)) {
+            assertFailsWith<SshException> { window.adjustRemote(amount) }
+            assertEquals(1L, window.remoteRemaining)
+        }
+        for (size in listOf(Int.MIN_VALUE, -1, 2, Int.MAX_VALUE)) {
+            assertFailsWith<SshException> { window.consumeRemote(size) }
+            assertEquals(1L, window.remoteRemaining)
+        }
+        window.consumeLocal(Int.MAX_VALUE)
+        assertEquals(0, window.releaseLocal(Int.MAX_VALUE - 1))
+        assertFailsWith<SshException> { window.releaseLocal(Int.MAX_VALUE) }
+        assertEquals(Int.MAX_VALUE, window.releaseLocal(1))
+        window.consumeLocal(Int.MAX_VALUE)
+    }
+
+    @Test
+    fun `full unsigned credit spans more than one signed chunk`() {
+        val window = LocalChannelWindow(1, 0xffff_ffffL)
+        repeat(2) {
+            assertEquals(Int.MAX_VALUE, window.sendChunkSize(Int.MAX_VALUE, Int.MAX_VALUE))
+            window.consumeRemote(Int.MAX_VALUE)
+        }
+        assertEquals(1, window.sendChunkSize(Int.MAX_VALUE, Int.MAX_VALUE))
+        window.consumeRemote(1)
+        assertEquals(0, window.sendChunkSize(1, 1))
+        window.adjustRemote(0xffff_ffffL)
+        assertEquals(0xffff_ffffL, window.remoteRemaining)
+    }
+
+    @Test
     fun `adjustRemote rejects zero`() {
         val w = LocalChannelWindow(initialSize = 1024)
         assertFailsWith<SshException> { w.adjustRemote(0) }
