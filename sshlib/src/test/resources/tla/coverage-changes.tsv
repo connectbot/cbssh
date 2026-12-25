@@ -5,3 +5,4 @@ ebdf24a2e763c893a87a255ac7aba005ffecf62fce5ef1b758183ec554ba09d2	AUTH-02 Require
 e8f81fb635bc8308cdce4282dd6a42651f4af6cfdaeed4f81c643dbb2fbde63a	FWD-01 Require stale cleanup to preserve the replacement channel when both recipient numbers are reused.
 f082ebb753225de9bbe06fed57df9c5813da4ac9655e33bef879420641cf96d5	SFTP-02 Check request rejection at the real dispatcher before initialization and after disconnect.
 90414af24fc9018f65044c7592e8578b0225ff3ff5a5d65593c662a75cc5b36e	SFTP-05 Require a wrong-kind response to leave a sibling of the requested kind untouched.
+a0a95f9e50ef7e2c860b5da73ff32d62f706f49dd3c1ffa2e750328c7db0a2f5	CHAN-06 Add witnesses for queued writes, delayed receipts, caller cancellation, start retries, local close and stale submissions after channel number reuse.

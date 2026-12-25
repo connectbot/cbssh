@@ -40,6 +40,7 @@ import org.connectbot.sshlib.transport.TransportException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -200,7 +201,7 @@ class SessionChannelTest {
 
     @Test
     fun `resizeTerminal sends to correct remote channel`() = runTest {
-        val channelSlot = slot<Int>()
+        val channelSlot = slot<SessionChannel>()
         val conn = mockk<SshConnection>(relaxed = true)
         coEvery {
             conn.beginChannelRequest(capture(channelSlot), any(), any(), any())
@@ -210,7 +211,8 @@ class SessionChannelTest {
 
         channel.resizeTerminal(80, 24, 0, 0)
 
-        assertEquals(1, channelSlot.captured)
+        assertSame(channel, channelSlot.captured)
+        assertEquals(1, channelSlot.captured.remoteChannelNumber)
     }
 
     @Test

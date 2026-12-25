@@ -531,8 +531,19 @@ The caller must never need another command permit to return a result.
   slot, caller result, transport closure and ordered peer messages.
 - [SshChannelDrainTest](../../kotlin/org/connectbot/sshlib/client/SshChannelDrainTest.kt)
   also exercises data, EOF, exit status and close after success. Its
-  no-reply case closes one of two channels with outstanding exec requests.
+  two-channel case closes one session with an outstanding exec request.
   Only that caller fails. The sibling stays pending until its own success.
+  Check both outcomes of a cancelled start, a refusal followed by a retry,
+  and a late response after local close.
+- [ConnectionBackpressureTest](../../kotlin/org/connectbot/sshlib/client/ConnectionBackpressureTest.kt)
+  holds the writer before and after delivery. A premature response while
+  the request is still queued is a protocol error. Check that the configured
+  disconnect deadline still releases callers when this final write is
+  blocked. A legitimate response while the write receipt is outstanding
+  must survive until the caller can use it.
+- In the bounded replay, retain the old registry entry for observation
+  after unregistration. A deleted registry index alone cannot tell us
+  whether its original deferred was settled.
   The private Kotlin controls reintroduce a second submission
   and strand a waiter after channel close. Each must diverge at its
   declared step.

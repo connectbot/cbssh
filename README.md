@@ -196,8 +196,8 @@ host-key approval.  `sftpRequestTimeoutMs` sets the response deadline for
 ordinary SFTP requests.  `copyData` keeps its per-call `timeoutMs` override and
 unlimited default. `hostKeyUpdateTimeoutMs` limits the background proof and
 persistence work for host-key updates. `disconnectTimeoutMs` limits final
-disconnect writes during automatic shutdown and key-exchange failures; explicit
-`disconnect()` still aborts immediately. Each setting accepts `0` for an
+disconnect writes during automatic shutdown, protocol errors and key-exchange
+failures. Explicit `disconnect()` still aborts immediately. Each setting accepts `0` for an
 unlimited wait, and negative values are rejected.
 
 Environment defaults are sent before starting each session, including SFTP.

@@ -77,6 +77,7 @@ internal class SshChannelRegistry {
             data class Session(
                 override val channel: SessionChannel,
             ) : Established {
+                val requests = ChannelRequests()
                 override val localChannelNumber = channel.localChannelNumber
                 override val remoteChannelNumber = channel.remoteChannelNumber
                 override val kind = Kind.SESSION
@@ -222,7 +223,10 @@ internal class SshChannelRegistry {
                         entry.deferred.completeExceptionally(cause)
                     }
 
-                    is Entry.Established -> entry.disconnect()
+                    is Entry.Established -> {
+                        if (entry is Entry.Established.Session) entry.requests.abort(cause)
+                        entry.disconnect()
+                    }
                 }
             } catch (cleanupFailure: Throwable) {
                 cause.addSuppressed(cleanupFailure)
