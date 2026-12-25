@@ -151,18 +151,19 @@ internal class SshChannelRegistry {
     }
 
     fun bindRemoteRecipient(entry: Entry.Pending, remoteChannelNumber: Int) = synchronized(lock) {
-        check(!disconnected) { "Channel registry is disconnected" }
-        check(entriesByLocalRecipient[entry.localChannelNumber] === entry) {
-            "Pending local channel ${entry.localChannelNumber} is no longer registered"
+        check(bindLocked(entry, remoteChannelNumber)) {
+            "Cannot bind pending channel ${entry.localChannelNumber} to remote channel $remoteChannelNumber"
         }
-        check(entry.remoteChannelNumber == null) {
-            "Pending local channel ${entry.localChannelNumber} already has a remote channel"
-        }
-        check(localRecipientByRemoteRecipient[remoteChannelNumber] == null) {
-            "Remote channel $remoteChannelNumber is already registered"
-        }
-        entry.remoteChannelNumber = remoteChannelNumber
-        localRecipientByRemoteRecipient[remoteChannelNumber] = entry.localChannelNumber
+    }
+
+    private fun bindLocked(entry: Entry.Pending, remote: Int): Boolean {
+        if (disconnected) return false
+        val local = entry.localChannelNumber
+        if (entriesByLocalRecipient[local] !== entry || entry.remoteChannelNumber != null) return false
+        if (localRecipientByRemoteRecipient[remote] != null) return false
+        entry.remoteChannelNumber = remote
+        localRecipientByRemoteRecipient[remote] = local
+        return true
     }
 
     fun promote(entry: Entry.Pending.Session, channel: SessionChannel) = promote(entry, Entry.Established.Session(channel))
@@ -192,10 +193,12 @@ internal class SshChannelRegistry {
     /** A delayed teardown may refer to an old owner of the same pair of IDs. */
     fun unregister(localChannelNumber: Int, channel: Any): Entry.Established? = synchronized(lock) {
         val removed = entriesByLocalRecipient[localChannelNumber] as? Entry.Established ?: return@synchronized null
-        if (removed.channel !== channel) return@synchronized null
+        if (!ownsChannel(removed, channel)) return@synchronized null
         removeLocked(removed)
         removed
     }
+
+    private fun ownsChannel(entry: Entry.Established, channel: Any): Boolean = entry.channel === channel
 
     fun snapshot(): List<Entry> = synchronized(lock) { entriesByLocalRecipient.values.toList() }
 
@@ -205,13 +208,7 @@ internal class SshChannelRegistry {
 
     /** Atomically removes every entry, then tears each lifecycle down exactly once. */
     suspend fun disconnectAll(cause: Throwable) {
-        val entries = synchronized(lock) {
-            disconnected = true
-            val snapshot = entriesByLocalRecipient.values.toList()
-            entriesByLocalRecipient.clear()
-            localRecipientByRemoteRecipient.clear()
-            snapshot
-        }
+        val entries = synchronized(lock) { detachLocked() }
         entries.forEach { entry ->
             try {
                 when (entry) {
@@ -234,38 +231,50 @@ internal class SshChannelRegistry {
         }
     }
 
+    private fun detachLocked(): List<Entry> {
+        disconnected = true
+        val snapshot = entriesByLocalRecipient.values.toList()
+        entriesByLocalRecipient.clear()
+        localRecipientByRemoteRecipient.clear()
+        return snapshot
+    }
+
     private fun promote(pending: Entry.Pending, established: Entry.Established) = synchronized(lock) {
-        check(!disconnected) { "Channel registry is disconnected" }
-        check(entriesByLocalRecipient[pending.localChannelNumber] === pending) {
-            "Pending local channel ${pending.localChannelNumber} is no longer registered"
+        check(promoteLocked(pending, established)) {
+            "Cannot promote pending channel ${pending.localChannelNumber}"
         }
-        check(established.localChannelNumber == pending.localChannelNumber)
-        check(established.kind == pending.kind)
-        check(established.remoteChannelNumber == pending.remoteChannelNumber) {
-            "Remote channel changed while promoting local channel ${pending.localChannelNumber}"
-        }
-        entriesByLocalRecipient[pending.localChannelNumber] = established
+    }
+
+    private fun promoteLocked(pending: Entry.Pending, established: Entry.Established): Boolean {
+        if (disconnected) return false
+        val local = pending.localChannelNumber
+        if (entriesByLocalRecipient[local] !== pending) return false
+        if (established.localChannelNumber != local || established.kind != pending.kind) return false
+        if (established.remoteChannelNumber != pending.remoteChannelNumber) return false
+        entriesByLocalRecipient[local] = established
+        return true
     }
 
     private fun register(entry: Entry) = synchronized(lock) {
-        check(!disconnected) { "Channel registry is disconnected" }
         // Cancelled opens must keep their reply slot until the peer answers. Bound
         // those slots even if a peer stops replying while new sockets arrive.
         if (entry is Entry.Pending.Forwarding && entriesByLocalRecipient.values.count { it is Entry.Pending.Forwarding } >= 128) {
             throw TransportException("Too many pending forwarding requests")
         }
-        check(entriesByLocalRecipient[entry.localChannelNumber] == null) {
-            "Local channel ${entry.localChannelNumber} is already registered"
+        check(insertLocked(entry)) {
+            "Cannot register local channel ${entry.localChannelNumber} and remote channel ${entry.remoteChannelNumber}"
         }
-        entry.remoteChannelNumber?.let { remoteChannelNumber ->
-            check(localRecipientByRemoteRecipient[remoteChannelNumber] == null) {
-                "Remote channel $remoteChannelNumber is already registered"
-            }
-        }
-        entriesByLocalRecipient[entry.localChannelNumber] = entry
-        entry.remoteChannelNumber?.let { remoteChannelNumber ->
-            localRecipientByRemoteRecipient[remoteChannelNumber] = entry.localChannelNumber
-        }
+    }
+
+    private fun insertLocked(entry: Entry): Boolean {
+        if (disconnected) return false
+        val local = entry.localChannelNumber
+        val remote = entry.remoteChannelNumber
+        if (entriesByLocalRecipient[local] != null) return false
+        if (remote != null && localRecipientByRemoteRecipient[remote] != null) return false
+        entriesByLocalRecipient[local] = entry
+        if (remote != null) localRecipientByRemoteRecipient[remote] = local
+        return true
     }
 
     private fun removeLocked(entry: Entry) {

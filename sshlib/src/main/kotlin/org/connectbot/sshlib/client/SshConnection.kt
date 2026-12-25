@@ -189,6 +189,34 @@ internal fun isKeyExchangeMessage(messageId: Int): Boolean = messageId == SshEnu
     messageId == SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt() ||
     messageId in 30..49
 
+// The queued callback owns the captured generation, even if inbound NEWKEYS
+// has already allowed the connection to start staging a later exchange.
+private fun installOutboundKeys(
+    packetIO: PacketIO,
+    protection: PendingProtection,
+    compressor: PacketCompressor?,
+    immediate: Boolean,
+    reset: Boolean,
+    writer: PacketWriter,
+) {
+    protection.installOutbound(packetIO)
+    packetIO.enableSendCompression(compressor, immediate)
+    if (reset) packetIO.resetSendSequenceNumber()
+    writer.completeKex()
+}
+
+private fun installInboundKeys(
+    packetIO: PacketIO,
+    protection: PendingProtection,
+    compressor: PacketCompressor?,
+    immediate: Boolean,
+    reset: Boolean,
+) {
+    protection.installInbound(packetIO)
+    packetIO.enableReceiveCompression(compressor, immediate)
+    if (reset) packetIO.resetReceiveSequenceNumber()
+}
+
 private sealed interface PendingProtection {
     fun installOutbound(packetIO: PacketIO)
     fun installInbound(packetIO: PacketIO)
@@ -1717,13 +1745,8 @@ class SshConnection(
             outboundPacketController.writePacket(
                 SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt(),
                 afterWrite = {
-                    protection.installOutbound(packetIO)
+                    installOutboundKeys(packetIO, protection, compressor, compressionImmediate, resetSequenceNumber, outboundPacketController)
                     protocolTrace?.record("OutboundKeys")
-                    packetIO.enableSendCompression(compressor, compressionImmediate)
-                    if (resetSequenceNumber) {
-                        packetIO.resetSendSequenceNumber()
-                    }
-                    outboundPacketController.completeKex()
                 },
                 discard = { protection.destroy() },
             )
@@ -1811,13 +1834,9 @@ class SshConnection(
         logger.info("Received NEW_KEYS from server")
         val protection = pendingProtection
             ?: throw SshException("No staged packet protection")
-        protection.installInbound(packetIO)
-        protocolTrace?.record("InboundKeys")
-        packetIO.enableReceiveCompression(pendingReceiveCompressor, pendingCompressionImmediate)
+        installInboundKeys(packetIO, protection, pendingReceiveCompressor, pendingCompressionImmediate, resetSequenceNumber)
         pendingReceiveCompressor = null
-        if (resetSequenceNumber) {
-            packetIO.resetReceiveSequenceNumber()
-        }
+        protocolTrace?.record("InboundKeys")
     }
 
     private fun activateEncryption() {
