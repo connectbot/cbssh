@@ -30,8 +30,10 @@ import ru.nsk.kstatemachine.transition.onTriggered
 
 /**
  * RFC 4254 section 4. Replies have no request ID. The protocol owner registers
- * the slot in the same operation as the write, and only a reply or teardown
- * consumes it. Cancelling a waiter never cancels its independent deferred.
+ * a slot before enqueue. The writer selects a FIFO prefix. Incoming replies
+ * claim a prefix of those selections before any rekey buffering. Dispatch
+ * consumes the claim and its slot together. Cancelling a waiter never
+ * retracts a request or cancels its independent deferred.
  */
 internal class GlobalRequestStateMachine {
     private class Register(val request: CompletableDeferred<ByteArray?>, val payload: ByteArray) : Event
@@ -40,6 +42,12 @@ internal class GlobalRequestStateMachine {
     private class Disconnect(val cause: Throwable) : Event
 
     private val pending = ArrayDeque<CompletableDeferred<ByteArray?>>()
+
+    // The protocol owner and the writer share a serial dispatcher. Neither
+    // transition below suspends or runs a callback while changing the prefix.
+    private var selected = 0
+    private var received = 0
+    private val hasReply: Boolean get() = received > 0
     var trace: SshProtocolTraceSink? = null
     val hasCapacity: Boolean get() = pending.size < 128
 
@@ -56,24 +64,48 @@ internal class GlobalRequestStateMachine {
                 if (VERIFY_TRANSITIONS) (trace as? GlobalObserver)?.registered(request, it.event.payload, pending)
             }
             transition<Success>("CompleteGlobalRequestSuccess") {
-                guard = { pending.isNotEmpty() }
+                guard = { hasReply }
             }.onTriggered { completeHead(it.event.payload) }
             transition<Failure>("CompleteGlobalRequestFailure") {
-                guard = { pending.isNotEmpty() }
+                guard = { hasReply }
             }.onTriggered { completeHead(null) }
             transition<Disconnect>("FailPendingGlobalRequests") {
                 targetState = closed
             }.onTriggered { transition ->
                 pending.forEach { it.completeExceptionally(transition.event.cause) }
                 pending.clear()
+                selected = 0
+                received = 0
                 if (VERIFY_TRANSITIONS) (trace as? GlobalObserver)?.shutdown()
             }
         }
     }
 
-    private fun completeHead(result: ByteArray?) {
+    /** Called immediately before starting the packet write, not on receipt. */
+    fun writing(request: CompletableDeferred<ByteArray?>): Boolean {
+        if (selected >= pending.size || pending[selected] !== request) return false
+        selected++
+        return true
+    }
+
+    /** Called once at the first owner observation, including buffered replies. */
+    fun receiveReply(): Boolean {
+        if (received >= selected) return false
+        received++
+        if (VERIFY_TRANSITIONS) (trace as? GlobalObserver)?.received(pending[received - 1])
+        return true
+    }
+
+    private fun settle(result: ByteArray?): CompletableDeferred<ByteArray?> {
+        received--
+        selected--
         val request = pending.removeFirst()
         request.complete(result)
+        return request
+    }
+
+    private fun completeHead(result: ByteArray?) {
+        val request = settle(result)
         if (VERIFY_TRANSITIONS) (trace as? GlobalObserver)?.replied(request)
         trace?.let { it.record("GlobalReply", it.requestId(request)) }
     }

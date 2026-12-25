@@ -44,6 +44,7 @@ internal interface GlobalObserver {
     fun bind(payload: ByteArray, packet: Int)
     fun sending(packet: Int)
     fun cancelled(request: Deferred<*>)
+    fun received(request: Deferred<*>)
     fun replied(request: Deferred<*>)
     fun shutdown()
 }
