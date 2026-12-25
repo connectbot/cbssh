@@ -39,7 +39,6 @@ import org.connectbot.sshlib.client.sftp.SftpPacketIOTest
 import org.connectbot.sshlib.protocol.SftpFrameHeader
 import org.connectbot.sshlib.protocol.SftpRequest
 import java.nio.ByteBuffer
-import java.util.concurrent.atomic.AtomicInteger
 
 private fun SftpClientImplTest.response(id: Int, kind: String): ByteArray {
     val attributes = SftpAttributes(size = 7)
@@ -143,10 +142,12 @@ internal fun History.files(ops: List<String>) = runTest {
             "OriginalRead" -> issue("Read")
 
             "Wrap" -> {
-                val counter = dispatcher.javaClass.getDeclaredField("nextRequestId").apply { isAccessible = true }
-                (counter.get(dispatcher) as AtomicInteger).set(-1)
+                val counter = dispatcher.javaClass.getDeclaredField("allocatedRequests").apply { isAccessible = true }
+                counter.setLong(dispatcher, 0xffff_fffeL)
                 repeat(3) { issue("Read") }
             }
+
+            "Retry" -> issue("Read")
 
             "Original", "High", "Zero", "After" -> {
                 val (id, value) = when (op) {

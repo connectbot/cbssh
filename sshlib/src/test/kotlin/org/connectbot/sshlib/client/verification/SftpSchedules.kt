@@ -42,7 +42,8 @@ internal val pending = SftpDispatcher::class.java.getDeclaredField("pending").ap
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun History.dispatcher(ops: List<String>) = runTest {
     val incoming = Channel<SftpRawPacket>(Channel.UNLIMITED)
-    val receipts = List(2) { CompletableDeferred<SftpResult<Unit>>() }
+    val count = if (ops.first() == "IssueThree") 3 else 2
+    val receipts = List(count) { CompletableDeferred<SftpResult<Unit>>() }
     val io = object : SftpPacketTransport {
         override suspend fun readPacket() = SftpResult.Success(incoming.receive())
         override suspend fun writePacket(type: Int, payload: ByteArray) = error("Unexpected packet")
@@ -76,19 +77,17 @@ internal fun History.dispatcher(ops: List<String>) = runTest {
     }
     for (op in ops) {
         when (op) {
-            "Issue" -> jobs = (1..2).map { id ->
+            "Issue", "IssueThree" -> jobs = (1..count).map { id ->
                 backgroundScope.async {
                     dispatcher.request(5, byteArrayOf(id.toByte()), if (id == 1) 10L else 0L)
                 }
             }
 
-            "Receipt1" -> receipts[0].complete(SftpResult.Success(Unit))
+            "Receipt1", "Receipt2", "Receipt3" -> receipts[op.last().digitToInt() - 1].complete(SftpResult.Success(Unit))
 
-            "Receipt2" -> receipts[1].complete(SftpResult.Success(Unit))
+            "Failure1", "Failure3" -> receipts[op.last().digitToInt() - 1].complete(SftpResult.IoError(IllegalStateException("Write failed")))
 
-            "Failure1" -> receipts[0].complete(SftpResult.IoError(IllegalStateException("Write failed")))
-
-            "Packet1", "Packet2" -> {
+            "Packet1", "Packet2", "Packet3" -> {
                 val id = op.last().digitToInt()
                 val message = ByteBuffer.allocate(5).putInt(id).put(id.toByte()).array()
                 incoming.send(SftpRawPacket(103, message))
@@ -104,7 +103,7 @@ internal fun History.dispatcher(ops: List<String>) = runTest {
         }
         runCurrent()
         val ids = (pending.get(dispatcher) as Map<*, *>).keys
-        observe(true, outcome(0), outcome(1), ids.contains(1), ids.contains(2))
+        observe(true, *jobs.indices.map(::outcome).toTypedArray(), *(1..count).map { it in ids }.toTypedArray())
     }
     dispatcher.stop()
 }
