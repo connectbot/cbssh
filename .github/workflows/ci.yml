@@ -56,14 +56,26 @@ jobs:
     timeout-minutes: 10
     env:
       MISE_ENV: channel
-    steps:
+      FORMAL_SHARD: Channel
+    steps: &lean-steps
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6.3.0
+      - &probe-jdk
+        name: Install JDK 25 for JVM probes
+        id: probes
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: zulu
           java-version: 25
+      # The ZIP compressor varies by JVM. Use the publication JDK for
+      # Gradle in every shard and launch the JDK 25 tools separately.
+      - &packaging-jdk
+        name: Use the Maven builder JDK
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: zulu
+          java-version: 17
       - uses: gradle/actions/setup-gradle@v6.5.0
         with:
           dependency-graph: disabled
@@ -77,64 +89,76 @@ jobs:
           env: false
           add_shims_to_path: false
           export_path: false
-      - name: Verify the compiled request methods and their histories
+      - name: Check compiled methods and histories
+        env: &probe-env
+          PROBE_JDK: ${{ steps.probes.outputs.path }}
         run: |
           LEAN="$(mise where github:leanprover/lean4)/bin/lean"
           export LEAN
-          ./gradlew --dependency-verification strict :sshlib:checkChannelRefinement -PjdkVersion=25
-          cat sshlib/build/channel-refinement/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Preserve the checked instructions and judgments
-        if: ${{ !cancelled() && hashFiles('sshlib/build/channel-refinement/Compiled.lean') != '' }}
+          ./gradlew --dependency-verification strict ":sshlib:verify$FORMAL_SHARD" -PjdkVersion=25 "-Porg.gradle.java.installations.paths=$PROBE_JDK"
+          if [[ "$FORMAL_SHARD" = Channel ]]; then
+            cat sshlib/build/channel-refinement/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat "sshlib/build/bytecode/$FORMAL_SHARD/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - &formal-evidence
+        name: Preserve verification evidence
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: channel-refinement
-          path: |
-            sshlib/build/channel-refinement/Compiled.lean
-            sshlib/build/channel-refinement/axioms.txt
-            sshlib/build/channel-refinement/summary.md
-            sshlib/build/channel-refinement/expected.tsv
-            sshlib/build/channel-refinement/observed.tsv
+          name: formal-shard-${{ env.FORMAL_SHARD }}
+          path: sshlib/build/formal/shards/formal-shard-${{ env.FORMAL_SHARD }}/
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
+
+  bytecode-refinement:
+    name: JVM correspondence / ${{ matrix.group }}
+    needs: vendored-sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [Data, Ownership, Transport]
+    env:
+      MISE_ENV: channel
+      FORMAL_SHARD: ${{ matrix.group }}
+    steps: *lean-steps
 
   cryptoverif:
-    name: SSH computational proofs and Kotlin correspondence
+    name: CryptoVerif / ${{ matrix.group }}
     needs: vendored-sources
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: Computational proofs
+            task: CryptoProofs
+          - group: Kotlin correspondence
+            task: CryptoKotlin
+    env:
+      FORMAL_SHARD: ${{ matrix.task }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6.3.0
-        with:
-          distribution: zulu
-          java-version: 25
+      - *probe-jdk
+      - *packaging-jdk
       - uses: gradle/actions/setup-gradle@v6.5.0
         with:
           dependency-graph: disabled
           validate-wrappers: true
       - name: Install the CryptoVerif build tools
+        if: matrix.task == 'CryptoProofs'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ocaml m4 patch
       - name: Check the computational proofs and implementation witnesses
-        run: ./gradlew --dependency-verification strict :sshlib:checkCryptoVerif -PjdkVersion=25
-      - name: Summarize cryptographic verification
-        run: cat sshlib/build/cryptoverif/coverage.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Preserve judgments, bounds and public observation names
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: cryptoverif-evidence
-          path: |
-            sshlib/build/cryptoverif/coverage.md
-            sshlib/build/cryptoverif/proofs.json
-            sshlib/build/cryptoverif/witnesses.json
-            sshlib/build/cryptoverif/bindings.json
-            sshlib/build/cryptoverif/observed.tsv
-            sshlib/build/cryptoverif/observed-bounds.tsv
-          if-no-files-found: error
-          retention-days: 14
+        env: *probe-env
+        run: ./gradlew --dependency-verification strict ":sshlib:verify$FORMAL_SHARD" -PjdkVersion=25 "-Porg.gradle.java.installations.paths=$PROBE_JDK"
+      - *formal-evidence
       - name: Preserve changed assumptions and symbolic bounds
         if: failure() && hashFiles('sshlib/build/cryptoverif/review.diff') != ''
         uses: actions/upload-artifact@v7.0.2
@@ -154,26 +178,25 @@ jobs:
       matrix:
         include:
           - group: Hostile peer
-            task: checkSshStateMachineHostilePeerTla
+            task: TlaHostile
           - group: Protocol models
-            task: checkTlaModels
+            task: TlaModels
+          - group: Progress and model mutations
+            task: TlaProgress
           - group: Bounded schedules and mutations
-            task: checkTlaCorrespondence
+            task: TlaCorrespondence
           - group: Kotlin correspondence
-            task: checkTlaKotlin
+            task: TlaKotlin
     needs: vendored-sources
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      TLA_TASK: ${{ matrix.task }}
+      FORMAL_SHARD: ${{ matrix.task }}
     steps: &tla-steps
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6.3.0
-        with:
-          distribution: zulu
-          java-version: 17
+      - *packaging-jdk
       - uses: gradle/actions/setup-gradle@v6.5.0
         with:
           dependency-graph: disabled
@@ -195,36 +218,14 @@ jobs:
           echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
 
       - name: Check TLA+ models
-        run: ./gradlew ":sshlib:$TLA_TASK"
-
-      - name: Collect verification evidence
-        if: env.TLA_TASK != 'checkTlaExtended'
-        working-directory: sshlib/build
-        run: |
-          mkdir -p shard/tla
-          cp -R tla/evidence shard/tla/
-          if [[ "$TLA_TASK" == checkTlaKotlin ]]; then
-            for suite in formalKotlin recordSshTraces; do
-              mkdir -p "shard/test-results/$suite"
-              cp "test-results/$suite"/TEST-*.xml "shard/test-results/$suite/"
-            done
-          fi
-
-      - name: Upload verification evidence
-        if: env.TLA_TASK != 'checkTlaExtended'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: tla-evidence-${{ env.TLA_TASK }}
-          path: sshlib/build/shard/
-          if-no-files-found: error
-          retention-days: 7
-          overwrite: true
+        run: ./gradlew --dependency-verification strict ":sshlib:verify$FORMAL_SHARD"
+      - *formal-evidence
 
       - name: Preserve TLC diagnostics
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: tla-diagnostics-${{ env.TLA_TASK }}
+          name: tla-diagnostics-${{ env.FORMAL_SHARD }}
           path: |
             sshlib/build/tla/**/result.log
             sshlib/build/tla/Implementation/*.steps
@@ -244,13 +245,18 @@ jobs:
 
   tla:
     name: TLA+ model checks
-    needs: tla-shard
+    needs: [tla-shard, extended-tla, channel-refinement, bytecode-refinement, cryptoverif]
+    outputs:
+      sshlib: ${{ steps.verify.outputs.sshlib }}
+      protocol: ${{ steps.verify.outputs.protocol }}
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require all verification groups
-        if: needs.tla-shard.result != 'success'
+        if: >-
+          contains(needs.*.result, 'failure') || contains(needs.*.result, 'skipped') ||
+          contains(needs.*.result, 'cancelled')
         run: exit 1
 
       - uses: actions/checkout@v7.0.1
@@ -261,22 +267,23 @@ jobs:
 
       - uses: actions/download-artifact@v8.0.2
         with:
-          pattern: tla-evidence-*
-          merge-multiple: true
-          path: sshlib/build/
+          pattern: formal-shard-*
+          path: sshlib/build/formal/shards/
 
-      - name: Check formal coverage
+      - name: Check formal coverage and verified archives
+        id: verify
         working-directory: sshlib
         env:
           FORMAL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 -B src/test/python/formal_coverage.py
+        run: python3 -B src/test/python/formal_evidence.py downloaded
 
       - name: Summarize formal coverage
         if: always()
         run: |
           report=sshlib/build/tla/coverage/coverage.md
           if test -f "$report"; then
-            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            cat "$report" sshlib/build/formal/aggregate/summary.md \
+              sshlib/build/formal/aggregate/cryptoverif/coverage.md >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'Formal verification did not produce a complete evidence report.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
@@ -287,17 +294,18 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: formal-coverage
-          path: sshlib/build/tla/coverage/
+          path: |
+            sshlib/build/tla/coverage/
+            sshlib/build/formal/aggregate/
           retention-days: 14
 
   extended-tla:
     name: Extended SSH verification
-    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
     needs: vendored-sources
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      TLA_TASK: checkTlaExtended
+      FORMAL_SHARD: TlaExtended
     steps: *tla-steps
 
   build:
@@ -389,7 +397,7 @@ jobs:
 
   publication:
     name: Attested Maven publication
-    needs: [vendored-sources, workflow-tests, build, tla, channel-refinement, cryptoverif]
+    needs: [vendored-sources, workflow-tests, build, tla, channel-refinement, bytecode-refinement, cryptoverif]
     if: >-
       github.repository == 'connectbot/cbssh' && github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') ||
@@ -399,10 +407,13 @@ jobs:
       actions: read
       id-token: write
       attestations: write
-    uses: connectbot/actions/.github/workflows/publish-maven.yml@9fd64e1a59fc9499e0c509c8f0114bf885d0c4bd # v0.2.3
+    uses: connectbot/actions/.github/workflows/publish-maven.yml@0b24cf9c2535fe22f53887d739556a56de3dcddd # verified Maven JAR inputs
     with:
       maven_group: org.connectbot.sshlib
       modules: protocol,sshlib,sshlib-webauthn
+      # An absent output becomes an invalid digest, never an optional empty map.
+      expected_jar_sha256: >-
+        {"protocol":"${{ needs.tla.outputs.protocol }}","sshlib":"${{ needs.tla.outputs.sshlib }}"}
     secrets:
       MAVEN_GPG_PRIVATE_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
       MAVEN_GPG_KEYID: ${{ secrets.MAVEN_GPG_KEYID }}

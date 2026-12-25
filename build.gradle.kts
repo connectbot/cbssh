@@ -37,6 +37,13 @@ allprojects {
         mavenCentral()
     }
 
+    // Gradle delegates DEFLATE to its runtime JDK. An incremental build
+    // after switching JDKs must produce the same archives as a clean one.
+    tasks.withType<Jar>().matching { it.name == "jar" }.configureEach {
+        inputs.property("archiveRuntime", providers.systemProperty("java.runtime.version"))
+        inputs.property("archiveVendor", providers.systemProperty("java.vendor"))
+    }
+
     tasks.withType<Test>().configureEach {
         systemProperty("junit.platform.discovery.issue.severity.critical", "WARNING")
     }
