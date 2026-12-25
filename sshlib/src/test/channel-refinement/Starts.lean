@@ -55,11 +55,11 @@ def accepted (actual : Nat → Concrete) (seen : Nat → List Observation) (ch i
 
 theorem start_effect (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (ch i : Nat) (ok : accepted actual seen ch i) :
     (stateAt events i).env.disconnected = none ∧
     ((stateAt events i).bank ch).winner = none ∧
-    ∃ id, Won (ledger (stateAt events (i+1)).bank (stateAt events (i+1)).env) ch id := by
+    ∃ id, Won (ledger (stateAt events (i + 1)).bank (stateAt events (i + 1)).env) ch id := by
   obtain ⟨id, req, call, program, reply⟩ := ok
   have linked := infinite_refinement events actual seen start runs
   obtain ⟨l, r, _, _, ev, found, originEq, owed, _⟩ :=
@@ -90,13 +90,13 @@ theorem start_effect (events : Nat → Event) (actual : Nat → Concrete)
 
 theorem one_accepted_program (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (ch i j : Nat) (earlier : i < j) (first : accepted actual seen ch i) :
     ¬accepted actual seen ch j := by
   intro second
   obtain ⟨_, _, id, won⟩ := start_effect events actual seen start runs ch i first
   obtain ⟨live, empty, _⟩ := start_effect events actual seen start runs ch j second
-  have kept := (winner_persists events (i+1) j ch id earlier live won).2
+  have kept := (winner_persists events (i + 1) j ch id earlier live won).2
   simp [ledger, empty] at kept
 
 end SSH

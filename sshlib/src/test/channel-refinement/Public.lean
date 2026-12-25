@@ -64,7 +64,7 @@ variable {events : Nat → Event} {seen : Nat → List Observation}
 
 include outputs in
 theorem publication_step (i id : Nat) (out : Outcome) (obs : .result id out ∈ seen i) :
-    (stateAt events i).env.results id = none ∧ (stateAt events (i+1)).env.results id ≠ none := by
+    (stateAt events i).env.results id = none ∧ (stateAt events (i + 1)).env.results id ≠ none := by
   rw [← outputs] at obs
   exact published_once (published (stateAt events i) (events i)) id out
     (List.mem_filterMap.mpr ⟨_, obs, rfl⟩)
@@ -97,7 +97,7 @@ theorem explained_result (i id : Nat) (q : Invocation) (call : (stateAt events i
 
 include outputs in
 theorem public_result {actual : Nat → Concrete} (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (i id : Nat) (out : Outcome) (obs : .result id out ∈ seen i) :
     permittedResult events (fun j => visible (seen j)) (openings events)
       (fun j => admissionAt (seen j)) i id out := by
@@ -146,7 +146,7 @@ theorem public_result {actual : Nat → Concrete} (start : actual 0 = image init
           exact False.elim (peer_source _ _ (.settled id .cancelled) member)
 
 theorem public_exit {actual : Nat → Concrete} (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (i ch : Nat) (x : Exit) (shown : .exit ch x ∈ visible (seen i)) :
     permittedExit events (openings events) i ch x ∧
       ∀ j, i < j → ∀ y, .exit ch y ∉ visible (seen j) := by
@@ -167,7 +167,7 @@ theorem public_exit {actual : Nat → Concrete} (start : actual 0 = image initia
 
 theorem public_history (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i)) :
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i)) :
     publicRules events (fun i => visible (seen i)) := by
   have linked := infinite_refinement events actual seen start runs
   have equal (i : Nat) : (abstractStep (stateAt events i) (events i)).2 = seen i :=

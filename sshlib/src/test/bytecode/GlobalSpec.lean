@@ -16,7 +16,7 @@ structure Queue where
   arrived : Int
   closed : Bool
 
-def initial : Queue := ⟨[],0,0,false⟩
+def initial : Queue := ⟨[], 0, 0, false⟩
 def valid (q : Queue) := 0 ≤ q.arrived ∧ q.arrived ≤ q.selected ∧
   q.selected ≤ q.pending.length ∧ q.pending.length ≤ 128 ∧ (q.closed → q.pending = [])
 
@@ -38,25 +38,25 @@ def spec (q : Queue) : Input → Outcome
   | .register _ => if q.pending.length < 128 then accepted else refused
   | .select id =>
     if q.pending[q.selected.toNat]? = some id then
-      boolResult true [.put .selected (.i (q.selected+1))]
+      boolResult true [.put .selected (.i (q.selected + 1))]
     else refused
   | .claim =>
-    if q.arrived < q.selected then boolResult true [.put .received (.i (q.arrived+1))]
+    if q.arrived < q.selected then boolResult true [.put .received (.i (q.arrived + 1))]
     else refused
   | .answer payload =>
     match q.pending with
     | [] => refused
     | head :: _ =>
       if q.arrived > 0 then returned (.obj head) [
-        .put .received (.i (q.arrived-1)), .put .selected (.i (q.selected-1)),
+        .put .received (.i (q.arrived - 1)), .put .selected (.i (q.selected - 1)),
         .call .removeFirst [.obj head], .call .complete [.obj head, ref payload]]
       else refused
   | .cancel _ | .receipt | .close => finished
 
 def write (q : Queue) : Effect → Queue
-  | .put .received (.i x) => {q with arrived := x}
-  | .put .selected (.i x) => {q with selected := x}
-  | .call .removeFirst _ => {q with pending := q.pending.tail}
+  | .put .received (.i x) => { q with arrived := x }
+  | .put .selected (.i x) => { q with selected := x }
+  | .call .removeFirst _ => { q with pending := q.pending.tail }
   | _ => q
 
 /-- The caller appends on registration, leaves the slot on cancellation and
@@ -64,8 +64,8 @@ def write (q : Queue) : Effect → Queue
     bytecode judgments. Registration and disconnect callbacks are contracts. -/
 def advance (q : Queue) (i : Input) (o : Outcome) : Queue :=
   match i, o.exit with
-  | .register id, .returns (.i 1) => {q with pending := q.pending ++ [id]}
-  | .close, _ => ⟨[],0,0,true⟩
+  | .register id, .returns (.i 1) => { q with pending := q.pending ++ [id] }
+  | .close, _ => ⟨[], 0, 0, true⟩
   | _, _ => o.effects.foldl write q
 
 theorem preserves (q : Queue) (i : Input) (h : valid q) (active : allowed q i) :
@@ -83,7 +83,7 @@ theorem preserves (q : Queue) (i : Input) (h : valid q) (active : allowed q i) :
     split
     next selected =>
       have bound := List.getElem?_eq_some_iff.mp selected
-      obtain ⟨index,_⟩ := bound
+      obtain ⟨index, _⟩ := bound
       simp [advance, boolResult, returned, write, active]
       bounds
     · exact h
@@ -94,9 +94,9 @@ theorem preserves (q : Queue) (i : Input) (h : valid q) (active : allowed q i) :
     · exact h
   | answer payload =>
     cases eq : q.pending with
-    | nil => simp only [spec,eq]; exact h
+    | nil => simp only [spec, eq]; exact h
     | cons x xs =>
-      simp only [spec,eq]
+      simp only [spec, eq]
       split
       · simp only [eq, List.length_cons] at h
         simp [advance, returned, write, active, eq]
@@ -117,12 +117,12 @@ def registered (event : Input × Outcome) : List Nat :=
 
 def answered (event : Input × Outcome) : List Nat :=
   match event.2.effects with
-  | [_, _, _, .call .complete [.obj id,_]] => [id]
+  | [_, _, _, .call .complete [.obj id, _]] => [id]
   | _ => []
 
 theorem queueStep (q : Queue) (i : Input) (running : i ≠ .close) :
-    q.pending ++ registered (i,spec q i) =
-      answered (i,spec q i) ++ (advance q i (spec q i)).pending := by
+    q.pending ++ registered (i, spec q i) =
+      answered (i, spec q i) ++ (advance q i (spec q i)).pending := by
   cases i with
   | close => exact (running rfl).elim
   | register id =>
@@ -135,10 +135,10 @@ theorem queueStep (q : Queue) (i : Input) (running : i ≠ .close) :
     split <;> simp [advance, write, boolResult, returned, registered, answered, refused]
   | answer payload =>
     cases eq : q.pending with
-    | nil => simp [spec,eq,registered,answered,advance,refused,boolResult,returned]
+    | nil => simp [spec, eq, registered, answered, advance, refused, boolResult, returned]
     | cons x xs =>
-      simp only [spec,eq]
-      split <;> simp [eq,advance,write,registered,answered,returned,refused,boolResult]
+      simp only [spec, eq]
+      split <;> simp [eq, advance, write, registered, answered, returned, refused, boolResult]
   | cancel | receipt => simp [registered, answered, spec, advance, finished]
 
 theorem queueTrace {q xs last}
@@ -146,17 +146,17 @@ theorem queueTrace {q xs last}
     ∃ remaining, q.pending ++ xs.flatMap registered = xs.flatMap answered ++ remaining ∧
       (last.closed = false → remaining = last.pending) := by
   induction h with
-  | nil => exact ⟨_,by simp,fun _ => rfl⟩
+  | nil => exact ⟨_, by simp, fun _ => rfl⟩
   | @cons q i o rest last enabled observed tail ih =>
     cases observed
     have closing : i = .close ∨ i ≠ .close := by cases i <;> simp
-    rcases closing with ends|ends
+    rcases closing with ends | ends
     · subst i
       cases tail with
-      | nil => exact ⟨q.pending,by simp [registered,answered,spec,finished],by simp [advance]⟩
-      | cons active _ _ => simp [allowed,advance] at active
-    · obtain ⟨remaining,order,pending⟩ := ih
-      refine ⟨remaining,?_,pending⟩
+      | nil => exact ⟨q.pending, by simp [registered, answered, spec, finished], by simp [advance]⟩
+      | cons active _ _ => simp [allowed, advance] at active
+    · obtain ⟨remaining, order, pending⟩ := ih
+      refine ⟨remaining, ?_, pending⟩
       rw [List.flatMap_cons, List.flatMap_cons, ← List.append_assoc, queueStep _ _ ends,
           List.append_assoc, order, List.append_assoc]
 

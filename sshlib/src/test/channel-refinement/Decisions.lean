@@ -51,7 +51,7 @@ theorem receipted_call (id i : Nat) (q : Invocation)
 
 include outputs in
 theorem confirmed_call {actual : Nat → Concrete} (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (id i a peer : Nat) (q : Invocation) (ok : Bool)
     (call : (stateAt events i).env.calls id = some q)
     (grant : admissionAt (seen a) = some (.request q.channel peer id q.request))
@@ -104,10 +104,10 @@ theorem local_refusal (id i : Nat) (q : Invocation)
       (authorized_packet events seen outputs j _ grant).1.1
     have sent := (List.mem_filter.mp (granted grant)).1
     rw [← outputs, dispatch] at sent
-    have active : phases (stateAt events (j+1)).env.calls id = some .admitted := by
+    have active : phases (stateAt events (j + 1)).env.calls id = some .admitted := by
       rw [stateAt, dispatch]
       exact queued_admitted _ _ _ _ _ sent
-    rw [stays_final events id (j+1) i _ earlier (by decide) (by decide) active] at phase
+    rw [stays_final events id (j + 1) i _ earlier (by decide) (by decide) active] at phase
     contradiction
   · have selected := (wire_trace outputs j).after_selection ch peer id r (granted grant)
     rw [stays_final events id i j _ later (by decide) (by decide) phase] at selected
@@ -115,7 +115,7 @@ theorem local_refusal (id i : Nat) (q : Invocation)
 
 include outputs in
 theorem peer_decision {actual : Nat → Concrete} (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (id i : Nat) (q : Invocation) (ok : Bool)
     (call : (stateAt events i).env.calls id = some q)
     (written : q.written = true) (wanted : q.request.want = true)

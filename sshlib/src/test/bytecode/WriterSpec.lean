@@ -31,7 +31,7 @@ def checkReady (caller : Option Bool) (ready : Bool) : Outcome :=
   match caller with
   | none => boolResult ready [ask]
   | some false => boolResult true [.call .isActive [.job false]]
-  | some true => boolResult ready [.call .isActive [.job true],ask]
+  | some true => boolResult ready [.call .isActive [.job true], ask]
 
 def checkpoint : Option Bool → Outcome
   | none => finished
@@ -39,13 +39,13 @@ def checkpoint : Option Bool → Outcome
 
 def spec (d : Int) : Input → Outcome
   | .beginKex =>
-    if d < 2147483647 then finished [.put .keyExchanges (.i (d+1))] else fail
+    if d < 2147483647 then finished [.put .keyExchanges (.i (d + 1))] else fail
   | .releaseGate =>
-    if 0 < d then finished [.put .keyExchanges (.i (d-1))] else fail
+    if 0 < d then finished [.put .keyExchanges (.i (d - 1))] else fail
   | .select t => boolResult (decide (d = 0 ∨ (1 ≤ t ∧ t ≤ 4) ∨ (7 ≤ t ∧ t ≤ 49)))
   | .startBatch t => boolResult (decide (d = 0 ∧ t = 94))
   | .appendBatch count t bytes next =>
-    boolResult (decide (count+1 ≤ 8 ∧ t = 94 ∧ bytes+next ≤ 262144))
+    boolResult (decide (count + 1 ≤ 8 ∧ t = 94 ∧ bytes + next ≤ 262144))
   | .selectable caller ready => checkReady caller ready
   | .checkpoint caller => checkpoint caller
 

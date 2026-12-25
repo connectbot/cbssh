@@ -17,7 +17,7 @@ def Env.consistent (e : Env) := Consistent e.next e.peerNumber (e.live.map Link.
 
 theorem new_binding (e : Env) (ok : e.consistent) (n peer : Nat) (session : Bool)
     (fresh : available e n peer) :
-    Consistent (e.next+1) (put e.peerNumber e.next peer)
+    Consistent (e.next + 1) (put e.peerNumber e.next peer)
       (⟨e.next, n, peer, session⟩ :: e.live.map Link.binding) := by
   intro b hb
   rcases List.mem_cons.mp hb with rfl | mem

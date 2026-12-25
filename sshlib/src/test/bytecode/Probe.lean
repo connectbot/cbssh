@@ -15,9 +15,9 @@ def render : Word → String
   | .obj n => "o" ++ toString n
   | .queue xs | .snapshot xs => "[" ++ String.intercalate "," (xs.map toString) ++ "]"
   | .localsMap xs =>
-    "{" ++ String.intercalate "," (xs.map fun (k,v) => toString k ++ "=" ++ toString v) ++ "}"
+    "{" ++ String.intercalate "," (xs.map fun (k, v) => toString k ++ "=" ++ toString v) ++ "}"
   | .peersMap xs =>
-    "{" ++ String.intercalate "," (xs.map fun (k,v) => toString k ++ "=" ++ toString v) ++ "}"
+    "{" ++ String.intercalate "," (xs.map fun (k, v) => toString k ++ "=" ++ toString v) ++ "}"
   | _ => "BAD"
 
 def result : Exit → String
@@ -31,13 +31,13 @@ def after (value : Word) (key : Field) : Effect → Word
   | .put f v => if f == key then v else value
   | .call .removeFirst _ =>
     match value with | .queue xs => .queue xs.tail | _ => value
-  | .call .putLocal [.i k,.obj v] =>
+  | .call .putLocal [.i k, .obj v] =>
     match value with
-    | .localsMap xs => .localsMap ((k,v) :: xs.filter (·.1 != k))
+    | .localsMap xs => .localsMap ((k, v) :: xs.filter (·.1 != k))
     | _ => value
-  | .call .putPeer [.i k,.i v] =>
+  | .call .putPeer [.i k, .i v] =>
     match value with
-    | .peersMap xs => .peersMap ((k,v) :: xs.filter (·.1 != k))
+    | .peersMap xs => .peersMap ((k, v) :: xs.filter (·.1 != k))
     | _ => value
   | .call .removeLocal [.i k] =>
     match value with | .localsMap xs => .localsMap (xs.filter (·.1 != k)) | _ => value
@@ -48,8 +48,8 @@ def after (value : Word) (key : Field) : Effect → Word
   | _ => value
 
 def state (fields : Heap) (log : List Effect) : String :=
-  let observed := fields.filter fun (f,_) => f != .caller && f != .ready
-  String.intercalate "/" (observed.map fun (k,v) =>
+  let observed := fields.filter fun (f, _) => f != .caller && f != .ready
+  String.intercalate "/" (observed.map fun (k, v) =>
     render (log.foldl (fun w e => after w k e) v))
 
 def bits (xs : List Word) := String.intercalate "/" (xs.map render)
@@ -66,19 +66,19 @@ def events (input : Input) (log : List Effect) : List String := Id.run do
         out := out ++ ["complete/" ++ bits args ++ "@" ++ state input.fields seen]
     | .call .isActive _ | .call .ensureActive _ => out := out ++ ["active"]
     | .call .invokeReady _ => out := out ++ ["ready"]
-    | .call .setPeer [_,r] => out := out ++ ["bound/" ++ render r]
+    | .call .setPeer [_, r] => out := out ++ ["bound/" ++ render r]
     | .call .destroyAead [x] | .call .destroyCipher [x] | .call .destroyMac [x] =>
         out := out ++ ["destroy/" ++ render x]
-    | .call .enableSendAead [_,a] => out := out ++ ["send/" ++ render a]
-    | .call .enableReceiveAead [_,a] => out := out ++ ["receive/" ++ render a]
+    | .call .enableSendAead [_, a] => out := out ++ ["send/" ++ render a]
+    | .call .enableReceiveAead [_, a] => out := out ++ ["receive/" ++ render a]
     | .call .enableSendEncryption (_ :: args) => out := out ++ ["send/" ++ bits args]
     | .call .enableReceiveEncryption (_ :: args) => out := out ++ ["receive/" ++ bits args]
     | .call .installOutbound _ => out := out ++ ["send/o1"]
     | .call .installInbound _ => out := out ++ ["receive/o2"]
-    | .call .enableSendCompression [_,.obj c,b] =>
-        out := out ++ ["sendCompression/" ++ bits [.obj c,b]]
-    | .call .enableReceiveCompression [_,.obj c,b] =>
-        out := out ++ ["receiveCompression/" ++ bits [.obj c,b]]
+    | .call .enableSendCompression [_, .obj c, b] =>
+        out := out ++ ["sendCompression/" ++ bits [.obj c, b]]
+    | .call .enableReceiveCompression [_, .obj c, b] =>
+        out := out ++ ["receiveCompression/" ++ bits [.obj c, b]]
     | .call .resetSendSequenceNumber _ => out := out ++ ["sendReset"]
     | .call .resetReceiveSequenceNumber _ => out := out ++ ["receiveReset"]
     | .call .completeKex _ => out := out ++ ["release"]
@@ -88,7 +88,7 @@ def events (input : Input) (log : List Effect) : List String := Id.run do
 def observe (p : List Op) (name : String) (args : List Int) : Option String := do
   let i ← input name args
   let o ← invoke p i.fields i.args
-  return String.intercalate "\t" [result o.exit,state i.fields o.effects,
+  return String.intercalate "\t" [result o.exit, state i.fields o.effects,
     String.intercalate "," (events i o.effects)]
 
 def report (program : String → Option (List Op)) : IO Unit := do

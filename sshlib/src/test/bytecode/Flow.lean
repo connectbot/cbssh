@@ -46,14 +46,14 @@ theorem releaseLocal (s : Window) (n : Int) : step s (.release n) =
 theorem adjustRemote (s : Window) (n : Int) : step s (.adjust n) =
     if test .gt (compareInt n 0) 0 then
       if test .le (compareInt n (int64 (4294967295 - s.remote))) 0 then
-        some (finished [.put .remoteRemaining (.l (int64 (s.remote+n)))])
+        some (finished [.put .remoteRemaining (.l (int64 (s.remote + n)))])
       else some rejected
     else some rejected := by rfl
 
 theorem consumeRemote (s : Window) (n : Int) : step s (.send n) =
     if test .lt n 0 then some rejected
     else if test .le (compareInt n s.remote) 0 then
-      some (finished [.put .remoteRemaining (.l (int64 (s.remote-n)))])
+      some (finished [.put .remoteRemaining (.l (int64 (s.remote - n)))])
     else some rejected := by rfl
 
 theorem sendChunkSize (s : Window) (n m : Int) : step s (.chunk n m) =
@@ -71,31 +71,32 @@ theorem exactStep (s : Window) (i : Input) (h : valid s) (a : allowed s i) :
   unfold valid at h
   cases i <;> simp only [allowed, fits32, fits64] at a
   case receive n =>
-    rw [consumeLocal, widen (s.available-n) (by unfold fits64; bounds)]
+    rw [consumeLocal, widen (s.available - n) (by unfold fits64; bounds)]
     simp only [spec, cmp_le]
     simp only [test, decide_eq_true_eq]
     repeat' first | rfl | (exfalso; (try simp only [Decidable.not_and_iff_or_not] at *); bounds) | split
   case release n =>
-    rw [releaseLocal, widen (s.available+s.held) (by unfold fits64; bounds),
-        widen (s.available+s.held+n) (by unfold fits64; bounds)]
+    rw [releaseLocal, widen (s.available + s.held) (by unfold fits64; bounds),
+        widen (s.available + s.held + n) (by unfold fits64; bounds)]
     simp only [spec, cmp_le]
     simp only [test, decide_eq_true_eq]
     split
     · split
-      · rw [narrow (s.held+n) (by unfold fits32; bounds), widen (s.available+(s.held+n)) (by unfold fits64; bounds)]
+      · rw [narrow (s.held + n) (by unfold fits32; bounds),
+            widen (s.available + (s.held + n)) (by unfold fits64; bounds)]
         repeat' first | rfl | (exfalso; (try simp only [Decidable.not_and_iff_or_not] at *); bounds) | split
       · rw [if_neg (by intro; bounds)]
     · rw [if_neg (by intro; bounds)]
   case adjust n =>
-    rw [adjustRemote, widen (4294967295-s.remote) (by unfold fits64; bounds)]
+    rw [adjustRemote, widen (4294967295 - s.remote) (by unfold fits64; bounds)]
     simp only [spec, cmp_gt, cmp_le]
     split
     · split
-      · rw [widen (s.remote+n) (by unfold fits64; bounds), if_pos (by bounds)]
+      · rw [widen (s.remote + n) (by unfold fits64; bounds), if_pos (by bounds)]
       · rw [if_neg (by intro; bounds)]
     · rw [if_neg (by intro; bounds)]
   case send n =>
-    rw [consumeRemote, widen (s.remote-n) (by unfold fits64; bounds)]
+    rw [consumeRemote, widen (s.remote - n) (by unfold fits64; bounds)]
     simp only [spec, cmp_le]
     simp only [test, decide_eq_true_eq]
     repeat' first | rfl | (exfalso; (try simp only [Decidable.not_and_iff_or_not] at *); bounds) | split

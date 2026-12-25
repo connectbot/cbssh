@@ -131,14 +131,14 @@ theorem SlotMove.final (move : SlotMove w v) (change : phaseChange w.env v.2.1)
     for that identity over the entire remaining execution. -/
 theorem settlement_once (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i + 1), seen i))
     (i id : Nat) (out : Outcome) (settled : .settled id out ∈ seen i) :
     settlements (seen i) = [(id, out)] ∧
       ∀ j, i < j → ∀ other, .settled id other ∉ seen j := by
   have core := routed_execution events actual seen start runs
   have linked := infinite_refinement events actual seen start core
-  have step (k : Nat) : SlotMove (stateAt events k) (slots (stateAt events (k+1)).bank,
-      phases (stateAt events (k+1)).env.calls, settlements (seen k)) := by
+  have step (k : Nat) : SlotMove (stateAt events k) (slots (stateAt events (k + 1)).bank,
+      phases (stateAt events (k + 1)).env.calls, settlements (seen k)) := by
     have h := slot_boundary (stateAt events k) (events k)
     rw [(linked k).2] at h
     exact h

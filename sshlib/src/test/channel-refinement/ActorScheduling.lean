@@ -89,32 +89,32 @@ theorem permitted (k : VM.Keys.Epochs) (req : VM.Keys.Input) :
   | switch side _ _ => cases side <;> exact decide_eq_true_iff
 
 def referenceKeys (k : VM.Keys.Epochs) : Input → VM.Keys.Epochs × List VM.Effect
-  | .channel .. => (k,[])
+  | .channel .. => (k, [])
   | .key req =>
     if enabled k req then
       let result := VM.Keys.spec k req
-      (VM.Keys.advance k req result,result.effects)
-    else (k,[])
+      (VM.Keys.advance k req result, result.effects)
+    else (k, [])
 
 def runKeys (k : VM.Keys.Epochs) : Input → Option (VM.Keys.Epochs × List VM.Effect)
-  | .channel .. => some (k,[])
+  | .channel .. => some (k, [])
   | .key req => do
     if enabled k req then
       let result ← VM.Keys.step k req
-      return (VM.Keys.advance k req result,result.effects)
-    else return (k,[])
+      return (VM.Keys.advance k req result, result.effects)
+    else return (k, [])
 
 theorem key_step (k : VM.Keys.Epochs) (h : VM.Keys.valid k) (cmd : Input) :
     runKeys k cmd = some (referenceKeys k cmd) ∧ VM.Keys.valid (referenceKeys k cmd).1 := by
   cases cmd with
-  | channel => exact ⟨rfl,h⟩
+  | channel => exact ⟨rfl, h⟩
   | key req =>
     simp only [runKeys, referenceKeys]
     split
     · rename_i yes
       have ok := (permitted k req).mp yes
       rw [VM.Keys.exactStep k req h ok]
-      exact ⟨rfl,VM.Keys.preserves k req h ok⟩
-    · exact ⟨rfl,h⟩
+      exact ⟨rfl, VM.Keys.preserves k req h ok⟩
+    · exact ⟨rfl, h⟩
 
 end SSH.Actors

@@ -86,7 +86,7 @@ def programPairs : List (String × List Operation) := Id.run do
     original caller runs again. Stop prevents sending further peer input. -/
 def orders : Nat → List String → List (List String)
   | 0, _ => [[]]
-  | k+1, xs => xs.flatMap fun x => (orders k (xs.erase x)).map (x :: ·)
+  | k + 1, xs => xs.flatMap fun x => (orders k (xs.erase x)).map (x :: ·)
 
 def races : List (String × List Operation) := Id.run do
   let mut traces := []
@@ -125,7 +125,7 @@ def advance (s : Snapshot) (event : Event) : Snapshot :=
   let writing := observations.filterMap fun obs => match obs with
     | .writing p => some p
     | _ => none
-  {s with bank, env, sent := s.sent ++ writing}
+  { s with bank, env, sent := s.sent ++ writing }
 
 /-- Unwritten packets fail at the writer. The registry subsequently
     retires unanswered requests with the packet loop's own cause. -/
@@ -145,14 +145,14 @@ def input (s : Snapshot) (op : String) (n : Nat) : Snapshot :=
   | "remote" => advance (advance s (.remoteClose n 4)) (.finishExit n)
   | "stop" => disconnect s 5
   | "timeout" => disconnect s 6
-  | "pause" => {s with paused := true}
-  | "resume" => {s with heldCaller := none}
-  | "release" => advance {s with paused := false} .receipt
-  | "writeError" => disconnect {s with paused := false, writeError := true} 5
+  | "pause" => { s with paused := true }
+  | "resume" => { s with heldCaller := none }
+  | "release" => advance { s with paused := false } .receipt
+  | "writeError" => disconnect { s with paused := false, writeError := true } 5
   | _ =>
       let id := s.count
       let held := if op == "held" then some id else s.heldCaller
-      let called := advance {s with count := id + 1, heldCaller := held}
+      let called := advance { s with count := id + 1, heldCaller := held }
         (.invoke id n (request op id) (op != "invalid"))
       if op == "before" || op == "submitted" then advance called (.cancel id)
       else advance (advance called (.select id)) (.dispatch id none)
@@ -222,7 +222,7 @@ def main : IO Unit := do
   for (name, ops) in scenarios ++ programPairs ++ races do
     let mut s : Snapshot := {}
     for (op, n) in ops do
-      s := barrier (input {s with sent := []} op n)
+      s := barrier (input { s with sent := [] } op n)
       let wire := String.intercalate "," (s.sent.map packet)
       let callers := String.intercalate "," ((List.range s.count).map (caller s.env))
       let decisions := String.intercalate "," ((List.range s.count).filterMap (promise s.env))

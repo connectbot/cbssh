@@ -95,11 +95,11 @@ def read (f : Fields) : Field → Word
   | .started => .bit f.started
 
 def write (f : Fields) : Field → Word → Option Fields
-  | .pending, .nil => some {f with pending := none}
-  | .pending, .promise id => some {f with pending := some id}
-  | .issued, .bit b => some {f with issued := b}
-  | .starting, .bit b => some {f with starting := b}
-  | .started, .bit b => some {f with started := b}
+  | .pending, .nil => some { f with pending := none }
+  | .pending, .promise id => some { f with pending := some id }
+  | .issued, .bit b => some { f with issued := b }
+  | .starting, .bit b => some { f with starting := b }
+  | .started, .bit b => some { f with started := b }
   | _, _ => none
 
 def isNull : Word → Option Bool
@@ -116,44 +116,46 @@ def step (s : Frame) (op : Op) : Option (Frame × Nat) :=
   | .load i, stack => do
       let x ← s.locals[i]?
       if let .uninitialized := x then none else
-      return ({s with stack := x :: stack}, 0)
+      return ({ s with stack := x :: stack }, 0)
   | .store _, .ignored :: _ => none
   | .store i, x :: stack =>
-      if i < s.locals.length then some ({s with locals := s.locals.set i x, stack := stack}, 0)
+      if i < s.locals.length then some ({ s with locals := s.locals.set i x, stack := stack }, 0)
       else none
-  | .push x, stack => some ({s with stack := x :: stack}, 0)
-  | .pop, _ :: stack => some ({s with stack := stack}, 0)
+  | .push x, stack => some ({ s with stack := x :: stack }, 0)
+  | .pop, _ :: stack => some ({ s with stack := stack }, 0)
   | .dup, .ignored :: _ => none
-  | .dup, x :: stack => some ({s with stack := x :: x :: stack}, 0)
+  | .dup, x :: stack => some ({ s with stack := x :: x :: stack }, 0)
   | .getfield f, .self :: stack =>
-      some ({s with stack := read s.fields f :: stack}, 0)
+      some ({ s with stack := read s.fields f :: stack }, 0)
   | .putfield f, x :: .self :: stack => do
       let fields ← write s.fields f x
-      return ({s with fields, stack := stack}, 0)
-  | .ifeq n, .bit b :: stack => some ({s with stack}, if b then 0 else n)
-  | .ifne n, .bit b :: stack => some ({s with stack}, if b then n else 0)
-  | .ifnull n, x :: stack => do return ({s with stack}, if ← isNull x then n else 0)
-  | .ifnonnull n, x :: stack => do return ({s with stack}, if ← isNull x then 0 else n)
+      return ({ s with fields, stack := stack }, 0)
+  | .ifeq n, .bit b :: stack => some ({ s with stack }, if b then 0 else n)
+  | .ifne n, .bit b :: stack => some ({ s with stack }, if b then n else 0)
+  | .ifnull n, x :: stack => do return ({ s with stack }, if ← isNull x then n else 0)
+  | .ifnonnull n, x :: stack => do return ({ s with stack }, if ← isNull x then 0 else n)
   | .if_acmpeq n, .channel a _ :: .channel b _ :: stack =>
-      some ({s with stack}, if a = b then n else 0)
+      some ({ s with stack }, if a = b then n else 0)
   | .if_acmpne n, .channel a _ :: .channel b _ :: stack =>
-      some ({s with stack}, if a = b then 0 else n)
-  | .isOpen, .channel _ b :: stack => some ({s with stack := .bit b :: stack}, 0)
+      some ({ s with stack }, if a = b then 0 else n)
+  | .isOpen, .channel _ b :: stack => some ({ s with stack := .bit b :: stack }, 0)
   | .goto n, _ => some (s, n)
-  | .superInit, .self :: stack => some ({s with stack}, 0)
+  | .superInit, .self :: stack => some ({ s with stack }, 0)
   | .check, .label :: x :: stack => do
-      if ← isNull x then none else some ({s with stack}, 0)
+      if ← isNull x then none else some ({ s with stack }, 0)
   | .equal, .text y :: .text x :: stack =>
-      some ({s with stack := .bit (decide (x = y)) :: stack}, 0)
-  | .box, .bit b :: stack => some ({s with stack := .boxed b :: stack}, 0)
+      some ({ s with stack := .bit (decide (x = y)) :: stack }, 0)
+  | .box, .bit b :: stack => some ({ s with stack := .boxed b :: stack }, 0)
   | .complete, x :: dest :: stack =>
       if canComplete dest x then
-        some ({s with stack := .ignored :: stack,
-                      calls := s.calls ++ [⟨s.fields, dest, x, false⟩]}, 0)
+        some ({ s with
+          stack := .ignored :: stack,
+          calls := s.calls ++ [⟨s.fields, dest, x, false⟩] }, 0)
       else none
   | .fail, .cause c :: .promise id :: stack =>
-      some ({s with stack := .ignored :: stack,
-                    calls := s.calls ++ [⟨s.fields, .promise id, .cause c, true⟩]}, 0)
+      some ({ s with
+        stack := .ignored :: stack,
+        calls := s.calls ++ [⟨s.fields, .promise id, .cause c, true⟩] }, 0)
   | _, _ => none
 
 /-- Each instruction consumes at least its own cell. Branches only go forward.
@@ -177,7 +179,7 @@ def run : Nat → List Op → Frame → Option Result
       run fuel (rest.drop skip) next
 
 def invoke (ops : List Op) (f : Fields) (args : List Word) : Option Result :=
-  run ops.length ops {fields := f, locals := args ++ List.replicate (4 - args.length) .uninitialized}
+  run ops.length ops { fields := f, locals := args ++ List.replicate (4 - args.length) .uninitialized }
 
 def currentSession (p : Programs) (same active ready : Bool) :=
   invoke p.current {} [.channel true active, .channel same ready]

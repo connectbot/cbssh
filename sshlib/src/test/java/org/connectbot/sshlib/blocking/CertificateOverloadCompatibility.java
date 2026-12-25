@@ -22,7 +22,8 @@ import org.connectbot.sshlib.SshException;
 
 /** Compile-time checks for existing Java calls and explicit certificate credentials. */
 final class CertificateOverloadCompatibility {
-    static void authenticate(BlockingSshClient client, SshCertificate certificate) throws SshException {
+    static void authenticate(BlockingSshClient client, SshCertificate certificate)
+            throws SshException {
         client.authenticatePublicKey("user", "private-key", null);
         client.authenticatePublicKey("user", new byte[0], null);
         client.authenticatePublicKey("user", "private-key", certificate, null);

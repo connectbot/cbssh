@@ -42,29 +42,29 @@ def actorChoice (s : Machine) : Input → Option Event
 theorem choice_matches (m : Model) (ok : well m) (cmd : Input) :
     actorChoice (encode m) cmd = some (normalized m cmd) := by
   cases cmd with
-  | channel ev ready => exact chooses _ _ ⟨ok.2.1,ok.2.2.1⟩ ev ready
+  | channel ev ready => exact chooses _ _ ⟨ok.2.1, ok.2.2.1⟩ ev ready
   | key => rfl
 
 abbrev Output := List Observation × List VM.Effect
 
 def reference (m : Model) (cmd : Input) : Model × Output :=
-  let (w,out) := abstractStep m.world (normalized m cmd)
-  let (next,log) := referenceKeys m.keys cmd
-  (⟨w,next⟩,out,log)
+  let (w, out) := abstractStep m.world (normalized m cmd)
+  let (next, log) := referenceKeys m.keys cmd
+  (⟨w, next⟩, out, log)
 
 def run (s : Machine) (cmd : Input) : Option (Machine × Output) := do
   let ev ← actorChoice s cmd
-  let (table,actual) ← publication s.table s.world.env ev
+  let (table, actual) ← publication s.table s.world.env ev
   let script ← actorScript s.table s.world.env actual
-  let (bank,env,out) ← implementationRun s.world.bank script
-  let (next,log) ← runKeys s.keys cmd
-  return (⟨⟨bank,env⟩,table,next⟩,out,log)
+  let (bank, env, out) ← implementationRun s.world.bank script
+  let (next, log) ← runKeys s.keys cmd
+  return (⟨⟨bank, env⟩, table, next⟩, out, log)
 
 theorem progress (m : Model) (ok : well m) (cmd : Input) : well (reference m cmd).1 :=
   ⟨consistent_step m.world (normalized m cmd) ok.1, (key_step _ ok.2 cmd).2⟩
 
 theorem step_exact (m : Model) (ok : well m) (cmd : Input) :
-    run (encode m) cmd = some (encode (reference m cmd).1,(reference m cmd).2) := by
+    run (encode m) cmd = some (encode (reference m cmd).1, (reference m cmd).2) := by
   obtain ⟨actual, table, same⟩ := publication_refines m.world.env ok.1 (normalized m cmd)
   rw [run, choice_matches m ok]
   simp only [encode, image, bind, Option.bind, table, script_matches _ ok.1 actual, same,
