@@ -121,6 +121,7 @@ private class RequestRecording :
     }
 
     override fun cancelled(request: Deferred<*>) = observe("Cancel", requests.getValue(request))
+    override fun received(request: Deferred<*>) = observe("Receive", requests.getValue(request))
     override fun replied(request: Deferred<*>) {
         // The packet determines the expected effect. Inspect the deferred independently.
         val action = when (response) {
