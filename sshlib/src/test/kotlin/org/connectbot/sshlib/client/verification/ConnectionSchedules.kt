@@ -17,6 +17,7 @@
 
 package org.connectbot.sshlib.client.verification
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +32,7 @@ import org.connectbot.sshlib.client.SshChannelDrainTest
 import org.connectbot.sshlib.client.SshChannelRegistry
 import org.connectbot.sshlib.client.SshConnection
 import org.connectbot.sshlib.transport.SshProtocolTraceSink
+import org.connectbot.sshlib.transport.TransportException
 
 private val registryField = SshConnection::class.java.getDeclaredField("channelRegistry").apply { isAccessible = true }
 internal val SshConnection.registry get() = registryField.get(this) as SshChannelRegistry
@@ -237,6 +239,23 @@ internal fun History.exec(ops: List<String>) = runTest {
     }
 }
 
+/**
+ * Force a stale owner at the boundary between buffering and dispatch. Normal
+ * caller admissions wait for the drain. This test injects a replacement on
+ * the serial owner so the dispatch check is tested independently of that gate.
+ */
+internal suspend fun SshConnection.replaceBufferedOwner(localId: Int): Deferred<Boolean> = protocolExecutor.run(awaitWrites = false) {
+    val requests = (registry.findByLocalRecipient(localId) as SshChannelRegistry.Entry.Established.Session).requests
+    val original = checkNotNull(requests.issuedOwner())
+    requests.abort(TransportException("Retired by test"))
+    check(original.isCancelled)
+    val replacement = CompletableDeferred<Boolean>()
+    check(requests.admit("shell", replacement))
+    requests.writing()
+    check(requests.issuedOwner() === replacement)
+    replacement
+}
+
 /** Distinguish an older blocked write, a selected write, and a received write. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun History.bufferedReplies(ops: List<String>) = runTest {
@@ -268,12 +287,14 @@ internal fun History.bufferedReplies(ops: List<String>) = runTest {
             runCurrent()
             if (mode != "Queued") server.awaitChannelRequest()
             val hold = gate ?: transport.pauseNextWrite(afterDelivery = false)
+            var replacement: Deferred<Boolean>? = null
             for (op in ops) {
                 when (op) {
                     "Queued", "Writing", "Sent" -> Unit
                     "Hold" -> server.initiateRekey()
                     "Success" -> server.sendChannelSuccess(id)
                     "Refusal", "Duplicate" -> server.sendChannelFailure(id)
+                    "Replace" -> replacement = connection.replaceBufferedOwner(id)
                     "Release" -> hold.release.complete(Unit)
                     "Cancel" -> call.cancel()
                     "Expire" -> advanceTimeBy(101)
@@ -288,7 +309,18 @@ internal fun History.bufferedReplies(ops: List<String>) = runTest {
                     call.getCompleted().getOrThrow() -> "Success"
                     else -> "Refusal"
                 }
-                observe(true, result, entry.requests.hasPending(), transport.closed.isCompleted)
+                val current = replacement
+                if (current == null) {
+                    observe(true, result, entry.requests.hasPending(), transport.closed.isCompleted)
+                } else {
+                    val owner = when {
+                        !current.isCompleted -> "Waiting"
+                        current.isCancelled -> "Failed"
+                        current.getCompleted() -> "Success"
+                        else -> "Refusal"
+                    }
+                    observe(true, result, entry.requests.hasPending(), transport.closed.isCompleted, owner)
+                }
             }
             connection.protocolTrace = null
         }

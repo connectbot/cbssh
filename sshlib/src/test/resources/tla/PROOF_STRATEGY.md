@@ -165,11 +165,11 @@ request. The cursor jump keeps this a short test. The
 | 60 critical rows | All L4 prerequisites and every mapped L4+ family and mutation pass. Unmapped rows, families and mutations fail. |
 | 5,569 command cases | Try each outgoing input from every reachable bounded menu node, including refusals, self-loops and returns to visited states. |
 | 121 Kotlin transitions and six constructor outcomes | Fire every declared protocol transition in the five machines. Match startup leaves and the commands triggering each transition. |
-| 2,923 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
+| 2,925 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
 | 1,248 runnable choices | At each of the 813 distinct prefixes with runnable work, exercise every reported next coroutine. Check this independently on the TLC and JVM traces. |
-| 13,796 distinct steps | Compare 9,190 positive and 4,606 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
-| 3,743 effect slots and 11,880 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
-| 107 implementation mutations | Detect 100 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 306 registered control runs. |
+| 13,802 distinct steps | Compare 9,196 positive and 4,606 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
+| 3,743 effect slots and 11,886 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
+| 108 implementation mutations | Detect 101 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 307 registered control runs. |
 
 These counts describe the current [inventory](correspondence.tsv).
 The [report](README.md#critical-requirement-coverage) gives measured and
@@ -584,10 +584,19 @@ one number and a preceding close. `Safety` distinguishes correct
 dispatch, premature, duplicate and stale inputs. `Progress` requires a
 result for a released buffered reply under weak fairness of drain. Four
 witnesses and seven model controls keep both acceptance and rejection
-observable. The 24 `BufferedReplies` schedules exercise the connection
-with the request queued, writing or sent. Compare 82 steps, 44 effects
-and 62 silent steps. Detect premature acceptance, duplicate claims and
-lost decisions. The [buffered history theorem](../../channel-refinement/BufferedHistory.lean)
+observable. The 26 `BufferedReplies` schedules exercise the connection
+with the request queued, writing or sent. Compare 88 steps, 44 effects
+and 68 silent steps. Detect premature acceptance, duplicate claims,
+lost decisions and delivery to the wrong owner.
+
+In two schedules the test replaces the issued promise on the serial
+owner after buffering a success or refusal. This deliberately bypasses
+the normal admission gate, which waits for the drain. It tests the
+identity check independently. Removing that check must deliver a stale
+success to the replacement in the mutation run. The test makes no claim
+that a caller can force this ordering through the public API.
+
+The [buffered history theorem](../../channel-refinement/BufferedHistory.lean)
 also covers arbitrary sequences of the modeled reader and actor actions.
 It assumes the driver classifies and orders packets correctly and initiates
 teardown after a reader failure.

@@ -43,6 +43,7 @@ import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.PublicKey
 import org.connectbot.sshlib.Timeouts
+import org.connectbot.sshlib.client.verification.replaceBufferedOwner
 import org.connectbot.sshlib.protocol.SshEnums
 import org.connectbot.sshlib.transport.PipedTransport
 import org.connectbot.sshlib.transport.SshProtocolTraceSink
@@ -557,6 +558,35 @@ class ConnectionBackpressureTest {
             assertFalse(call.isCompleted)
             gate.release.complete(Unit)
             assertEquals(success, withTimeout(5_000) { call.await() })
+        }
+    }
+
+    @ParameterizedTest(name = "{displayName} [{index}]")
+    @ValueSource(booleans = [true, false])
+    fun `a buffered channel reply cannot settle a replacement owner`(success: Boolean) = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            connection.disconnectTimeoutMs = 100
+            val session = openSession(connection, server)
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            val call = backgroundScope.async { runCatching { session.requestShell() } }
+            server.awaitChannelRequest()
+            val gate = transport.pauseNextWrite(afterDelivery = false)
+            server.initiateRekey()
+            gate.entered.await()
+            val id = session.localChannelNumber
+            if (success) server.sendChannelSuccess(id) else server.sendChannelFailure(id)
+            runCurrent()
+            assertFalse(call.isCompleted)
+            val replacement = connection.replaceBufferedOwner(id)
+            assertTrue(call.await().isFailure)
+            assertFalse(replacement.isCompleted)
+            gate.release.complete(Unit)
+            withTimeout(5_000) {
+                assertTrue(disconnected.await()?.message.orEmpty().contains("no longer belongs"))
+                transport.closed.await()
+                replacement.join()
+                assertTrue(replacement.isCancelled, "Stale reply reached the new owner")
+            }
         }
     }
 

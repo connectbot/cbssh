@@ -269,6 +269,9 @@ def mutants(expected):
     change(source, "buffer-duplicate",
            'if (reply != null && packetsReceivedDuringRekey.any',
            'if (!@fault && reply != null && packetsReceivedDuringRekey.any')
+    change(source, "buffer-retarget",
+           'if (queuedPacket?.reply != null && queuedPacket.reply !== channelReplyOwner(packet))',
+           'if (!@fault && queuedPacket?.reply != null && queuedPacket.reply !== channelReplyOwner(packet))')
     change("client/ChannelRequests.kt", "buffer-lost",
            'if (issued) pending else null',
            'if (!@fault && issued) pending else null')

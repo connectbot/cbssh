@@ -77,6 +77,7 @@ BufferedReplies	Writing|Sent,Hold	Success,Release,Cancel	Success<Release	Stop
 BufferedReplies	Writing|Sent,Hold	Refusal,Release,Cancel	Refusal<Release	Stop
 BufferedReplies	Writing|Sent,Hold,Success|Refusal	Duplicate,Cancel	-	Expire
 BufferedReplies	Queued,Hold,Success|Refusal	Cancel,Expire	-	Stop
+BufferedReplies	Sent,Hold,Success|Refusal	Replace,Release	Replace<Release	Stop
 Exec	Busy|Normal|Keep	Success,Remote,Resume	Success<Remote	Stop
 Exec	Busy|Normal|Keep	Refusal,Remote,Resume	Refusal<Remote	Stop
 Exec	Busy|Normal|Keep	Remote,Resume	-	Stop

@@ -99,3 +99,4 @@ epoch-no-buffer	Epochs/Strict,Hold,Queue,Begin,Read,First,Cancel,Stop,Late	5	eff
 buffer-early	BufferedReplies/Queued,Hold,Success,Expire,Cancel,Stop	3	effects	BufferedSuccess
 buffer-duplicate	BufferedReplies/Sent,Hold,Success,Duplicate,Cancel,Expire	4	effects	BufferedRefusal
 buffer-lost	BufferedReplies/Writing,Hold,Refusal,Release,Cancel,Stop	3	effects	-
+buffer-retarget	BufferedReplies/Sent,Hold,Success,Replace,Release,Stop	5	state	Failed,false,false,Success
