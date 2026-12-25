@@ -1,4 +1,4 @@
-"""Bind the formal jobs to the exact two Maven archives built from this checkout.
+"""Bind the verification groups to the two Maven archives built from this checkout.
 
 CI downloads each artifact into a different directory. Never merge unvalidated
 manifest paths into a checkout. The aggregate consumes data, not uploaded code.
@@ -429,7 +429,7 @@ def aggregate(runtime=None, *, downloaded=False):
     ]
     lines.extend(f"| {m} | `{identity['jars'][m]}` |" for m in MODULES)
     lines.extend(
-        ["", f"All {len(receipts)} verification jobs matched. The WebAuthn extension is outside this check.", ""]
+        ["", f"All {len(receipts)} verification groups matched. The WebAuthn extension is outside this check.", ""]
     )
     (target / "summary.md").write_text("\n".join(lines))
     (target / "verified.json").write_text(json.dumps(dict(inputs=identity, receipts=receipts), indent=2) + "\n")
