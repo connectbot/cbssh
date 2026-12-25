@@ -55,6 +55,9 @@ export LEAN="$(mise where github:leanprover/lean4)/bin/lean"
 cat sshlib/build/channel-refinement/summary.md
 ```
 
+With `LEAN` exported, `./gradlew spotlessApply` [formats](../../../../README.md#source-formatting)
+the Lean sources and Java probes together.
+
 A local Lean executable of the same version can also be supplied through
 `LEAN` or `PATH`. No mathlib installation, native compilation of proofs,
 Docker daemon or live SSH server is required. The [CI workflow](../../../../.github/workflows/ci.yml)

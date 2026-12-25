@@ -36,6 +36,10 @@ export LEAN="$(mise where github:leanprover/lean4)/bin/lean"
 ./gradlew --dependency-verification strict :sshlib:checkBytecodeRefinement :sshlib:checkChannelRefinement -PjdkVersion=25
 ```
 
+With `LEAN` exported, `./gradlew spotlessApply` [formats](../../../../README.md#source-formatting)
+both the Java probes and the Lean sources. Run `./gradlew spotlessCheck`
+to check them without rewriting files.
+
 For a single pair of contracts use `:sshlib:checkBytecodeData`,
 `:sshlib:checkBytecodeOwnership` or `:sshlib:checkBytecodeTransport`.
 See `sshlib/build/bytecode/<group>/` for the extracted `Compiled.lean`,
@@ -58,7 +62,7 @@ When Gradle cannot discover JDK 25, pass
 Each invocation of Gradle that runs a `verify<group>` task prepares new
 inputs and clears prior receipts. To reproduce one CI job, pass all its
 tasks to the same invocation. For example, the Lean job runs
-`:sshlib:verifyChannel :sshlib:verifyData :sshlib:verifyOwnership :sshlib:verifyTransport`
+`:leanFormatCheck :sshlib:verifyChannel :sshlib:verifyData :sshlib:verifyOwnership :sshlib:verifyTransport`
 with the JDK settings above. Do not combine receipts from independent
 local invocations or edit verification inputs during a run.
 

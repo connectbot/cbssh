@@ -42,6 +42,9 @@ This is a **multi-module Gradle project**:
 ```bash
 ./gradlew :sshlib:compileKotlin          # fast compile check
 ./gradlew build                          # compile + test all modules
+./gradlew spotlessApply                  # format sources, including Lean when LEAN is set
+./gradlew spotlessCheck                  # check source formatting
+./gradlew leanFormatCheck                # check all Lean sources with LEAN or lean on PATH
 ./gradlew :sshlib:build                  # compile + test library only
 ./gradlew :sshlib:checkTla               # bounded protocol and concurrency checks
 ./gradlew :sshlib:checkFormalVerification # all formal jobs and publication evidence
