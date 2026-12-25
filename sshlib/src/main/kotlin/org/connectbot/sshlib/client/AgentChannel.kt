@@ -17,17 +17,21 @@
 
 package org.connectbot.sshlib.client
 
+import io.kaitai.struct.ByteBufferKaitaiStream
+import io.kaitai.struct.KaitaiStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.connectbot.sshlib.SshException
+import org.connectbot.sshlib.protocol.SshAgentFrameHeader
 import org.connectbot.sshlib.protocol.SshChannelAcceptedTransition
 import org.connectbot.sshlib.protocol.SshChannelEffect
 import org.connectbot.sshlib.protocol.SshChannelState
 import org.connectbot.sshlib.protocol.SshChannelStateMachine
 import org.slf4j.LoggerFactory
+import java.nio.ByteBuffer
 
 internal class AgentChannel(
     private val handler: AgentProtocolHandler,
@@ -42,6 +46,7 @@ internal class AgentChannel(
 ) {
     companion object {
         private val logger = LoggerFactory.getLogger(AgentChannel::class.java)
+        private const val LENGTH_SIZE = 4
     }
 
     private val window = LocalChannelWindow(initialWindowSize, remoteInitial = remoteWindowSizeInitial)
@@ -49,9 +54,20 @@ internal class AgentChannel(
     private val requests = Channel<ByteArray>(Channel.UNLIMITED)
     private val requestWorker: Job = scope.launch {
         try {
-            for (data in requests) {
-                val response = handler.handleRequest(data)
-                connection.sendWindowAdjust(remoteChannelNumber, window.releaseLocal(data.size))
+            // Received bytes that still count against the local window.
+            var uncredited = 0
+            val reader = ChunkedByteReader {
+                // The rest of an incomplete message needs this credit, it can be larger than the window.
+                if (uncredited > 0) returnCredit(uncredited)
+                val data = requests.receiveCatching().getOrNull()
+                uncredited = data?.size ?: 0
+                data?.let(ByteBuffer::wrap)
+            }
+            while (true) {
+                val request = readRequest(reader) ?: break
+                val response = handler.handleRequest(request)
+                if (uncredited > 0) returnCredit(uncredited)
+                uncredited = 0
 
                 logger.debug("Sending agent response (${response.size} bytes)")
                 sendData(response)
@@ -128,6 +144,32 @@ internal class AgentChannel(
     }
 
     suspend fun receiveRequest(wantReply: Boolean, action: suspend (SshChannelAcceptedTransition) -> Unit): Boolean = lifecycle.receiveRequest(wantReply, action)
+
+    /**
+     * Read the next request including its length prefix, or return null at the end of the channel.
+     *
+     * The agent protocol is a byte stream, and CHANNEL_DATA boundaries mean nothing in it. OpenSSH
+     * clients write the length and the body of a request separately, so the server may forward one
+     * request in several packets.
+     *
+     * Behind an invalid length there is no way to find the next request. Everything received so far
+     * is returned then, so the handler can reject it.
+     */
+    private suspend fun readRequest(reader: ChunkedByteReader): ByteArray? {
+        val prefix = reader.readExact(LENGTH_SIZE) ?: return null
+        val header = SshAgentFrameHeader(ByteBufferKaitaiStream(prefix.duplicate()))
+        val body = try {
+            header._read()
+            reader.readExact(header.length().toInt()) ?: return null
+        } catch (_: KaitaiStream.ValidationFailedError) {
+            reader.readBuffered()
+        }
+        return ByteBuffer.allocate(prefix.remaining() + body.remaining()).put(prefix).put(body).array()
+    }
+
+    private suspend fun returnCredit(size: Int) {
+        connection.sendWindowAdjust(remoteChannelNumber, window.releaseLocal(size))
+    }
 
     private suspend fun sendData(data: ByteArray) {
         var offset = 0

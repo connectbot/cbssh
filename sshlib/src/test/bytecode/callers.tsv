@@ -68,7 +68,7 @@ promoteLocked	direct	client/SshChannelRegistry.promote(Lorg/connectbot/sshlib/cl
 receiveReply	direct	client/SshConnection$InboundPacketController$processNextPacket$2.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 releaseGate	direct	client/PacketWriter.completeKex()V
 releaseLocal	direct	client/AgentChannel$handleData$2.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
-releaseLocal	direct	client/AgentChannel$requestWorker$1.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
+releaseLocal	direct	client/AgentChannel.returnCredit(ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 releaseLocal	direct	client/ForwardingChannel$1.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 releaseLocal	direct	client/SessionChannel.deliverData(Lkotlinx/coroutines/channels/ReceiveChannel;Lkotlinx/coroutines/channels/Channel;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 removeLocked	direct	client/SshChannelRegistry.removePendingForwardingIf(ILkotlinx/coroutines/CompletableDeferred;)Lorg/connectbot/sshlib/client/SshChannelRegistry$Entry$Pending$Forwarding;
