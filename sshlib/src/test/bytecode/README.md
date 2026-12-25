@@ -55,8 +55,12 @@ cat sshlib/build/formal/aggregate/summary.md
 
 When Gradle cannot discover JDK 25, pass
 `-Porg.gradle.java.installations.paths=/absolute/path/to/jdk-25`.
-Individual `verify<group>` jobs prepare a new run. Do not combine receipts
-from independent local invocations or edit verification inputs during a run.
+Each invocation of Gradle that runs a `verify<group>` task prepares new
+inputs and clears prior receipts. To reproduce one CI job, pass all its
+tasks to the same invocation. For example, the Lean job runs
+`:sshlib:verifyChannel :sshlib:verifyData :sshlib:verifyOwnership :sshlib:verifyTransport`
+with the JDK settings above. Do not combine receipts from independent
+local invocations or edit verification inputs during a run.
 
 ## Claims and assumptions
 
@@ -138,10 +142,24 @@ Report this overlap once when counting methods.
 
 ## What publication requires
 
-[The workflow](../../../../.github/workflows/ci.yml) runs the formal jobs
-on pull requests and pushes. [Gradle](../../../build.gradle.kts) defines
-the local aggregate. [formal_evidence.py](../python/formal_evidence.py)
-enforces the following chain.
+[The workflow](../../../../.github/workflows/ci.yml) runs five verification
+jobs on pull requests, pushes and scheduled runs. Each job shares its
+tool installation, Gradle startup and JAR build across the groups in its
+row. Each group still produces its own `formal-shard-<group>` artifact.
+
+| Job | Groups |
+| --- | --- |
+| Lean | `Channel`, `Data`, `Ownership`, `Transport` |
+| CryptoVerif | `CryptoProofs`, `CryptoKotlin` |
+| TLA+ protocol models, progress and mutations | `TlaModels`, `TlaProgress` |
+| TLA+ hostile peer and Kotlin correspondence | `TlaHostile`, `TlaKotlin` |
+| TLA+ bounded schedules and extended models | `TlaCorrespondence`, `TlaExtended` |
+
+Gradle's `--continue` lets independent checks finish after a failure.
+A failed invocation fails the job and blocks the aggregate. The separate
+aggregate job checks all 12 receipts in a fresh checkout.
+[Gradle](../../../build.gradle.kts) defines the local aggregate.
+[formal_evidence.py](../python/formal_evidence.py) enforces the following chain.
 
 1. Build the actual `sshlib` and `protocol` JARs and put them first on the
    clean replay classpath. Reject loose main classes, shadowed production
@@ -150,15 +168,15 @@ enforces the following chain.
    build. Use the publication JDK for Gradle because ZIP compression can
    change the digest even with identical uncompressed entries.
 2. Bind the source inputs, revision, project version, run ID and both JAR
-   hashes before verification. Seal each job only after checking its fresh
+   hashes before verification. Seal each group only after checking its fresh
    evidence and recomputing the inputs. Keep independent directories for
-   each `formal-shard-*` artifact. Model-only jobs need the two archives.
-   Jobs that execute Kotlin also check their replay classpath before and
+   each `formal-shard-*` artifact. Model-only groups need the two archives.
+   Groups that execute Kotlin also check their replay classpath before and
    after execution. The Kotlin suite reports must cover every
    [registered class](../resources/tla/kotlin-suites.tsv) and its minimum
    case count without skipped or failed cases. Uploaded test reports
    exclude console output. Keep packet logs out of evidence artifacts.
-3. Require exactly the declared jobs. Validate the receipts, report files,
+3. Require exactly the declared groups. Validate the receipts, report files,
    matching extracted programs, controls, CryptoVerif review and TLA+
    coverage. The checked-out verifier reconstructs the required judgments,
    axiom limits and vectors. It compares the paired JVM and interpreter

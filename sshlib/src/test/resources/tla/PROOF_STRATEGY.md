@@ -1046,10 +1046,11 @@ nor throughput, latency or a bound on queue size in production.
 ### Publication evidence
 
 The [publication gate](../../bytecode/README.md#what-publication-requires)
-joins the six TLA+ jobs with the channel, bytecode and CryptoVerif jobs.
-Each producer records both packaged JAR hashes. A passing coverage
+joins six TLA+ groups with the channel, bytecode and CryptoVerif groups.
+The five producer jobs share setup within each job. All 12 groups record
+both packaged JAR hashes in separate receipts. A passing coverage
 percentage alone cannot authorize publication. Preserve the extended
-bounds, complete Kotlin XML, mutation expectations and job identities
+bounds, complete Kotlin XML, mutation expectations and group identities
 when changing the sharding. A regression explanation can account for a
 reviewed inventory change. It cannot excuse a missing observation or a
 surviving control.
@@ -1122,7 +1123,7 @@ is defective. Keep them visible when describing coverage.
 - [ ] Run relevant Kotlin tests and `:sshlib:checkTla`. Run
       `:sshlib:checkTlaExtended` for the larger bounds and overlapping rekey
       scenario. The [CI workflow](../../../../../.github/workflows/ci.yml)
-      runs four Java 17 groups in parallel with the build matrix. The
-      coverage job requires all four and checks their combined evidence.
+      runs three TLA+ jobs in parallel with the build matrix. The
+      coverage job requires all six groups, including the extended
+      suite, and checks their combined evidence.
       Publication requires the coverage job and the build matrix to pass.
-      PRs and scheduled runs also run the extended suite separately.

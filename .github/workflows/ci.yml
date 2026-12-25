@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  vendored-sources:
-    name: Vendored crypto source provenance
+  preflight:
+    name: Source provenance and workflow checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -30,16 +30,6 @@ jobs:
         run: |
           python3 .github/scripts/vendor_bouncycastle.py --check
 
-  workflow-tests:
-    name: Workflow scripts
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Setup mise
         uses: jdx/mise-action@v5.6.2
         with:
@@ -49,15 +39,18 @@ jobs:
       - name: Check workflow syntax
         run: mise exec actionlint shellcheck -- actionlint
 
-  channel-refinement:
-    name: SSH channel request refinement
-    needs: vendored-sources
+  # Share setup and compilation in one Gradle invocation. Each verify task
+  # seals its own receipt. A second invocation would clear the earlier ones.
+  lean:
+    name: Lean / Channel and JVM correspondence
+    needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       MISE_ENV: channel
-      FORMAL_SHARD: Channel
-    steps: &lean-steps
+      FIRST_SHARD: Channel
+      SECOND_SHARD: Data
+    steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -76,7 +69,8 @@ jobs:
         with:
           distribution: zulu
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v6.5.0
+      - &formal-gradle
+        uses: gradle/actions/setup-gradle@v6.5.0
         with:
           dependency-graph: disabled
           validate-wrappers: true
@@ -95,70 +89,74 @@ jobs:
         run: |
           LEAN="$(mise where github:leanprover/lean4)/bin/lean"
           export LEAN
-          ./gradlew --dependency-verification strict ":sshlib:verify$FORMAL_SHARD" -PjdkVersion=25 "-Porg.gradle.java.installations.paths=$PROBE_JDK"
-          if [[ "$FORMAL_SHARD" = Channel ]]; then
-            cat sshlib/build/channel-refinement/summary.md >> "$GITHUB_STEP_SUMMARY"
-          else
-            cat "sshlib/build/bytecode/$FORMAL_SHARD/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - &formal-evidence
-        name: Preserve verification evidence
+          ./gradlew --dependency-verification strict --continue \
+            ":sshlib:verify$FIRST_SHARD" ":sshlib:verify$SECOND_SHARD" \
+            :sshlib:verifyOwnership :sshlib:verifyTransport \
+            -PjdkVersion=25 "-Porg.gradle.java.installations.paths=$PROBE_JDK"
+          cat sshlib/build/channel-refinement/summary.md \
+            sshlib/build/bytecode/{Data,Ownership,Transport}/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - &first-evidence
+        name: Preserve ${{ env.FIRST_SHARD }} evidence
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: formal-shard-${{ env.FORMAL_SHARD }}
-          path: sshlib/build/formal/shards/formal-shard-${{ env.FORMAL_SHARD }}/
+          name: formal-shard-${{ env.FIRST_SHARD }}
+          path: sshlib/build/formal/shards/formal-shard-${{ env.FIRST_SHARD }}/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      - &second-evidence
+        name: Preserve ${{ env.SECOND_SHARD }} evidence
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: formal-shard-${{ env.SECOND_SHARD }}
+          path: sshlib/build/formal/shards/formal-shard-${{ env.SECOND_SHARD }}/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      - name: Preserve Ownership evidence
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: formal-shard-Ownership
+          path: sshlib/build/formal/shards/formal-shard-Ownership/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      - name: Preserve Transport evidence
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: formal-shard-Transport
+          path: sshlib/build/formal/shards/formal-shard-Transport/
           if-no-files-found: error
           retention-days: 14
           overwrite: true
 
-  bytecode-refinement:
-    name: JVM correspondence / ${{ matrix.group }}
-    needs: vendored-sources
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [Data, Ownership, Transport]
-    env:
-      MISE_ENV: channel
-      FORMAL_SHARD: ${{ matrix.group }}
-    steps: *lean-steps
-
   cryptoverif:
-    name: CryptoVerif / ${{ matrix.group }}
-    needs: vendored-sources
+    name: CryptoVerif / Proofs and Kotlin correspondence
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - group: Computational proofs
-            task: CryptoProofs
-          - group: Kotlin correspondence
-            task: CryptoKotlin
     env:
-      FORMAL_SHARD: ${{ matrix.task }}
+      FIRST_SHARD: CryptoProofs
+      SECOND_SHARD: CryptoKotlin
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - *probe-jdk
       - *packaging-jdk
-      - uses: gradle/actions/setup-gradle@v6.5.0
-        with:
-          dependency-graph: disabled
-          validate-wrappers: true
+      - *formal-gradle
       - name: Install the CryptoVerif build tools
-        if: matrix.task == 'CryptoProofs'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ocaml m4 patch
       - name: Check the computational proofs and implementation witnesses
         env: *probe-env
-        run: ./gradlew --dependency-verification strict ":sshlib:verify$FORMAL_SHARD" -PjdkVersion=25 "-Porg.gradle.java.installations.paths=$PROBE_JDK"
-      - *formal-evidence
+        run: |
+          ./gradlew --dependency-verification strict --continue \
+            ":sshlib:verify$FIRST_SHARD" ":sshlib:verify$SECOND_SHARD" \
+            -PjdkVersion=25 "-Porg.gradle.java.installations.paths=$PROBE_JDK"
+      - *first-evidence
+      - *second-evidence
       - name: Preserve changed assumptions and symbolic bounds
         if: failure() && hashFiles('sshlib/build/cryptoverif/review.diff') != ''
         uses: actions/upload-artifact@v7.0.2
@@ -177,30 +175,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - group: Hostile peer
-            task: TlaHostile
-          - group: Protocol models
-            task: TlaModels
-          - group: Progress and model mutations
-            task: TlaProgress
-          - group: Bounded schedules and mutations
-            task: TlaCorrespondence
-          - group: Kotlin correspondence
-            task: TlaKotlin
-    needs: vendored-sources
+          - group: Protocol models, progress and mutations
+            first: TlaModels
+            second: TlaProgress
+          - group: Hostile peer and Kotlin correspondence
+            first: TlaHostile
+            second: TlaKotlin
+          - group: Bounded schedules and extended models
+            first: TlaCorrespondence
+            second: TlaExtended
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      FORMAL_SHARD: ${{ matrix.task }}
-    steps: &tla-steps
+      FIRST_SHARD: ${{ matrix.first }}
+      SECOND_SHARD: ${{ matrix.second }}
+    steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - *packaging-jdk
-      - uses: gradle/actions/setup-gradle@v6.5.0
-        with:
-          dependency-graph: disabled
-          validate-wrappers: true
+      - *formal-gradle
       - name: Set up TLA+ tools
         uses: jdx/mise-action@v5.6.2
         with:
@@ -221,14 +216,17 @@ jobs:
           echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
 
       - name: Check TLA+ models
-        run: ./gradlew --dependency-verification strict ":sshlib:verify$FORMAL_SHARD"
-      - *formal-evidence
+        run: |
+          ./gradlew --dependency-verification strict --continue \
+            ":sshlib:verify$FIRST_SHARD" ":sshlib:verify$SECOND_SHARD"
+      - *first-evidence
+      - *second-evidence
 
       - name: Preserve TLC diagnostics
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: tla-diagnostics-${{ env.FORMAL_SHARD }}
+          name: tla-diagnostics-${{ matrix.first }}-${{ matrix.second }}
           path: |
             sshlib/build/tla/**/result.log
             sshlib/build/tla/Implementation/*.steps
@@ -248,7 +246,7 @@ jobs:
 
   tla:
     name: TLA+ model checks
-    needs: [tla-shard, extended-tla, channel-refinement, bytecode-refinement, cryptoverif]
+    needs: [tla-shard, lean, cryptoverif]
     outputs:
       sshlib: ${{ steps.verify.outputs.sshlib }}
       protocol: ${{ steps.verify.outputs.protocol }}
@@ -302,18 +300,9 @@ jobs:
             sshlib/build/formal/aggregate/
           retention-days: 14
 
-  extended-tla:
-    name: Extended SSH verification
-    needs: vendored-sources
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      FORMAL_SHARD: TlaExtended
-    steps: *tla-steps
-
   build:
     name: Build and test
-    needs: vendored-sources
+    needs: preflight
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -321,10 +310,10 @@ jobs:
       matrix:
         java: [17, 21, 25]
     steps:
-      - name: Require reviewed vendored sources
-        if: needs.vendored-sources.result != 'success'
+      - name: Require source and workflow checks
+        if: needs.preflight.result != 'success'
         run: |
-          echo 'Vendored SNTRUP provenance verification must pass before building or publishing.'
+          echo 'Source provenance and workflow checks must pass before building or publishing.'
           exit 1
 
       - name: Checkout (with history)
@@ -400,7 +389,7 @@ jobs:
 
   publication:
     name: Attested Maven publication
-    needs: [vendored-sources, workflow-tests, build, tla, channel-refinement, bytecode-refinement, cryptoverif]
+    needs: [preflight, build, tla, lean, cryptoverif]
     if: >-
       github.repository == 'connectbot/cbssh' && github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') ||

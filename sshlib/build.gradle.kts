@@ -597,8 +597,8 @@ val testFormalCoverage = tasks.register<Exec>("testFormalCoverage") {
     commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_*.py")
 }
 
-// CI runs these groups in separate workspaces. Keep the local aggregate on
-// the same task graph so every profile contributes evidence in both modes.
+// CI pairs groups in one Gradle invocation so the checks share preparation.
+// Keep the local aggregate on the same graph and seal each group separately.
 val tlaProgress = tasks.register("checkTlaProgressAndMutations") {
     group = "verification"
     description = "Check progress and seeded specification defects"
@@ -700,7 +700,7 @@ val prepareFormalInputs = tasks.register<Exec>("prepareFormalInputs") {
     }
 }
 
-// Only jobs that execute Kotlin need the test compiler and replay dependencies.
+// Only groups that execute Kotlin need the test compiler and replay dependencies.
 // Check for shadowing both before and after the JVM processes run.
 val prepareFormalReplay = tasks.register<Exec>("prepareFormalReplay") {
     dependsOn(prepareFormalInputs, replayClasspath)
@@ -709,7 +709,7 @@ val prepareFormalReplay = tasks.register<Exec>("prepareFormalReplay") {
     }
 }
 
-val verificationJobs = mapOf(
+val verificationGroups = mapOf(
     "TlaHostile" to "checkSshStateMachineHostilePeerTla",
     "TlaModels" to "checkTlaProtocol",
     "TlaProgress" to "checkTlaProgressAndMutations",
@@ -724,23 +724,23 @@ val verificationJobs = mapOf(
 tasks.configureEach {
     if (
         name.startsWith("checkTla") || name.startsWith("checkSsh") || name.startsWith("checkSftp") ||
-        name.startsWith("checkCryptoVerif") || name in verificationJobs.values ||
+        name.startsWith("checkCryptoVerif") || name in verificationGroups.values ||
         name == "formalKotlin" || name == "recordSshTraces"
     ) {
         mustRunAfter(prepareFormalInputs, prepareFormalReplay)
     }
 }
 
-val sealedVerification = verificationJobs.map { (job, verificationTask) ->
-    val modelsOnly = job in setOf("TlaHostile", "TlaModels", "TlaProgress", "CryptoProofs")
+val sealedVerification = verificationGroups.map { (shard, verificationTask) ->
+    val modelsOnly = shard in setOf("TlaHostile", "TlaModels", "TlaProgress", "CryptoProofs")
     val runtime = if (modelsOnly) verifiedArchives else replayClasspath
-    tasks.register<Exec>("verify$job") {
+    tasks.register<Exec>("verify$shard") {
         group = "verification"
-        description = "Check $job and bind its evidence to the packaged archives"
+        description = "Check $shard and bind its evidence to the packaged archives"
         dependsOn(if (modelsOnly) prepareFormalInputs else prepareFormalReplay, verificationTask)
-        if (job == "CryptoProofs") dependsOn(cryptoVerifTests)
+        if (shard == "CryptoProofs") dependsOn(cryptoVerifTests)
         doFirst {
-            commandLine("python3", "-B", evidenceScript, "seal", job, runtime.asPath)
+            commandLine("python3", "-B", evidenceScript, "seal", shard, runtime.asPath)
         }
     }
 }

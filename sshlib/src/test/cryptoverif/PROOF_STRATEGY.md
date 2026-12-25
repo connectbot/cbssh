@@ -49,7 +49,8 @@ not fetch or run CryptoVerif.
 
 Inspect `sshlib/build/cryptoverif/` for the standalone run. The
 [publication check](../bytecode/README.md#what-publication-requires)
-runs two producers in parallel in CI.
+runs both tasks in one CI job. They share a Gradle invocation and produce
+separate receipts for the aggregate.
 
 * `verifyCryptoProofs` checks the original model files, logs, control edits,
   judgments, assumptions and probability terms. Its `formal-shard-CryptoProofs`
