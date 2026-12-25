@@ -37,8 +37,8 @@ def compile_probes(work, java, compiler, runtime, main_classes):
     writer = replace(writer, 'if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Select")',
                      'if (fault("early-completion")) next.completion.complete(Unit)\n'
                      '                    if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Select")')
-    writer = replace(writer, "keyExchanges == 0 || allowedDuringKex(it.type)",
-                     'fault("gate-bypass") || keyExchanges == 0 || allowedDuringKex(it.type)')
+    writer = replace(writer, "eligible(keyExchanges, it.type)",
+                     'fault("gate-bypass") || eligible(keyExchanges, it.type)')
     writer += '\ninternal fun fault(name: String) = System.getProperty("ssh.fault") == name\n'
     connection = (CLIENT / "SshConnection.kt").read_text()
     globals_source = (CLIENT / "GlobalRequestStateMachine.kt").read_text()
@@ -74,9 +74,12 @@ def compile_sources(work, java, compiler, runtime, main_classes, contents):
         sources.append(path)
     # Preserve the module name used for internal Kotlin method mangling.
     metadata, = (Path(main_classes) / "META-INF").glob("*.kotlin_module")
+    library = runtime.split(os.pathsep)[0]
+    if not library.endswith(".jar") or str(main_classes) in runtime.split(os.pathsep):
+        raise ValueError("Compile controls against the packaged library")
     subprocess.run([java, "-cp", compiler, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                     "-jvm-target", "17", "-no-stdlib", "-no-reflect", "-classpath", runtime,
-                    "-Xfriend-paths=" + main_classes, "-module-name", metadata.stem,
+                    "-Xfriend-paths=" + library, "-module-name", metadata.stem,
                     "-d", classes, *sources], check=True, timeout=240)
     return str(classes.resolve()) + os.pathsep + runtime
 
