@@ -330,12 +330,14 @@ Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 
 ## Formal verification
 
+[The Lean checks](sshlib/src/test/bytecode/README.md) compare selected
+methods from the packaged JVM library with independent contracts for
+channel credit, SFTP request IDs, global replies, channel ownership,
+packet selection and directional key changes. They prove safety for
+arbitrarily long sequences of these operations under stated assumptions.
 [The channel request proof](sshlib/src/test/channel-refinement/README.md)
-checks the compiled Kotlin request methods against an independent SSH
-contract in Lean. It covers finite and infinite schedules under explicit
-assumptions about the protocol owner, coroutine runtime, channel registry
-and writer. A separate replay checks those assumptions on real Kotlin
-sessions with a test peer.
+also relates finite and infinite scheduled executions to an abstract SSH
+contract, including cancellation, shutdown and replies buffered during rekey.
 
 [The TLA+ checks](sshlib/src/test/resources/tla/PROOF_STRATEGY.md) compare
 Kotlin transitions, coroutine schedules and observable effects with bounded
@@ -344,13 +346,16 @@ connect selected hybrid key exchanges, key installation and authenticated
 traffic in both directions under explicit cryptographic assumptions.
 Each combined proof covers one exchange. A separate model checks a strict
 rekey transition. A test peer independently computes shared secrets,
-traffic keys and protected packets. The verification job compares accepted
-and rejected model traces with the Kotlin client across an initial exchange
-and one rekey. Review the [assumptions](sshlib/src/test/cryptoverif/reviewed.tsv)
+traffic keys and protected packets. The replay compares successful and
+rejected model traces with Kotlin through the initial exchange and two
+rekeys. Review the [assumptions](sshlib/src/test/cryptoverif/reviewed.tsv)
 and [symbolic bounds](sshlib/src/test/cryptoverif/reviewed-bounds.tsv)
 when changing a protocol model.
-These checks do not establish end-to-end security for every configuration
-or execution of the library.
+
+CI requires the same SHA-256 digests for the `protocol` and `sshlib`
+JARs across all verification jobs and checks the staged JARs again
+before publication. These checks do not establish whole-JVM refinement
+or end-to-end security for every library configuration or execution.
 
 ## Current Limitations
 
