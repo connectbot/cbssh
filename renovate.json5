@@ -8,11 +8,10 @@
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^mise\\.toml$/"],
+      "managerFilePatterns": ["/^mise(?:\\.channel)?\\.toml$/"],
       "matchStrings": [
-        '"github:tlaplus/tlaplus"\\s*=\\s*\\{[^}]*version\\s*=\\s*"(?<currentValue>v[0-9.]+)"[^}]*checksum\\s*=\\s*"sha256:(?<currentDigest>[a-f0-9]{64})"'
+        '"github:(?<depName>tlaplus/tlaplus|leanprover/lean4)"\\s*=\\s*\\{[^}]*version\\s*=\\s*"(?<currentValue>v[0-9.]+)"[^}]*checksum\\s*=\\s*"sha256:(?<currentDigest>[a-f0-9]{64})"'
       ],
-      "depNameTemplate": "tlaplus/tlaplus",
       "datasourceTemplate": "github-release-attachments",
       "versioningTemplate": "semver-coerced"
     },
@@ -46,9 +45,9 @@
       ]
     },
     {
-      "description": "Let the release attachment manager update the TLA+ tag and jar checksum together",
+      "description": "Update the TLA+ and Lean releases together with their respective checksums",
       "matchManagers": ["mise"],
-      "matchPackageNames": ["tlaplus/tlaplus"],
+      "matchPackageNames": ["tlaplus/tlaplus", "leanprover/lean4"],
       "enabled": false
     },
     {

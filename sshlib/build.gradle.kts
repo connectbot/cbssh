@@ -508,6 +508,34 @@ val formalKotlin = tasks.register<Test>("formalKotlin") {
     }
 }
 
+val channelVerifierTests = tasks.register<Exec>("testChannelRefinement") {
+    group = "verification"
+    description = "Test the channel refinement evidence checks"
+    commandLine("python3", "-B", "src/test/channel-refinement/test_verifier.py")
+}
+
+tasks.register<Exec>("checkChannelRefinement") {
+    group = "verification"
+    description = "Check the compiled SSH channel request methods and their trace refinement in Lean"
+    val library = tasks.named<Jar>("jar").flatMap { it.archiveFile }
+    dependsOn(replayClasspath, library, channelVerifierTests)
+    val compiler = configurations.named("kotlinCompilerClasspath")
+    val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
+    val launcher = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) }
+    doFirst {
+        commandLine(
+            "python3",
+            "-B",
+            "src/test/channel-refinement/verify.py",
+            launcher.get().executablePath.asFile.absolutePath,
+            compiler.get().asPath,
+            replayClasspath.asPath,
+            mainClasses.get().asFile.absolutePath,
+            library.get().asFile.absolutePath,
+        )
+    }
+}
+
 val cryptoVerifKotlin = tasks.register<Exec>("checkCryptoVerifKotlin") {
     group = "verification"
     description = "Replay the SSH cryptographic profiles and private Kotlin mutation controls"
