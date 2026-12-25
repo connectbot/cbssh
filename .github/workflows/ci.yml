@@ -206,6 +206,9 @@ jobs:
         with:
           install: true
           install_args: github:tlaplus/tlaplus
+          # Upstream has replaced the JAR under the same version. Require
+          # mise to check the download against the current pin on every run.
+          cache: false
           # Keep the JDK selected by actions/setup-java.
           env: false
           add_shims_to_path: false
