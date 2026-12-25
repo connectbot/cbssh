@@ -49,7 +49,7 @@ SHA-256 and the source revision in the JAR manifest before changing
 | checkTlaTraces | Check packet, channel and receipt events from the regular test classes |
 | checkTlaCounterexamples | Generate eight disabled global-request inputs with TLC and replay them in Kotlin |
 | checkTlaImplementation | Compare observed Kotlin states to the request and writer models, including seven seeded Kotlin faults |
-| checkTlaExtended | Separate job on pushes, PRs and scheduled runs with two channels unreduced, larger queues, expanded comparisons, duplex flow control and overlapping rekeys |
+| checkTlaExtended | Two channels unreduced, larger queues, expanded comparisons, duplex flow control and overlapping rekeys |
 
 Run ./gradlew :sshlib:generateTla after changing runtime transition declarations.
 Unit tests compare the generated modules to the declarations. Keep the reference
@@ -74,8 +74,9 @@ prerequisite can prevent report generation. The CI job supplies the PR
 base or previous push and publishes the report when available. Without
 `FORMAL_BASE` the local run checks current evidence only.
 
-CI runs six TLA+ jobs in isolated workspaces, including the extended
-job. Each uploads a `formal-shard-*` artifact. The Kotlin group supplies
+CI runs six TLA+ groups in [three jobs](../../bytecode/README.md#what-publication-requires).
+Each job runs two groups in one Gradle invocation and uploads a separate
+`formal-shard-*` artifact for each. The Kotlin group supplies
 JUnit XML for [all declared suites](kotlin-suites.tsv). The register
 requires 37 fully qualified test classes and at least 619 executed cases.
 Keep its case counts current when adding coverage. All named witnesses

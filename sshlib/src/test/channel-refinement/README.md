@@ -58,7 +58,8 @@ cat sshlib/build/channel-refinement/summary.md
 A local Lean executable of the same version can also be supplied through
 `LEAN` or `PATH`. No mathlib installation, native compilation of proofs,
 Docker daemon or live SSH server is required. The [CI workflow](../../../../.github/workflows/ci.yml)
-runs this task independently of the TLA+ jobs and requires it for publication.
+runs this task alongside the bytecode proofs in one Lean job and requires
+the separate channel receipt for publication.
 All analysis, instrumentation and deliberately faulty builds are test-only.
 
 ## What is checked
@@ -190,8 +191,8 @@ cannot make another generation’s request eligible for a reply.
 The core proof takes a sequence of channel events as input. The next
 layer checks several production decisions that determine those events.
 It uses the shared [bytecode interpreter and contracts](../bytecode/README.md).
-The aggregate requires `Kernel.lean` in this job to match `Compiled.lean`
-from the three bytecode jobs byte for byte.
+The aggregate requires `Kernel.lean` from the channel check to match
+each of the three bytecode groups' `Compiled.lean` files byte for byte.
 
 1. [IndexBridge](IndexBridge.lean), [IndexEdits](IndexEdits.lean),
    [Pending](Pending.lean) and [ActorRegistration](ActorRegistration.lean)
