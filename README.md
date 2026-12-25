@@ -95,6 +95,33 @@ tests. The Gradle wrapper handles Gradle installation.
 ./gradlew :sshlib:compileKotlin
 ```
 
+### Source formatting
+
+Run `./gradlew spotlessApply` to format code and `./gradlew spotlessCheck`
+to check it. Spotless uses google-java-format with four-space indentation
+for Java, including the JVM probes. Generated files and the verified
+Bouncy Castle sources are excluded.
+
+For Lean, use the [proof toolchain](sshlib/src/test/bytecode/README.md#how-to-run-the-checks).
+Exporting `LEAN` includes Lean in both Spotless commands. To format or check
+just the proof sources and their formatter, run the following from the
+repository root.
+
+```sh
+export MISE_ENV=channel
+mise install github:leanprover/lean4
+export LEAN="$(mise where github:leanprover/lean4)/bin/lean"
+./gradlew leanFormatApply
+./gradlew leanFormatCheck
+```
+
+The [Lean formatter](spotless/LeanFormat.lean) uses Lean's parser and
+pretty-printer to normalize spacing between tokens. It preserves line
+breaks and indentation, then checks that each edit parses to the same
+syntax tree before writing any files. If spacing would break the alignment
+of a multiline record, put the first field on its own line. CI runs
+`leanFormatCheck` in the Lean job.
+
 ### Use the Test CLI Client
 
 There is a "testapp" that allows you to try the library from a test client app.
