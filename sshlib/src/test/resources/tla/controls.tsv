@@ -305,3 +305,4 @@ Correspondence/epoch-no-buffer	KotlinReplay	Epochs.5.Read.effects
 Correspondence/buffer-early	KotlinReplay	BufferedReplies.3.Success.effects
 Correspondence/buffer-duplicate	KotlinReplay	BufferedReplies.4.Duplicate.effects
 Correspondence/buffer-lost	KotlinReplay	BufferedReplies.3.Refusal.effects
+Correspondence/buffer-retarget	KotlinReplay	BufferedReplies.5.Release.state

@@ -1,5 +1,5 @@
 # Required Kotlin test class	Gradle task	Minimum executed cases
-org.connectbot.sshlib.client.ConnectionBackpressureTest	recordSshTraces	46
+org.connectbot.sshlib.client.ConnectionBackpressureTest	recordSshTraces	48
 org.connectbot.sshlib.client.PacketWriterTest	recordSshTraces	10
 org.connectbot.sshlib.client.AgentChannelTest	formalKotlin	7
 org.connectbot.sshlib.AgentDestinationConstraintTest	formalKotlin	17

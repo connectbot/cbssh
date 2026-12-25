@@ -73,14 +73,17 @@ BufferedReplies(s) ==
         decision == IF Has(s,"Success") THEN "Success" ELSE "Refusal"
         answer == a \in {"Success","Refusal"}
         settled == Has(s,"Release")
-        closed == Has(s,"Expire") \/ Has(s,"Stop")
+        replaced == Has(s,"Replace")
+        closed == Has(s,"Expire") \/ Has(s,"Stop") \/ (replaced /\ settled)
         cancel == Earlier(s,"Cancel","Release") /\ Earlier(s,"Cancel","Expire")
         caller == CASE cancel -> "Cancelled"
+                    [] replaced -> "Failed"
                     [] settled -> decision
                     [] closed -> "Failed"
                     [] OTHER -> "Waiting"
         effects == CASE answer /\ issued -> <<"Buffered" \o decision>>
-                     [] a = "Release" -> <<"Dispatch" \o decision,"Settled","Accepted" \o decision>>
+                     [] a = "Release" /\ ~replaced -> <<"Dispatch" \o decision,"Settled","Accepted" \o decision>>
                      [] OTHER -> <<>>
-    IN Result(s,<<caller,~settled /\ ~closed,closed>>,effects)
+        owner == Only(replaced,IF settled THEN "Failed" ELSE "Waiting")
+    IN Result(s,<<caller,~settled /\ ~closed,closed>> \o owner,effects)
 ====
