@@ -39,6 +39,7 @@ internal class LocalChannelWindow(
 
     init {
         require(adjustmentThreshold in 1..initialSize)
+        require(remoteInitial in 0..MAX_WINDOW_SIZE)
     }
 
     private var localRemaining: Long = initialSize.toLong()
@@ -85,7 +86,7 @@ internal class LocalChannelWindow(
         if (bytesToAdd <= 0) {
             throw SshException("Invalid window adjust: bytesToAdd must be positive, got $bytesToAdd")
         }
-        if (remoteRemaining + bytesToAdd > MAX_WINDOW_SIZE) {
+        if (bytesToAdd > MAX_WINDOW_SIZE - remoteRemaining) {
             throw SshException("Channel window overflow: current=$remoteRemaining, adding=$bytesToAdd exceeds max $MAX_WINDOW_SIZE")
         }
         remoteRemaining += bytesToAdd
@@ -93,9 +94,9 @@ internal class LocalChannelWindow(
 
     /**
      * Consume [size] bytes from the remote window for sending.
-     * Caller must ensure [remoteRemaining] > 0 before calling.
      */
     fun consumeRemote(size: Int) {
+        if (size < 0 || size > remoteRemaining) throw SshException("Invalid remote window debit: $size")
         remoteRemaining -= size
     }
 
