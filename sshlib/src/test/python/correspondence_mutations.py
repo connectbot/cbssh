@@ -71,6 +71,15 @@ def mutants(expected):
            'sendInit() = !@fault && process(SftpEvent.SendInit)')
 
     source = "client/GlobalRequestStateMachine.kt"
+    change(source, "global-registered",
+           'if (received >= selected) return false',
+           'if (received >= (if (@fault) pending.size else selected)) return false')
+    change(source, "global-double-claim",
+           'if (received >= ',
+           'if ((!@fault || received == 0) && received >= ')
+    change(source, "global-wrong-selection",
+           'pending[selected] !== request',
+           '(!@fault && pending[selected] !== request)')
     change(source, "swapped-global",
            'val request = pending.removeFirst()',
            'val request = if (@fault) pending.removeLast() else pending.removeFirst()')
@@ -85,6 +94,9 @@ def mutants(expected):
            'request.complete(if (@fault) null else result)')
 
     source = "client/PacketWriter.kt"
+    change(source, "epoch-single-gate",
+           'keyExchanges++',
+           'if (!@fault || keyExchanges == 0) keyExchanges++')
     change(source, "writer-early-receipt",
            'active.forEach { it.before() }',
            'active.forEach { it.before(); if (@fault) it.completion.complete(Unit) }')
@@ -95,8 +107,8 @@ def mutants(expected):
            'it.completion.completeExceptionally(cause)',
            'if (!@fault) it.completion.completeExceptionally(cause)')
     change(source, "writer-ungated",
-           'keyExchanges == 0 || allowedDuringKex(it.type)',
-           '@fault || keyExchanges == 0 || allowedDuringKex(it.type)')
+           'eligible(keyExchanges, it.type)',
+           '@fault || eligible(keyExchanges, it.type)')
     change(source, "starve-slow",
            'completed.completion.complete(Unit)',
            'if (!@fault || completed.type != 95) completed.completion.complete(Unit)')
@@ -111,8 +123,8 @@ def mutants(expected):
 
     source = "client/SshChannelRegistry.kt"
     change(source, "stale-unregister",
-           'if (removed.channel !== channel)',
-           'if (!@fault && removed.channel !== channel)')
+           'if (!ownsChannel(removed, channel))',
+           'if (!@fault && !ownsChannel(removed, channel))')
 
     source = "client/sftp/SftpDispatcher.kt"
     change(source, "sftp-misroute",
@@ -122,8 +134,8 @@ def mutants(expected):
            'header.requestId().toInt()',
            'header.requestId().toInt().let { if (@fault && it == 7) 2 else it }')
     change(source, "sftp-leak",
-           '            pending.remove(requestId, slot)\n        }',
-           '            if (!@fault) pending.remove(requestId, slot)\n        }')
+           'if (slot.serial > 0) pending.remove(slot.id, slot)',
+           'if (slot.serial > 0 && !@fault) pending.remove(slot.id, slot)')
     change(source, "sftp-no-timeout",
            'if (timeoutMs == 0L)',
            'if (@fault || timeoutMs == 0L)')
@@ -191,6 +203,21 @@ def mutants(expected):
            'suspend fun unexpectedKexInit(description: String): Boolean = !@fault && process(SshEvent.UnexpectedKexInit(description))')
 
     source = "client/SshConnection.kt"
+    change(source, "epoch-leak-cipher",
+           'outboundCipher?.destroy()',
+           'if (@fault) return else outboundCipher?.destroy()')
+    change(source, "epoch-leak-aead",
+           'outbound?.destroy()',
+           'if (@fault) return else outbound?.destroy()')
+    change(source, "epoch-inbound-reset",
+           'pendingReceiveCompressor, pendingCompressionImmediate, resetSequenceNumber)',
+           'pendingReceiveCompressor, pendingCompressionImmediate, resetSequenceNumber && !(@fault && isRekeying))')
+    change(source, "epoch-outbound-reset",
+           'compressionImmediate, resetSequenceNumber, outboundPacketController)',
+           'compressionImmediate, resetSequenceNumber && !(@fault && isRekeying), outboundPacketController)')
+    change(source, "epoch-no-buffer",
+           'if (isRekeying && stateMachine.isKexInProgress() && messageNumber',
+           'if (!@fault && isRekeying && stateMachine.isKexInProgress() && messageNumber')
     change(source, "prompt-repeat",
            'if (answered || !consumer.isActive || infoRequestChannel !== channel || !authRequestPending)',
            'if ((!@fault && answered) || !consumer.isActive || infoRequestChannel !== channel || !authRequestPending)')
@@ -236,6 +263,15 @@ def mutants(expected):
     change(source, "sibling-data",
            'is SshChannelRegistry.Entry.Established.Session -> entry.channel.onData(msg.data(), traceId)',
            'is SshChannelRegistry.Entry.Established.Session -> if (!@fault || entry.localChannelNumber != 1) entry.channel.onData(msg.data(), traceId)')
+    change(source, "buffer-early",
+           'val reply = channelReplyOwner(packet)',
+           'val reply = if (@fault) null else channelReplyOwner(packet)')
+    change(source, "buffer-duplicate",
+           'if (reply != null && packetsReceivedDuringRekey.any',
+           'if (!@fault && reply != null && packetsReceivedDuringRekey.any')
+    change("client/ChannelRequests.kt", "buffer-lost",
+           'if (issued) pending else null',
+           'if (!@fault && issued) pending else null')
     change(source, "request-namespace",
            'sendChannelRequestReply(entry.remoteChannelNumber, handled)',
            'sendChannelRequestReply(if (@fault) recipientChannel else entry.remoteChannelNumber, handled)')
@@ -334,8 +370,14 @@ def mutants(expected):
 
     source = "client/sftp/SftpDispatcher.kt"
     change(source, "wrap-collision",
-           'pending.putIfAbsent(requestId, slot) != null',
-           'if (@fault) { pending[requestId] = slot; false } else pending.putIfAbsent(requestId, slot) != null')
+           'if (exhausted()) return',
+           'if (!@fault && exhausted()) return')
+    change(source, "discard-zero",
+           'val id: Int get() = serial.toInt()',
+           'val id: Int get() = if (@fault && serial == 0x1_0000_0000L) 2 else serial.toInt()')
+    change(source, "sftp-third-sibling",
+           'val requestId = header.requestId().toInt()',
+           'val requestId = header.requestId().toInt().let { if (@fault && it == 3) 2 else it }')
 
     source = "client/GlobalRequestStateMachine.kt"
     change(source, "global-close-as-refusal",

@@ -36,16 +36,17 @@ Enqueue(i) ==
     /\ UNCHANGED <<active, sent, settled, failed, wire, closed, valid>>
 
 Eligible == {j \in DOMAIN pending : ~gate \/ pending[j] > Capacity}
-Select ==
+SelectLimit(limit) ==
     /\ UNCHANGED <<reserved, cancelled, inbound>>
     /\ ~closed /\ active = <<>> /\ Eligible # {}
     /\ LET j == CHOOSE k \in Eligible : \A n \in Eligible : k <= n
-           batch == IF j = 1 /\ Len(pending) >= 2
+           batch == IF limit > 1 /\ j = 1 /\ Len(pending) >= 2
                     THEN pending[1] \in Data /\ pending[2] \in Data ELSE FALSE
            end == IF batch THEN 2 ELSE j
        IN /\ active' = SubSeq(pending,j,end)
           /\ pending' = SubSeq(pending,1,j-1) \o SubSeq(pending,end+1,Len(pending))
     /\ UNCHANGED <<sent, settled, failed, gate, wire, closed, valid>>
+Select == SelectLimit(2)
 Write ==
     /\ UNCHANGED <<reserved, cancelled, inbound>>
     /\ ~closed /\ active # <<>> /\ Members(active) \cap sent = {}
@@ -53,8 +54,7 @@ Write ==
     /\ sent' = sent \cup Members(active)
     /\ wire' = IF InitId \in Members(active) THEN TRUE ELSE IF KeysId \in Members(active) THEN FALSE ELSE wire
     /\ UNCHANGED <<pending, active, settled, failed, gate, closed>>
-\* Model checking settles a batch atomically. Replay can observe each
-\* individual completion while the writer drains that same batch.
+\* Receipts retire one item at a time. Stop can fail the unretired suffix.
 ReceiptN(n) ==
     /\ UNCHANGED <<reserved, cancelled, inbound>>
     /\ ~closed /\ active # <<>> /\ Members(active) \subseteq sent
@@ -63,7 +63,7 @@ ReceiptN(n) ==
           /\ settled' = settled \cup completed
     /\ active' = SubSeq(active,n+1,Len(active))
     /\ UNCHANGED <<pending, sent, failed, wire, closed, valid>>
-Receipt == ReceiptN(Len(active))
+Receipt == ReceiptN(1)
 PeerKeys ==
     /\ ~closed /\ ~inbound /\ InitId \in sent /\ inbound' = TRUE
     /\ UNCHANGED <<reserved, cancelled, pending, active, sent, settled, failed, gate, wire, closed, valid>>

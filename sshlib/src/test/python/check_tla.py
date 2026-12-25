@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+from functools import partial
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,6 +38,9 @@ def check(name, module, config, *, expected=None, files=None, event_index=None, 
     (work / "check.cfg").write_text(config)
     command = [java, "-Xmx2g", "-XX:+UseParallelGC", "-cp", str(Path(jar).resolve()),
                "tlc2.TLC", "-workers", "1", "-config", "check.cfg", module]
+    if profile == "Contracts":
+        # These small independent TLC runs finish before the optimizing JIT pays off.
+        command.insert(1, "-XX:TieredStopAtLevel=1")
     if dump:
         (work / "trace.json").unlink(missing_ok=True)
         command[-1:-1] = ["-dumpTrace", "json", "trace.json"]
@@ -75,6 +79,9 @@ def check(name, module, config, *, expected=None, files=None, event_index=None, 
             raise ValueError(f"Duplicate TLC case {profile}/{name}")
         results[name] = dict(kind=kind, module=module, expected=expected,
                              properties=re.findall(r"^(?:INVARIANTS?|PROPERTY) (.+)$", config, re.M))
+        if profile == "Extended":
+            results[name]["constants"] = dict(re.findall(r"^CONSTANT (\w+) = (.+)$", config, re.M))
+            results[name]["view"] = re.findall(r"^VIEW (.+)$", config, re.M)
     return out
 
 
@@ -104,7 +111,7 @@ CHECK_DEADLOCK FALSE
         if not state["rejected"] and op in ("Success", "Failure"):
             results[state["replied"][-1]] = op + str(step) if op == "Success" else op
         slots = []
-        for i in state["issued"]:
+        for i in state["registered"]:
             if i in state["waiting"]:
                 slots.append("Pending")
             elif i in state["replied"]:
@@ -119,7 +126,7 @@ CHECK_DEADLOCK FALSE
     return path
 
 
-def comparisons(extended=False):
+def comparisons(extended_pool=None):
     # Change only the implementation side. The reference and adapter stay
     # byte-for-byte identical for each baseline and its negative controls.
     def run(case):
@@ -128,7 +135,7 @@ def comparisons(extended=False):
         config = (SOURCE / (module + ".cfg")).read_text()
         if name == "SshComparisonFull":
             config = config.replace("VIEW ComparisonView", "")
-        elif extended:
+        elif extended_pool is not None:
             config = config.replace("MaxChannels = 1", "MaxChannels = 2")
             config = config.replace("Capacity = 2", "Capacity = 3")
         files = {}
@@ -142,11 +149,11 @@ def comparisons(extended=False):
             files[filename] = original.replace(before, after)
         check(name, module, config, files=files, expected=expected)
 
+    if extended_pool is not None:
+        cases = [("Ssh", "SshComparisonFull"), ("Ssh", "SshComparison"), ("Global", "GlobalComparison")]
+        return [extended_pool.submit(run, case) for case in cases]
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        if extended:
-            list(pool.map(run, [("Ssh", "SshComparisonFull"), ("Ssh", "SshComparison"),
-                                ("Global", "GlobalComparison")]))
-            return
         list(pool.map(run, [(m, m + "Comparison") for m in ("Ssh", "Global", "Sftp")]))
         # Removing a disjunct leaves the action definition intact. Looking at
         # the table or checking invariants only on taken steps would miss it.
@@ -154,8 +161,8 @@ def comparisons(extended=False):
             ("Global", "missing-global-reply", "Required",
              r"~StallReply /\ i \in waiting", r"~StallReply /\ i \in waiting /\ i \in Local"),
             ("Global", "discard-cancelled", "Allowed",
-             "UNCHANGED <<queue, waiting, done, closed, issued, replied>>",
-             "queue' = <<>> /\\ UNCHANGED <<waiting, done, closed, issued, replied>>"),
+             "UNCHANGED <<queue, waiting, done, closed, registered, selected, arrived, replied>>",
+             "queue' = <<>> /\\ UNCHANGED <<waiting, done, closed, registered, selected, arrived, replied>>"),
             ("Ssh", "missing-global-send", "Required", r"    \/ SEND_GLOBAL_REQUEST" + "\n", ""),
             ("Ssh", "global-wrong-result", "Allowed",
              '{"CompleteGlobalRequestSuccess"}', '{"CompleteGlobalRequestFailure"}'),
@@ -275,8 +282,8 @@ def reference(size):
           .replace("MaxChannels = 2", f"MaxChannels = {size}"))
 
 
-def progress(size):
-    for model, stall in [("SshWriter", "StallWriter"), ("SshRequests", "StallReply")]:
+def progress_cases(size):
+    for model, stall in [("SshRequests", "StallReply"), ("SshWriter", "StallWriter")]:
         config = f"""SPECIFICATION Spec
 CONSTANT Capacity = {size}
 CONSTANT {stall} = FALSE
@@ -285,11 +292,11 @@ INVARIANT Safety
 PROPERTY Progress
 CHECK_DEADLOCK FALSE
 """
-        check(model, model, config)
+        yield partial(check, model, model, config)
         success = config.replace("AllowFailure = TRUE", "AllowFailure = FALSE")
-        check(model + "-success", model, success)
-        check(model + "-stall", model, success.replace("= FALSE", "= TRUE", 1), expected="Progress")
-        check(model + "-witness", model, success + "INVARIANT NoDrain\n", expected="NoDrain")
+        yield partial(check, model + "-success", model, success)
+        yield partial(check, model + "-stall", model, success.replace("= FALSE", "= TRUE", 1), expected="Progress")
+        yield partial(check, model + "-witness", model, success + "INVARIANT NoDrain\n", expected="NoDrain")
 
 
 def mutations():
@@ -541,15 +548,15 @@ def mutant(name, module, config, original, replacement, invariant):
           expected=invariant)
 
 
-def contracts():
+def contract_cases():
     decisions = """INIT Init
 NEXT Next
 INVARIANTS DeadlineSafety ForwardSafety BannerSafety CertificateSafety FrameSafety TrustSafety AgentSafety FactorSafety
 CHECK_DEADLOCK FALSE
 """
-    check("admission", "SshAdmission", decisions)
+    yield partial(check, "admission", "SshAdmission", decisions)
     for goal in ("NoForward", "NoUnlimited", "NoBanner", "NoCertificate", "NoFrame", "NoSftpFrame", "NoTrust", "NoAgent", "NoFactor"):
-        check(goal, "SshAdmission", decisions + "INVARIANT " + goal, expected=goal, dump=True)
+        yield partial(check, goal, "SshAdmission", decisions + "INVARIANT " + goal, expected=goal, dump=True)
     for name, before, after, prop in [
         ("revoked-cert", r"revoked \/ ~ca", "~ca", "CertificateSafety"),
         ("premature-ack", r"cancelled \/ ~confirmed", "cancelled", "ForwardSafety"),
@@ -566,49 +573,90 @@ CHECK_DEADLOCK FALSE
         ("withdrawn-factor", r"~offered \/ ~configured", "~configured", "FactorSafety"),
         ("answer-aborted", "IF aborted", "IF FALSE", "FactorSafety"),
     ]:
-        mutant(name, "SshAdmission", decisions, before, after, prop)
+        yield partial(mutant, name, "SshAdmission", decisions, before, after, prop)
 
     services = "SPECIFICATION Spec\nINVARIANT Safety\nCHECK_DEADLOCK FALSE\n"
-    check("services", "SshServices", services + "PROPERTY Progress")
+    yield partial(check, "services", "SshServices", services + "PROPERTY Progress")
     for goal in ("NoSession", "NoLate"):
-        check(goal, "SshServices", services + "INVARIANT " + goal, expected=goal, dump=True)
-    mutant("overwrite-exit", "SshServices", services, "IF exit = 0", "IF TRUE", "Safety")
-    mutant("overwrite-ext", "SshServices", services, "IF offers = <<>> THEN b", "IF TRUE THEN b", "Safety")
-    mutant("foreign-pong", "SshServices", services, "matched' = same", "matched' = TRUE", "Safety")
-    mutant("late-open", "SshServices", services + "PROPERTY Progress",
+        yield partial(check, goal, "SshServices", services + "INVARIANT " + goal, expected=goal, dump=True)
+    yield partial(mutant, "overwrite-exit", "SshServices", services, "IF exit = 0", "IF TRUE", "Safety")
+    yield partial(mutant, "overwrite-ext", "SshServices", services, "IF offers = <<>> THEN b", "IF TRUE THEN b", "Safety")
+    yield partial(mutant, "foreign-pong", "SshServices", services, "matched' = same", "matched' = TRUE", "Safety")
+    yield partial(mutant, "late-open", "SshServices", services + "PROPERTY Progress",
            'IF link = "Cancelled" THEN "Retired"', 'IF FALSE THEN "Retired"', "Progress")
 
-    check("channel-reply", "SshChannelReply", services + "PROPERTY Progress")
+    yield partial(check, "channel-reply", "SshChannelReply", services + "PROPERTY Progress")
     for goal in ("NoLateSuccess", "NoRefusal", "NoPendingClose", "NoCancelledReply"):
-        check(goal, "SshChannelReply", services + "INVARIANT " + goal, expected=goal, dump=True)
-    mutant("exec-overwrite", "SshChannelReply", services,
+        yield partial(check, goal, "SshChannelReply", services + "INVARIANT " + goal, expected=goal, dump=True)
+    yield partial(mutant, "exec-overwrite", "SshChannelReply", services,
            "caller' = slot", "caller' = (IF shutdown THEN \"Closed\" ELSE slot)", "Safety")
-    mutant("exec-cleanup", "SshChannelReply", services + "PROPERTY Progress",
+    yield partial(mutant, "exec-cleanup", "SshChannelReply", services + "PROPERTY Progress",
            "Resume ==\n", "Resume ==\n    /\\ ~saturated\n", "Progress")
-    mutant("exec-unsettled", "SshChannelReply", services,
+    yield partial(mutant, "exec-unsettled", "SshChannelReply", services,
            'THEN "Closed" ELSE slot', 'THEN "Pending" ELSE slot', "Safety")
 
-    check("agent", "SshAgentWorker", services + "PROPERTY Progress")
-    for goal in ("NoAnswer", "NoFailure", "NoCancel"):
-        check(goal, "SshAgentWorker", services + "INVARIANT " + goal, expected=goal, dump=True)
-    mutant("agent-after-close", "SshAgentWorker", services,
-           'THEN stage ELSE "Cancelled"', 'THEN stage ELSE stage', "Safety")
-    mutant("agent-ignore-failure", "SshAgentWorker", services, "IF providerFailed", "IF FALSE", "Safety")
-    mutant("agent-write-failure", "SshAgentWorker", services, "closed' = failure", "closed' = FALSE", "Safety")
+    yield partial(check, "buffered-reply", "SshBufferedReplies", services + "PROPERTY Progress")
+    for goal in ("NoPremature", "NoDuplicate", "NoStale", "NoDelayed"):
+        yield partial(check, "Buffer" + goal, "SshBufferedReplies", services + "INVARIANT " + goal, expected=goal, dump=True)
+    for name, before, after in (
+        ("premature", r"selected /\ owner \notin Claimed", r"owner \notin Claimed"),
+        ("duplicate", r"owner \notin Claimed", "TRUE"),
+        ("stale", "Head(held).id = owner", "TRUE"),
+        ("discard", "accept == selected", "accept == FALSE"),
+        ("cancel-drop", "UNCHANGED <<owner,selected,gated,held,result,audit>>",
+         r"held' = <<>> /\ UNCHANGED <<owner,selected,gated,result,audit>>"),
+        ("wrong-bit", "IF Head(held).success", "IF ~Head(held).success"),
+    ):
+        yield partial(mutant, "buffer-" + name, "SshBufferedReplies", services, before, after, "Safety")
+    yield partial(mutant, "buffer-cancel", "SshBufferedReplies", services + "PROPERTY Progress",
+           "Drain ==\n", "Drain ==\n    /\\ ~cancelled\n", "Progress")
 
-    check("service-cycle", "SshSustained",
+    yield partial(check, "agent", "SshAgentWorker", services + "PROPERTY Progress")
+    for goal in ("NoAnswer", "NoFailure", "NoCancel"):
+        yield partial(check, goal, "SshAgentWorker", services + "INVARIANT " + goal, expected=goal, dump=True)
+    yield partial(mutant, "agent-after-close", "SshAgentWorker", services,
+           'THEN stage ELSE "Cancelled"', 'THEN stage ELSE stage', "Safety")
+    yield partial(mutant, "agent-ignore-failure", "SshAgentWorker", services, "IF providerFailed", "IF FALSE", "Safety")
+    yield partial(mutant, "agent-write-failure", "SshAgentWorker", services, "closed' = failure", "closed' = FALSE", "Safety")
+
+    yield partial(check, "service-cycle", "SshSustained",
           'SPECIFICATION Spec\nCONSTANT Fault = "None"\nINVARIANTS Safety NoService',
           expected="NoService", dump=True)
 
+    epochs = "SPECIFICATION Spec\nINVARIANT Safety\nCHECK_DEADLOCK FALSE\n"
+    yield partial(check, "epochs", "KeyEpochs", epochs + "PROPERTY Progress")
+    for goal in ("NoOverlap", "NoTransfer", "NoDiscard"):
+        yield partial(check, "Epoch" + goal, "KeyEpochs", epochs + "INVARIANT " + goal, expected=goal, dump=True)
+    for name, before, after in (
+        ("overwrite-stage", "k.staged = tx.epoch", "TRUE"),
+        ("early-switch", "k.returned > tx.epoch", "k.sent > tx.epoch"),
+        ("lose-gate", "!.gates = @ - 1", "!.gates = 0"),
+        ("send-reset", "IF strict THEN 0 ELSE tx.pos", "tx.pos"),
+        ("receive-reset", "IF strict THEN 0 ELSE rx.pos + 1", "rx.pos + 1"),
+        ("early-dispatch", "rx.epoch = packet.target", "TRUE"),
+        ("lost-discard", "tx' = [tx EXCEPT !.pending = FALSE]", "tx' = tx"),
+    ):
+        yield partial(mutant, "epoch-" + name, "KeyEpochs", epochs, before, after, "Safety")
+    yield partial(mutant, "epoch-stall", "KeyEpochs", epochs + "PROPERTY Progress",
+           "k.returned < k.sent", "FALSE", "Progress")
+
+    ids = "INIT Init\nNEXT Next\nINVARIANT Safety\nCHECK_DEADLOCK FALSE\n"
+    yield partial(check, "identifiers", "SftpIdentifiers", ids)
+    for goal in ("NoFull", "NoLate"):
+        yield partial(check, "Id" + goal, "SftpIdentifiers", ids + "INVARIANT " + goal, expected=goal, dump=True)
+    yield partial(mutant, "recycle", "SftpIdentifiers", ids, "Len(issued) < Limit", "Len(issued) <= Limit", "Safety")
+    yield partial(mutant, "alias", "SftpIdentifiers", ids, "dst == slots[issued[origin]]",
+           "dst == slots[(issued[origin]+1) % Limit]", "Safety")
+
     settlement = "SPECIFICATION Spec\nINVARIANT Correlation\nCHECK_DEADLOCK FALSE\n"
-    check("sftp", "SftpSettlement", settlement + "PROPERTY Progress")
+    yield partial(check, "sftp", "SftpSettlement", settlement + "PROPERTY Progress")
     for goal in ("NoOverlap", "NoBuffered", "NoBlocked"):
-        check(goal, "SftpSettlement", settlement + "INVARIANT " + goal, expected=goal, dump=True)
-    mutant("sftp-waiter", "SftpSettlement", settlement, "waiting' = {}", "waiting' = waiting", "Correlation")
-    mutant("sftp-early", "SftpSettlement", settlement, r"i \in written /\ inbox[i]", "inbox[i]", "Correlation")
-    mutant("sftp-late", "SftpSettlement", settlement, r"IF i \in Pending THEN [inbox",
+        yield partial(check, goal, "SftpSettlement", settlement + "INVARIANT " + goal, expected=goal, dump=True)
+    yield partial(mutant, "sftp-waiter", "SftpSettlement", settlement, "waiting' = {}", "waiting' = waiting", "Correlation")
+    yield partial(mutant, "sftp-early", "SftpSettlement", settlement, r"i \in written /\ inbox[i]", "inbox[i]", "Correlation")
+    yield partial(mutant, "sftp-late", "SftpSettlement", settlement, r"IF i \in Pending THEN [inbox",
            "IF TRUE THEN [inbox", "Correlation")
-    mutant("sftp-stall", "SftpSettlement", settlement + "PROPERTY Progress",
+    yield partial(mutant, "sftp-stall", "SftpSettlement", settlement + "PROPERTY Progress",
            "Deliver(i) == i", "Deliver(i) == FALSE /\\ i", "Progress")
 
 
@@ -624,8 +672,8 @@ INVARIANTS Consistent Outcomes
         check("pipeline", "SshPipeline", pipeline + "PROPERTY Drain")
         for goal in ("NoBufferedCancel", "NoWriteFailure"):
             check(goal, "SshPipeline", pipeline + "INVARIANT " + goal, expected=goal, dump=True)
-        mutant("early-reply", "SshPipeline", pipeline, r"i \in sent \cap Global",
-               r"i \in W!Members(issued)", "Consistent")
+        mutant("early-reply", "SshPipeline", pipeline, "ClaimThrough(i,Len(selected))",
+               "ClaimThrough(i,Len(registered))", "Consistent")
         mutant("leaked-permit", "SshPipeline", pipeline, r"permits + Cardinality(failed' \cap Global)",
                "permits", "Outcomes")
         mutant("lost-outcome", "SshPipeline", pipeline, "rejected' = waiting",
@@ -730,8 +778,36 @@ def system_replay():
                     *paths], check=True, timeout=60)
 
 
+TRACE_SCENARIOS = ("batch", "lifecycle", "cancel", "buffered", "shutdown", "exhausted")
+
+
+def replay_recording(scenario):
+    events = (ROOT / "recordings" / (scenario + ".trace")).read_text().splitlines()
+    replay(scenario, events)
+    if scenario == "lifecycle":
+        lifecycle_controls(events)
+    if scenario == "cancel":
+        i = next(i for i, row in enumerate(events) if row.startswith("Reply "))
+        altered = events.copy()
+        altered[i] = f"Reply {events[i].split()[1]} 1"
+        replay(scenario, altered, "-wrong-reply", "ValidEvent")
+    if scenario == "shutdown":
+        i = next(i for i, row in enumerate(events) if row.startswith("Failed "))
+        replay(scenario, events[:i] + events[i + 1:], "-lost-failure", "Complete")
+    if scenario == "batch":
+        replay(scenario, swapped(events, "Write"), "-reversed", "ValidEvent")
+        replay(scenario, events[:-1], "-truncated", "Complete")
+        replay(scenario, events[1:], "-missing", "ValidEvent")
+        replay(scenario, events[:1] + ["Unknown 0 0"] + events[1:], "-unknown", "ValidEvent")
+        altered = events.copy()
+        i = next(i for i, line in enumerate(events) if line.startswith("Written "))
+        j = next(i for i, line in enumerate(events) if line.startswith("Receipt "))
+        altered[i], altered[j] = altered[j], altered[i]
+        replay(scenario, altered, "-reordered", "ValidEvent")
+
+
 if profile == "Counterexamples":
-    scenarios = ("unsolicited", "duplicate", "cancelled", "late", "closed", "double-close")
+    scenarios = ("unsolicited", "duplicate", "cancelled", "late", "closed", "double-close", "premature", "double-claim")
     with ThreadPoolExecutor(max_workers=2) as pool:
         paths = list(pool.map(counterexample, scenarios))
     subprocess.run([java, "-cp", classpath[0], "org.connectbot.sshlib.client.GlobalRequestReplay",
@@ -741,7 +817,11 @@ elif profile == "Correspondence":
     import correspondence
     results.update(correspondence.run(check, ROOT / profile, java, *classpath))
 elif profile == "Contracts":
-    contracts()
+    # Each case has independent model files and its own TLC working directory.
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        jobs = [workers.submit(case) for case in contract_cases()]
+        for job in jobs:
+            job.result()
 elif profile == "System":
     system_replay()
     system_models()
@@ -758,42 +838,25 @@ elif profile == "Comparisons":
 elif profile == "Reference":
     reference(1)
 elif profile == "Extended":
-    flow_models(extended=True)
-    comparisons(extended=True)
-    progress(3)
-    reference(2)
+    # Share four TLC slots across the independent searches and recordings.
+    # Start the largest state spaces first. All cases have isolated work dirs.
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        jobs = [workers.submit(reference, 2), workers.submit(flow_models, True)]
+        jobs.extend(comparisons(extended_pool=workers))
+        jobs.extend(workers.submit(case) for case in progress_cases(3))
+        jobs.extend(workers.submit(replay_recording, name) for name in (*TRACE_SCENARIOS, "overlap"))
+        for job in jobs:
+            job.result()
+elif profile == "Traces":
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        list(workers.map(replay_recording, TRACE_SCENARIOS))
 elif profile == "Mutations":
     mutations()
 elif profile == "Progress":
-    progress(2)
-
-if profile in ("Traces", "Extended"):
-    scenarios = ("batch", "lifecycle", "cancel", "buffered", "shutdown", "exhausted")
-    if profile == "Extended":
-        scenarios += ("overlap",)
-    for scenario in scenarios:
-        events = (ROOT / "recordings" / (scenario + ".trace")).read_text().splitlines()
-        replay(scenario, events)
-        if scenario == "lifecycle":
-            lifecycle_controls(events)
-        if scenario == "cancel":
-            i = next(i for i, row in enumerate(events) if row.startswith("Reply "))
-            altered = events.copy()
-            altered[i] = f"Reply {events[i].split()[1]} 1"
-            replay(scenario, altered, "-wrong-reply", "ValidEvent")
-        if scenario == "shutdown":
-            i = next(i for i, row in enumerate(events) if row.startswith("Failed "))
-            replay(scenario, events[:i] + events[i + 1:], "-lost-failure", "Complete")
-        if scenario == "batch":
-            replay(scenario, swapped(events, "Write"), "-reversed", "ValidEvent")
-            replay(scenario, events[:-1], "-truncated", "Complete")
-            replay(scenario, events[1:], "-missing", "ValidEvent")
-            replay(scenario, events[:1] + ["Unknown 0 0"] + events[1:], "-unknown", "ValidEvent")
-            altered = events.copy()
-            i = next(i for i, line in enumerate(events) if line.startswith("Written "))
-            j = next(i for i, line in enumerate(events) if line.startswith("Receipt "))
-            altered[i], altered[j] = altered[j], altered[i]
-            replay(scenario, altered, "-reordered", "ValidEvent")
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        jobs = [workers.submit(case) for case in progress_cases(2)]
+        for job in jobs:
+            job.result()
 
 if not results:
     raise ValueError(f"No checks in {profile}")

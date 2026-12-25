@@ -79,7 +79,7 @@ internal object Correspondence {
             "Transport" to ssh,
             "Channel" to SshChannelEventId.entries.map { it.tlaName },
             "Sftp" to SftpEventId.entries.map { it.tlaName },
-            "Global" to events(GlobalRequestStateMachine::class.java).map { if (it == "Register") "Submit" else it },
+            "Global" to events(GlobalRequestStateMachine::class.java).map { if (it == "Register") "Submit" else it } + listOf("Select", "Receive"),
             "HostUpdate" to events(HostKeyUpdateStateMachine::class.java).map { if (it == "Advertisement") "Advertise" else it },
         )
         for ((family, inputs) in commands) {
@@ -125,6 +125,7 @@ internal object Correspondence {
                         "ChannelTasks" -> history.channelTasks(ops)
                         "SftpTasks" -> history.sftpTasks(ops)
                         "Exec" -> history.exec(ops)
+                        "BufferedReplies" -> history.bufferedReplies(ops)
                         "Opening" -> history.opening(ops)
                         "Sessions" -> history.sessions(ops)
                         "Owner" -> history.owner(ops)
@@ -141,6 +142,7 @@ internal object Correspondence {
                         "Length" -> history.length(ops)
                         "Protection" -> history.protection(ops)
                         "Handshake" -> history.handshake(ops)
+                        "Epochs" -> history.epochs(ops)
                         "Subsystem" -> history.subsystem(ops)
                         "Capacity" -> history.capacity(ops)
                         "GlobalTasks" -> history.globalTasks(ops)

@@ -6,3 +6,12 @@ e8f81fb635bc8308cdce4282dd6a42651f4af6cfdaeed4f81c643dbb2fbde63a	FWD-01 Require 
 f082ebb753225de9bbe06fed57df9c5813da4ac9655e33bef879420641cf96d5	SFTP-02 Check request rejection at the real dispatcher before initialization and after disconnect.
 90414af24fc9018f65044c7592e8578b0225ff3ff5a5d65593c662a75cc5b36e	SFTP-05 Require a wrong-kind response to leave a sibling of the requested kind untouched.
 a0a95f9e50ef7e2c860b5da73ff32d62f706f49dd3c1ffa2e750328c7db0a2f5	CHAN-06 Add witnesses for queued writes, delayed receipts, caller cancellation, start retries, local close and stale submissions after channel number reuse.
+d734f0ead4430113dfeb1229db6af810e9362c216aed1c715efa423e36607127	FLOW-03 Require direct full-width credit and signed overflow rejection tests in addition to the channel adapters.
+5cff4d31bbe828e58ab813cb2119146f1d4c63334d3908f77842ca8a362f3faa	swapped-global Failing the wrong request now requires writer selection and a reply claim before dispatch, moving detection from step 3 to 5.
+921c2091a46da314ae7e07da27e6c07511650ced9988b5781efe1776298ec76d	wrap-collision Cancel the original read before forcing a recycled ID, detecting reuse at the fourth action even after retirement.
+78363b5814e44bedbd0adaf87ede806fada3974e52427162dc3a3369ca3553d9	Dispatcher Expand 270 schedules to 1254 including three live requests, out-of-order packet and receipt permutations and failures.
+acb52092435224528ed18005980ff61216462e5e6f413353c5f6474026871768	Global Distinguish registered, writer-selected and claimed prefixes. Include invalid selections and duplicate claims across 208 edges.
+58a281116461a62caaef5309771b0510ccf77001a09fffe4a633cde28d5aa2db	Wrap Exercise the last three IDs, cancellation and a refused retry without perturbing siblings across 54 histories.
+d5e819362b78f40a43e5c484cfbb33a39f6b344562ee8f9f2b91c1805e3c8526	swapped-global Detect settlement of an unselected sibling after the head has been selected and claimed.
+1860c4a4efa511b5384c71c7d9a0860a2a0e43e0f1761d81b814a0a41252dd39	lost-global-close A leaked unselected slot is observed as Registered on disconnect.
+96865e7b804f64bc1338b349867d6052c45488e438a59069124703280593818d	wrap-collision Include cancellation, attempted ID recycling and exhaustion retry in the expected divergence.

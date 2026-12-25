@@ -119,21 +119,30 @@ SftpArc(x,c,i) ==
         op == IF c \in Sends \cup Receives THEN c \o "@" \o ToString(i) ELSE c
     IN <<op,[phase |-> phase,queue |-> pending],ok,<<phase>> \o pending,IF callback THEN <<"action">> ELSE <<>>>>
 
-\* Two single-use callers. Success carries a payload and failure carries
-\* null. Teardown completes all outstanding promises with its exact cause.
+\* Each slot records its own phase. The library instead stores two prefix
+\* lengths. A confirmed reply can arrive before a write receipt. Neither a
+\* second packet nor the eventual dispatch may reserve the same slot twice.
 GlobalArc(x,c) ==
     LET q == x.slots
-        pending == {i \in DOMAIN q : q[i] = "Pending"}
-        first == IF 1 \in pending THEN 1 ELSE 2
-        ok == ~x.closed /\ (c \in {"Submit","Disconnect"} \/ pending # {})
+        pending == {i \in DOMAIN q : q[i] \in {"Registered","Selected","Received"}}
+        targets == {i \in pending : q[i] = CASE c = "Receive" -> "Selected"
+                                             [] c \in {"Success","Failure"} -> "Received"
+                                             [] OTHER -> "Registered"}
+        first == IF 1 \in targets THEN 1 ELSE 2
+        select == c \in {"Select@1","Select@2"}
+        ok == ~x.closed /\ (c \in {"Submit","Disconnect"} \/
+                             (targets # {} /\ (~select \/ c = "Select@" \o ToString(first))))
         after == CASE ~ok -> q
-                   [] c = "Submit" -> Append(q,"Pending")
+                   [] c = "Submit" -> Append(q,"Registered")
                    [] c = "Disconnect" -> [i \in DOMAIN q |-> IF i \in pending THEN "Closed" ELSE q[i]]
+                   [] select -> [q EXCEPT ![first] = "Selected"]
+                   [] c = "Receive" -> [q EXCEPT ![first] = "Received"]
                    [] OTHER -> [q EXCEPT ![first] = c]
         effects == IF ~ok THEN <<>> ELSE
             CASE c = "Submit" -> <<"registered">>
               [] c = "Disconnect" -> SelectSeq(<<"closed1","closed2">>,
                        LAMBDA event : IF event = "closed1" THEN 1 \in pending ELSE 2 \in pending)
+              [] select \/ c = "Receive" -> <<>>
               [] OTHER -> <<c \o ToString(first)>>
         closed == x.closed \/ c = "Disconnect"
     IN <<c,[slots |-> after,closed |-> closed],ok,<<IF closed THEN "Closed" ELSE "Active">> \o after,effects>>
@@ -154,7 +163,7 @@ Menu(f,x) ==
                                      \ {"AllocateLocalOpen","AcceptRemoteOpen"}}
       [] f = "Sftp" -> {SftpArc(x,c,i) : c \in Sends \cup Receives, i \in 1..2}
                          \cup {SftpArc(x,c,1) : c \in {"Disconnect","SendInit","ReceiveVersion"}}
-      [] f = "Global" -> {GlobalArc(x,c) : c \in {"Success","Failure","Disconnect"}
+      [] f = "Global" -> {GlobalArc(x,c) : c \in {"Select@1","Select@2","Receive","Success","Failure","Disconnect"}
                                                \cup (IF Len(x.slots) < 2 THEN {"Submit"} ELSE {})}
 Init == family \in {"Transport","Channel","Sftp","Global","HostUpdate"} /\ node = Initial(family)
 Next == UNCHANGED family /\ \E arc \in Menu(family,node) : node' = arc[2]
