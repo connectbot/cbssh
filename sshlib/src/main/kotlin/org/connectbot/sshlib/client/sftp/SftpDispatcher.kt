@@ -35,7 +35,6 @@ import org.slf4j.LoggerFactory
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Dispatches SFTP requests and routes responses back to waiting coroutines.
@@ -49,16 +48,30 @@ internal class SftpDispatcher(
 ) {
     private class Pending : SftpRequest() {
         val response = CompletableDeferred<SftpRawPacket>()
+
+        // A positive serial identifies an admission. Its low 32 bits are the
+        // wire ID. Serial 2^32 is valid and transmits ID zero.
+        var serial = 0L
+        val id: Int get() = serial.toInt()
     }
 
     private class UnexpectedResponse(val type: Int) : Exception()
 
-    private val nextRequestId = AtomicInteger(1)
+    // Guarded by writeMutex. The wire has no generation number, so even a
+    // retired ID cannot be reused safely in the same SFTP session.
+    private var allocatedRequests = 0L
     private val pending = ConcurrentHashMap<Int, Pending>()
     private val writeMutex = Mutex()
     private var readJob: Job? = null
 
     suspend fun request(type: Int, payload: ByteArray, timeoutMs: Long = Timeouts.DEFAULT_SFTP_REQUEST_TIMEOUT_MS): SftpResult<SftpRawPacket> = request(type, listOf(payload), timeoutMs)
+
+    private fun exhausted(): Boolean = allocatedRequests >= 0x1_0000_0000L
+
+    private fun allocate(): Long {
+        allocatedRequests++
+        return allocatedRequests
+    }
 
     /** Register the ID inside the accepted transition, before a write can suspend. */
     private suspend fun admit(type: Int, slot: Pending, register: () -> Unit): Boolean = when (type) {
@@ -90,19 +103,18 @@ internal class SftpDispatcher(
         payload: List<ByteArray>,
         timeoutMs: Long = Timeouts.DEFAULT_SFTP_REQUEST_TIMEOUT_MS,
     ): SftpResult<SftpRawPacket> {
-        var requestId = 0
         val slot = Pending()
         try {
             // Release the lifecycle lock before queueing. Serialize the frames
             // but let other requests proceed while waiting for this receipt.
             val receipt = writeMutex.withLock {
+                if (exhausted()) return SftpResult.ProtocolError("SFTP request IDs exhausted for this session")
                 val accepted = admit(type, slot) {
-                    do {
-                        requestId = nextRequestId.getAndIncrement()
-                    } while (pending.putIfAbsent(requestId, slot) != null)
+                    slot.serial = allocate()
+                    check(pending.putIfAbsent(slot.id, slot) == null)
                 }
                 if (!accepted) return SftpResult.ProtocolError("SFTP request not admitted")
-                packetIO.queueRequest(type, requestId, payload)
+                packetIO.queueRequest(type, slot.id, payload)
             }
             when (val result = receipt.await()) {
                 is SftpResult.IoError -> return result
@@ -113,8 +125,7 @@ internal class SftpDispatcher(
             return awaitResponse(slot, type, timeoutMs)
         } finally {
             // Failure, timeout and prompt cancellation retire the same slot.
-            // A wrapped ID may already have been assigned to a different caller.
-            pending.remove(requestId, slot)
+            if (slot.serial > 0) pending.remove(slot.id, slot)
         }
     }
 

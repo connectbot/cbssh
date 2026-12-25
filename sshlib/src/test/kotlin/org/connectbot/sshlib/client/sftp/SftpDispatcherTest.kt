@@ -20,6 +20,7 @@ package org.connectbot.sshlib.client.sftp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -45,6 +46,73 @@ internal suspend fun readyDispatcher(transport: SftpPacketTransport): SftpDispat
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SftpDispatcherTest {
+    private fun jumpTo(dispatcher: SftpDispatcher, allocated: Long) {
+        val counter = dispatcher.javaClass.getDeclaredField("allocatedRequests").apply { isAccessible = true }
+        counter.setLong(dispatcher, allocated)
+    }
+
+    @Test
+    fun `the last two IDs are unique and exhaustion leaves all three siblings live`() = runTest {
+        val io = FakePacketTransport()
+        val dispatcher = readyDispatcher(io)
+        dispatcher.startReadLoop(backgroundScope)
+        val original = async { dispatcher.request(SSH_FXP_READ, byteArrayOf()) }
+        runCurrent()
+        jumpTo(dispatcher, 0xffff_fffeL)
+        // Rejected operations do not spend an ID.
+        assertIs<SftpResult.ProtocolError>(dispatcher.request(-1, byteArrayOf()))
+        val high = async { dispatcher.request(SSH_FXP_READ, byteArrayOf()) }
+        val zero = async { dispatcher.request(SSH_FXP_READ, byteArrayOf()) }
+        runCurrent()
+        repeat(2) {
+            val failure = assertIs<SftpResult.ProtocolError>(dispatcher.request(SSH_FXP_READ, byteArrayOf()))
+            assertEquals("SFTP request IDs exhausted for this session", failure.message)
+        }
+        assertEquals(listOf(1, -1, 0), io.writes.map { ByteBuffer.wrap(it.payload).int })
+        for ((id, job) in listOf(0 to zero, 1 to original, -1 to high)) {
+            val data = byteArrayOf(id.toByte())
+            io.enqueue(SftpResult.Success(packet(SSH_FXP_DATA, id, data)))
+            assertContentEquals(data, assertIs<SftpResult.Success<SftpRawPacket>>(job.await()).value.payload)
+        }
+        assertIs<SftpResult.ProtocolError>(dispatcher.request(SSH_FXP_READ, byteArrayOf()))
+        assertEquals(3, io.writes.size)
+        dispatcher.stop()
+    }
+
+    @Test
+    fun `late packets cannot recycle cancelled or timed out IDs at exhaustion`() = runTest {
+        val io = FakePacketTransport()
+        val dispatcher = readyDispatcher(io)
+        dispatcher.startReadLoop(backgroundScope)
+        val cancelled = async { dispatcher.request(SSH_FXP_READ, byteArrayOf()) }
+        runCurrent()
+        cancelled.cancelAndJoin()
+        jumpTo(dispatcher, 0xffff_fffeL)
+        assertIs<SftpResult.IoError>(dispatcher.request(SSH_FXP_READ, byteArrayOf(), timeoutMs = 1))
+        val zero = async { dispatcher.request(SSH_FXP_READ, byteArrayOf()) }
+        runCurrent()
+        for (id in listOf(1, -1, 1)) {
+            io.enqueue(SftpResult.Success(packet(SSH_FXP_DATA, id, byteArrayOf(2))))
+        }
+        runCurrent()
+        assertTrue(zero.isActive)
+        assertIs<SftpResult.ProtocolError>(dispatcher.request(SSH_FXP_READ, byteArrayOf()))
+        io.enqueue(SftpResult.Success(packet(SSH_FXP_DATA, 0, byteArrayOf(3))))
+        assertContentEquals(byteArrayOf(3), assertIs<SftpResult.Success<SftpRawPacket>>(zero.await()).value.payload)
+        assertEquals(3, io.writes.size)
+        dispatcher.stop()
+    }
+
+    @Test
+    fun `signed request ID boundary preserves all wire bits`() = runTest {
+        val io = FakePacketTransport()
+        val dispatcher = readyDispatcher(io)
+        jumpTo(dispatcher, Int.MAX_VALUE - 1L)
+        io.writeResult = SftpResult.ProtocolError("deliberate failed write")
+        repeat(3) { assertIs<SftpResult.ProtocolError>(dispatcher.request(SSH_FXP_STAT, byteArrayOf())) }
+        assertEquals(listOf(Int.MAX_VALUE, Int.MIN_VALUE, Int.MIN_VALUE + 1), io.writes.map { ByteBuffer.wrap(it.payload).int })
+    }
+
     @Test
     fun `a response cannot consume a sibling slot of the matching kind`() = runTest {
         val io = FakePacketTransport()
