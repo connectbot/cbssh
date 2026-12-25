@@ -55,13 +55,25 @@ No-reply requests and inbound server requests do not allocate slots.
 
 ### Session channel requests
 
-An exec, shell or other session request with `want_reply` owns one slot
-keyed by the local channel number. The protocol owner removes that slot
-before completing the reply. Channel close and connection teardown fail
-any unanswered request. Cancelling the caller leaves the slot in place
-for the outstanding reply. Await the result directly. Submitting another
-cleanup command can block on local permits or lose a settled result when
-the last channel closes. See [CHAN-06](../../sshlib/src/test/resources/tla/PROOF_STRATEGY.md#channel-reply-ownership-and-exec).
+Each established session owns a `ChannelRequests` instance. Look up outgoing
+requests by remote recipient and incoming replies by local recipient.
+Pass the original session object to request admission. The owner checks
+that the entry for that peer number still belongs to this exact session
+and is open. The writer captures its request state when queueing a
+reply-bearing packet. Reusing the wire numbers creates a new instance.
+
+The protocol owner reserves one reply slot. The writer makes it eligible
+for a response immediately before writing the packet. Both transitions
+run on the same serial dispatcher. A no-reply send leaves the slot alone.
+A second reply-bearing request returns false while the slot is occupied.
+Success for exec, shell or subsystem permanently consumes that session’s
+program start, including when the requesting coroutine was cancelled.
+
+Retire the slot before completing the deferred. Local close prevents new
+sends. Peer close or disconnect fails any remaining slot. Cancellation of
+the caller leaves the slot in place. Await the result directly. Submitting
+another cleanup command can block on local permits or lose a settled result
+when the last channel closes.
 
 ## Kaitai Struct Usage
 

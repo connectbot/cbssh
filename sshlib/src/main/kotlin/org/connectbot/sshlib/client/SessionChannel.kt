@@ -54,7 +54,7 @@ class SessionChannel internal constructor(
     private val connection: SshConnection,
     private val connectionScope: CoroutineScope,
     override val localChannelNumber: Int,
-    private var _remoteChannelNumber: Int,
+    private val _remoteChannelNumber: Int,
     private val maxPacketSize: Int,
     remoteWindowSizeInitial: Long = 0,
     private val initialWindowSize: Int = 64 * 1024,
@@ -156,17 +156,8 @@ class SessionChannel internal constructor(
     override val stdout: ReceiveChannel<ByteArray> get() = arrayStdout
     override val stderr: ReceiveChannel<ByteArray> get() = _stderr
 
-    private val _exitInfo = CompletableDeferred<SessionExit?>()
-    override val exitInfo: Deferred<SessionExit?> get() = _exitInfo
-
-    /**
-     * Called from the connection's packet loop when the server reports how
-     * the remote process terminated (RFC 4254 section 6.10). First report
-     * wins; the RFC allows at most one of exit-status/exit-signal.
-     */
-    internal fun receiveExitInfo(info: SessionExit) {
-        _exitInfo.complete(info)
-    }
+    internal val exitResult = CompletableDeferred<SessionExit?>()
+    override val exitInfo: Deferred<SessionExit?> get() = exitResult
 
     private var ptyGranted = false
     private var obfuscator: KeystrokeObfuscator? = null
@@ -346,7 +337,7 @@ class SessionChannel internal constructor(
         windowAvailable.close()
         // Channel is gone; if the server never reported an exit, resolve
         // waiters with "unknown" rather than leaving them suspended.
-        _exitInfo.complete(null)
+        exitResult.complete(null)
     }
 
     internal suspend fun onDisconnected() {
@@ -490,6 +481,7 @@ class SessionChannel internal constructor(
     }
 
     private suspend fun performSendRequest(action: suspend () -> CompletableDeferred<Boolean>?): Boolean {
+        if (closeRequested) return false
         var pendingReply: CompletableDeferred<Boolean>? = null
         if (!lifecycle.sendRequest { pendingReply = action() }) return false
         // The protocol owner retires the slot before completing it. A second
@@ -498,7 +490,7 @@ class SessionChannel internal constructor(
     }
 
     internal suspend fun requestAgentForwarding(): Boolean = performSendRequest {
-        connection.beginChannelRequest(_remoteChannelNumber, "auth-agent-req@openssh.com", wantReply = false) { msg ->
+        connection.beginChannelRequest(this, "auth-agent-req@openssh.com", wantReply = false) { msg ->
             msg.setRequestSpecificFields(ChannelRequestAuthAgentReqOpenssh().apply { _check() })
         }
     }
@@ -511,7 +503,7 @@ class SessionChannel internal constructor(
     ): Boolean = performSendRequest {
         logger.debug("Resizing terminal: ${widthChars}x$heightRows")
         connection.beginChannelRequest(
-            _remoteChannelNumber,
+            this,
             "window-change",
             wantReply = false,
         ) { msg ->
@@ -536,7 +528,7 @@ class SessionChannel internal constructor(
         val granted = performSendRequest {
             logger.debug("Requesting PTY: $terminalType ${widthChars}x$heightRows")
             val pendingReply = connection.beginChannelRequest(
-                _remoteChannelNumber,
+                this,
                 "pty-req",
                 wantReply = true,
             ) { msg ->
@@ -573,7 +565,7 @@ class SessionChannel internal constructor(
     internal suspend fun sendEnv(name: String, value: String, wantReply: Boolean): Boolean {
         if ('\u0000' in name || '\u0000' in value) return false
         return performSendRequest {
-            connection.beginChannelRequest(_remoteChannelNumber, "env", wantReply) { msg ->
+            connection.beginChannelRequest(this, "env", wantReply) { msg ->
                 val env = ChannelRequestEnv().apply {
                     setVariableName(createByteString(name.toByteArray(Charsets.UTF_8)))
                     setVariableValue(createByteString(value.toByteArray(Charsets.UTF_8)))
@@ -587,7 +579,7 @@ class SessionChannel internal constructor(
     override suspend fun requestShell(): Boolean = performSendRequest {
         logger.debug("Requesting shell on channel $localChannelNumber")
         connection.beginChannelRequest(
-            _remoteChannelNumber,
+            this,
             "shell",
             wantReply = true,
         ) { msg ->
@@ -600,7 +592,7 @@ class SessionChannel internal constructor(
     override suspend fun requestExec(command: String): Boolean = performSendRequest {
         logger.debug("Requesting exec on channel $localChannelNumber: $command")
         connection.beginChannelRequest(
-            _remoteChannelNumber,
+            this,
             "exec",
             wantReply = true,
         ) { msg ->
@@ -618,7 +610,7 @@ class SessionChannel internal constructor(
     override suspend fun requestSubsystem(name: String): Boolean = performSendRequest {
         logger.debug("Requesting subsystem on channel $localChannelNumber: $name")
         connection.beginChannelRequest(
-            _remoteChannelNumber,
+            this,
             "subsystem",
             wantReply = true,
         ) { msg ->
@@ -644,7 +636,7 @@ class SessionChannel internal constructor(
                     abortInboundDelivery()
                     connection.protocolTrace?.record("LocalClose", localChannelNumber)
                     windowAvailable.close()
-                    _exitInfo.complete(null)
+                    exitResult.complete(null)
                     try {
                         connection.sendChannelClose(_remoteChannelNumber)
                     } catch (e: Exception) {
@@ -661,11 +653,11 @@ class SessionChannel internal constructor(
             // releasing any unread delivery job retained for graceful draining.
             abortInboundDelivery()
             windowAvailable.close()
-            _exitInfo.complete(null)
+            exitResult.complete(null)
         }.invokeOnCompletion {
             abortInboundDelivery()
             windowAvailable.close()
-            _exitInfo.complete(null)
+            exitResult.complete(null)
         }
     }
 }

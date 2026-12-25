@@ -241,15 +241,15 @@ def mutants(expected):
            'sendChannelRequestReply(if (@fault) recipientChannel else entry.remoteChannelNumber, handled)')
 
     change("client/SshConnection.kt", "exec-ignore-close",
-           'pendingChannelRequests.remove(recipientChannel)?.completeExceptionally(',
-           'if (!@fault) pendingChannelRequests.remove(recipientChannel)?.completeExceptionally(')
+           'entry.requests.abort(TransportException("Channel closed before request reply"))',
+           'if (!@fault) entry.requests.abort(TransportException("Channel closed before request reply"))')
     source = "client/SessionChannel.kt"
     change(source, "exec-cleanup",
            'return pendingReply?.await() ?: true',
            'return (pendingReply?.await() ?: true).also { if (@fault) connection.protocolExecutor.run {} }')
-    change(source, "lost-exit",
-           '_exitInfo.complete(info)',
-           'if (!@fault) _exitInfo.complete(info)')
+    change("client/ChannelRequests.kt", "lost-exit",
+           'if (handled) exit.complete(report)',
+           'if (handled && !@fault) exit.complete(report)')
     change(source, "lost-eof",
            'connection.sendChannelEof(_remoteChannelNumber)',
            'if (!@fault) connection.sendChannelEof(_remoteChannelNumber)')

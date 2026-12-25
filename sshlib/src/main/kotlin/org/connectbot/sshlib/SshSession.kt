@@ -47,6 +47,12 @@ sealed interface SessionExit {
  *
  * Session channels are used for interactive shells, command execution,
  * and subsystem invocation (like SFTP).
+ *
+ * One request per session can await a peer reply. While it is outstanding,
+ * another request that needs a reply returns false locally. Cancelling a
+ * caller cannot retract an admitted request or release its reply slot.
+ * Only one shell, command or subsystem can start. A peer refusal allows
+ * a retry, and a peer success counts even if the caller stopped waiting.
  */
 interface SshSession : AutoCloseable {
     val localChannelNumber: Int

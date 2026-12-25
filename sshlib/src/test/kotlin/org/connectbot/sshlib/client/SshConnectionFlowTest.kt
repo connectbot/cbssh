@@ -122,6 +122,35 @@ class SshConnectionFlowTest {
     }
 
     @Test
+    fun `a delayed submission cannot target a replacement session with the same peer number`() = runTest {
+        connectedFixture { connection, server, dispatcher ->
+            connection.autoDisconnectOnLastChannelClose = false
+            authenticate(connection, server, dispatcher)
+            val original = openSession(connection, server, dispatcher)
+            server.sendChannelClose(original.localChannelNumber)
+            runCurrent()
+            assertFalse(original.isOpen)
+            val replacement = openSession(connection, server, dispatcher, original.remoteChannelNumber)
+
+            // Exercise the owner boundary directly, after the old lifecycle has closed.
+            val stale = assertNotNull(
+                connection.beginChannelRequest(original, "shell", wantReply = true) {
+                    it.setRequestSpecificFields(ChannelRequestShell().apply { _check() })
+                },
+            )
+            assertTrue(stale.isCompleted, "A retired session must not reserve its replacement's reply")
+            assertFalse(stale.await())
+
+            val fresh = backgroundScope.async { replacement.requestExec("true") }
+            val packet = withTimeout(5_000) { server.awaitChannelRequest() }
+            assertEquals("exec", packet.requestType().value())
+            assertEquals(replacement.remoteChannelNumber.toLong(), packet.recipientChannel())
+            server.sendChannelSuccess(replacement.localChannelNumber)
+            assertTrue(withTimeout(5_000) { fresh.await() })
+        }
+    }
+
+    @Test
     fun `throwing transport close terminates an established connection and its pending request`() = runTest {
         var closeCalls = 0
         connectedFixture(
@@ -138,7 +167,7 @@ class SshConnectionFlowTest {
             authenticate(connection, server, dispatcher)
             val session = openSession(connection, server, dispatcher)
             val pending = assertNotNull(
-                connection.beginChannelRequest(session.remoteChannelNumber, "shell", wantReply = true) {
+                connection.beginChannelRequest(session, "shell", wantReply = true) {
                     it.setRequestSpecificFields(ChannelRequestShell().apply { _check() })
                 },
             )
@@ -845,17 +874,18 @@ class SshConnectionFlowTest {
 
             val session = assertNotNull(withTimeout(5_000) { open.await() })
 
+            val shell = async(dispatcher) { session.requestShell() }
+            val shellRequest = withTimeout(5_000) { server.awaitChannelRequest() }
+            assertEquals("shell", shellRequest.requestType().value())
+            server.sendChannelFailure(session.localChannelNumber)
+            assertFalse(withTimeout(5_000) { shell.await() })
+
             val exec = async(dispatcher) { session.requestExec("true") }
             val request = withTimeout(5_000) { server.awaitChannelRequest() }
             assertEquals("exec", request.requestType().value())
             server.sendChannelSuccess(session.localChannelNumber)
             assertTrue(withTimeout(5_000) { exec.await() })
-
-            val shell = async(dispatcher) { session.requestShell() }
-            val shellRequest = withTimeout(5_000) { server.awaitChannelRequest() }
-            assertEquals("shell", shellRequest.requestType().value())
-            server.sendChannelFailure(session.localChannelNumber)
-            assertEquals(false, withTimeout(5_000) { shell.await() })
+            assertFalse(withTimeout(5_000) { session.requestShell() })
         }
     }
 

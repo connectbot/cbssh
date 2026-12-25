@@ -462,6 +462,51 @@ class ConnectionBackpressureTest {
     }
 
     @Test
+    fun `a reply cannot settle a request still queued behind another packet`() = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            connection.disconnectTimeoutMs = 100
+            val session = openSession(connection, server)
+            val gate = transport.pauseNextWrite(afterDelivery = false)
+            val resize = backgroundScope.async { runCatching { session.resizeTerminal(120, 30, 0, 0) } }
+            gate.entered.await()
+            val call = backgroundScope.async { runCatching { session.requestShell() } }
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            runCurrent()
+            server.sendChannelSuccess(session.localChannelNumber)
+            runCurrent()
+            advanceTimeBy(99)
+            runCurrent()
+            assertFalse(transport.closed.isCompleted)
+            assertFalse(call.isCompleted)
+            advanceTimeBy(1)
+            runCurrent()
+            assertTrue(transport.closed.isCompleted)
+            withTimeout(5_000) {
+                assertTrue(disconnected.await()?.message.orEmpty().contains("no issued request"))
+                assertTrue(call.await().isFailure)
+                assertTrue(resize.await().isFailure)
+            }
+        }
+    }
+
+    @Test
+    fun `a reply during a write is remembered before the receipt reaches the caller`() = runTest {
+        fixture { connection, server, transport ->
+            val session = openSession(connection, server)
+            val gate = transport.pauseNextWrite(afterDelivery = true)
+            val call = backgroundScope.async { session.requestShell() }
+            gate.entered.await()
+            server.awaitChannelRequest()
+            server.sendChannelSuccess(session.localChannelNumber)
+            runCurrent()
+            assertFalse(call.isCompleted)
+            assertFalse(session.requestExec("already started"))
+            gate.release.complete(Unit)
+            assertTrue(call.await())
+        }
+    }
+
+    @Test
     fun `incoming data progresses while resize write has not returned`() = runTest {
         fixture { connection, server, transport ->
             val session = openSession(connection, server)
