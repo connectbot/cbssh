@@ -5,10 +5,8 @@ import re
 
 from proofs import BUILD, CONTROLS, SOURCE
 from review import uncomment
-from replay import FLOWS
+from replay import EPOCHS, FLOWS
 from witnesses import BYTE_CHECKS, profiles
-
-EPOCHS = ("initial", "rekey")
 
 
 @dataclass(frozen=True)
@@ -27,10 +25,13 @@ def bindings():
             continue
         name, group, stage, checks, term = line.split("\t")
         if (not name or name in names or group not in {"hybrid", "schedule", "records", "cutover", "traffic"}
-                or stage not in (*EPOCHS, "both") or not checks.split() or not term.strip()):
+                or stage not in ("initial", "rekey", "both") or not checks.split() or not term.strip()):
             raise ValueError(f"Invalid or duplicate process binding {name}")
         names.add(name)
-        yield Binding(name, group, EPOCHS if stage == "both" else (stage,), tuple(checks.split()), term)
+        # The cutover model fixes its old epoch to the initial exchange.
+        applicable = EPOCHS[:2] if group == "cutover" else EPOCHS
+        epochs = tuple(e for e in applicable if stage == "both" or stage == ("initial" if e == "initial" else "rekey"))
+        yield Binding(name, group, epochs, tuple(checks.split()), term)
 
 
 def tokens(text):
@@ -61,10 +62,11 @@ def read_model(row):
 
 
 def applies(binding, name, group, epoch):
+    stage = "initial" if epoch == "initial" else "rekey"
     if group == "traffic":
         # The live games must retain every reviewed handshake fragment.
-        return binding.group in {"hybrid", "traffic"} and name.startswith("traffic-" + epoch + "-")
-    return group == binding.group and (group != "hybrid" or name.startswith(epoch + "-"))
+        return binding.group in {"hybrid", "traffic"} and name.startswith("traffic-" + stage + "-")
+    return group == binding.group and (group != "hybrid" or name.startswith(stage + "-"))
 
 
 def verify_control_terms(controls):
@@ -82,33 +84,47 @@ def verify_control_terms(controls):
     return mismatches
 
 
-def verify_bindings(cases, evidence):
-    # Historical examples establish reproducibility only. They are not Kotlin profiles.
+def required_links(cases):
+    """Derive all required links without trusting a shard's coverage counts."""
     project = {row["name"]: row for row in cases if not row["name"].startswith("upstream-")}
-    bodies = {name: read_model(row) for name, row in project.items()}
     covered = set()
     result = []
-    suites = profiles()
     for binding in bindings():
         for epoch in binding.epochs:
             matching = [name for name, row in project.items() if applies(binding, name, row["goals"], epoch)]
             if not matching:
                 raise ValueError(f"No proof for {binding.name} at {epoch}")
-            for name in matching:
-                if not matches_once(bodies[name], binding.term):
-                    raise ValueError(f"Expected one occurrence of {binding.name} in {name}")
-                covered.add(name)
-            checks = []
-            for check in binding.observations:
-                key = f"{epoch}.{check}"
-                for suite in suites:
-                    for scenario in FLOWS:
-                        trial = f"{suite}/{scenario}"
-                        group = "captures" if check in BYTE_CHECKS.split() else "trials"
-                        if evidence[group][trial].count(key) != 1:
-                            raise ValueError(f"Missing or duplicate {key} for {trial} at {binding.name}")
-                checks.append(key)
+            covered.update(matching)
+            checks = [f"{epoch}.{key}" for key in binding.observations]
             result.append({"binding": binding.name, "models": matching, "observations": checks})
-    if not suites or not result or covered != project.keys():
+    if not result or covered != project.keys():
         raise ValueError(f"Missing proof correspondence {project.keys() - covered}")
     return result
+
+
+def checked_links(cases):
+    """The proof producer checks each link against the actual expanded process."""
+    bodies = {row["name"]: read_model(row) for row in cases if not row["name"].startswith("upstream-")}
+    terms = {binding.name: binding.term for binding in bindings()}
+    links = required_links(cases)
+    for link in links:
+        binding = link["binding"]
+        for name in link["models"]:
+            if not matches_once(bodies[name], terms[binding]):
+                raise ValueError(f"Expected one occurrence of {binding} in {name}")
+    return links
+
+
+def verify_observations(links, evidence):
+    suites = profiles()
+    if not suites or not links:
+        raise ValueError("Missing Kotlin profile or proof links")
+    for link in links:
+        for key in link["observations"]:
+            check = key.split(".", 1)[1]
+            group = "captures" if check in BYTE_CHECKS.split() else "trials"
+            for suite in suites:
+                for scenario in FLOWS:
+                    trial = f"{suite}/{scenario}"
+                    if evidence[group][trial].count(key) != 1:
+                        raise ValueError(f"Missing or duplicate {key} for {trial} at {link['binding']}")

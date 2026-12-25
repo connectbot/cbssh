@@ -1,10 +1,10 @@
 """Publish coverage only if the reviewed proof and implementation inventories agree."""
 import json
 
-from bindings import verify_bindings, verify_control_terms
+from bindings import checked_links, required_links, verify_control_terms, verify_observations
 from proofs import BUILD, CONTROLS, SHA512, URL, VERSION, inventory, verify_run
-from replay import FLOWS, REFUSALS, VARIANTS, verify_traces
-from review import check_review, inputs_digest
+from replay import EPOCHS, FLOWS, REFUSALS, VARIANTS, verify_traces
+from review import REVIEW, check_review, digest, inputs_digest
 from witnesses import BYTE_CHECKS, CHANGES, SCENARIOS, compare, expected, profiles
 
 REQUIRED = {
@@ -48,15 +48,17 @@ def audit_witnesses(build, observations):
     check("mutants", mutants, "controls")
 
 
-def audit(verdicts, observations):
+def proof_inventory(verdicts):
+    """Reconstruct every expected query and control, including the exact reviewed result terms."""
     if (verdicts["version"], verdicts["sha512"], verdicts["source"]) != (VERSION, SHA512, URL):
         raise ValueError("Evidence used a different CryptoVerif distribution")
-    if not verdicts.get("inputs_sha256") == observations.get("inputs_sha256") == inputs_digest():
+    if verdicts.get("inputs_sha256") != inputs_digest():
         raise ValueError("Stale CryptoVerif proof or Kotlin evidence. Rerun :sshlib:checkCryptoVerif")
     cases = verdicts["proofs"]
     goals = inventory()
     if len(cases) != len(REQUIRED) or {row["name"] for row in cases} != set(REQUIRED):
         raise ValueError("Missing, duplicate or unexpected CryptoVerif run")
+    reviewed = {line.split("\t")[0]: line.split("\t")[-1] for line in REVIEW.read_text().splitlines()[1:]}
     for row in cases:
         name = row["name"]
         lib = "pq" if name.endswith("-pq") else "default"
@@ -64,8 +66,8 @@ def audit(verdicts, observations):
         if (row["library"] != lib or row["goals"] != required or row["unproved"]
                 or row["proved"] != sorted(goals[required])):
             raise ValueError(f"Incomplete proof evidence for {name}")
-        verify_run(BUILD, row, goals[required])
-    check_review(BUILD, cases)
+        if digest("\n".join(sorted(row["results"]))) != reviewed[name]:
+            raise ValueError(f"Unreviewed result or bound for {name}")
     controls = verdicts["controls"]
     if len(controls) != len(CONTROLS) or {row["name"] for row in controls} != set(CONTROLS):
         raise ValueError("Missing or duplicate model control")
@@ -81,30 +83,76 @@ def audit(verdicts, observations):
             lost.append(item)
         if row["unproved"] != lost or row["proved"] != sorted(required - set(lost)):
             raise ValueError(f"Unexplained result for {row['name']}")
-        verify_run(BUILD, row, required)
+    project = {name: c for name, c in CONTROLS.items() if not c.parent.startswith("upstream-")}
+    if verdicts["replay"]["divergences"] != {name: f"{c.parent}.{c.divergence}" for name, c in project.items()}:
+        raise ValueError("Missing or unexpected model replay divergence")
+    return project
+
+
+def audit_proofs(verdicts):
+    """Run on the producer, where all verifier logs and expanded models are available."""
+    project = proof_inventory(verdicts)
+    goals = inventory()
+    cases, controls = verdicts["proofs"], verdicts["controls"]
+    for row in cases + controls:
+        verify_run(BUILD, row, goals[row["goals"]])
+    check_review(BUILD, cases)
+    for row in controls:
+        control = CONTROLS[row["name"]]
         parent = BUILD / "proofs" / control.parent / "model.ocv"
         actual = BUILD / "proofs" / row["name"] / "model.ocv"
         if actual.read_text() != control.apply(row["name"], parent.read_text()):
             raise ValueError(f"Unexpected mutation in {row['name']}")
-    audit_witnesses(BUILD, observations)
-    project = {name: c for name, c in CONTROLS.items() if not c.parent.startswith("upstream-")}
-    if verdicts["replay"]["divergences"] != {name: f"{c.parent}.{c.divergence}" for name, c in project.items()}:
-        raise ValueError("Missing or unexpected model replay divergence")
+    return {"links": checked_links(cases),
+            "controls": verify_control_terms([row for row in controls if row["name"] in project])}
+
+
+def check_witness_inventory(observations):
+    if observations.get("inputs_sha256") != inputs_digest():
+        raise ValueError("Stale CryptoVerif Kotlin evidence")
+    suites = profiles()
+    for key, scenarios in (("trials", SCENARIOS), ("captures", FLOWS)):
+        required = {f"{suite}/{trial}": expected(trial, capture=key == "captures")
+                    for suite in suites for trial in scenarios}
+        if not required or observations[key] != required:
+            raise ValueError(f"Wrong ordered Kotlin observation inventory for {key}")
+    required = {m.name: ["Divergence=" + m.divergence] for m in CHANGES}
+    if not required or observations["controls"] != required:
+        raise ValueError("Wrong Kotlin control outcomes")
+
+
+def compare_shards(verdicts, terms, observations):
+    """The aggregate reads data only. Recompute the denominator and compare every trace."""
+    project = proof_inventory(verdicts)
+    check_witness_inventory(observations)
+    cases, controls = verdicts["proofs"], verdicts["controls"]
+    links = required_links(cases)
+    mismatches = {name: sorted(c.changed_terms) for name, c in project.items()}
+    if terms != {"links": links, "controls": mismatches}:
+        raise ValueError("Incomplete or inconsistent process binding evidence")
     models = {row["name"]: row["model_sha256"] for row in cases + controls if not row["name"].startswith("upstream-")}
     verify_traces(verdicts["replay"], models, observations, profiles())
-    return verify_bindings(cases, observations), verify_control_terms([row for row in controls if row["name"] in project])
+    verify_observations(links, observations)
+    return links, mismatches
 
 
 def report():
-    output = BUILD / "coverage.md"
-    output.unlink(missing_ok=True)
+    (BUILD / "coverage.md").unlink(missing_ok=True)
     (BUILD / "bindings.json").unlink(missing_ok=True)
     verdicts = json.loads((BUILD / "proofs.json").read_text())
     observations = json.loads((BUILD / "witnesses.json").read_text())
-    links, mismatches = audit(verdicts, observations)
+    terms = audit_proofs(verdicts)
+    audit_witnesses(BUILD, observations)
+    join_reports(verdicts, terms, observations, BUILD)
+
+
+def join_reports(verdicts, terms, observations, directory):
+    links, mismatches = compare_shards(verdicts, terms, observations)
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / "coverage.md"
     suites = list(profiles())
     evidence = {"profiles": suites, "links": links, "controls": mismatches}
-    (BUILD / "bindings.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    (directory / "bindings.json").write_text(json.dumps(evidence, indent=2) + "\n")
     trials = observations["trials"]
     traces = len(observations["traces"]) + len(observations["capture_traces"])
     total = sum(len(row["proved"]) for row in verdicts["proofs"])
@@ -134,12 +182,13 @@ def report():
         rows.append(f"| {suite} | {len(SCENARIOS)} | {count} |")
     rows.extend([
         "", f"All {sum(map(len, trials.values()))} observations in {len(trials)} trials matched. "
-        f"Private test copies also matched {len(observations['captures']) * 2 * len(BYTE_CHECKS.split())} byte comparisons.", "",
+        f"Private test copies also matched {len(observations['captures']) * len(EPOCHS) * len(BYTE_CHECKS.split())} byte comparisons.", "",
         f"Executed {len(verdicts['replay']['traces'])} bounded traces on the parsed project models "
         f"and rejected {len(verdicts['replay']['blocked'])} blocked paths and "
         f"{len(verdicts['replay']['omitted'])} missing events. All {traces} Kotlin traces matched "
         f"across {len(VARIANTS)} configurations ({traces * len(VARIANTS)} comparisons). "
-        "These include accepted exchanges in both builds and refusal paths in the ordinary build.", "",
+        "Both builds check the initial exchange and two rekeys. The ordinary build also checks refusals. "
+        "Only the first switch is covered by the one-switch computational game.", "",
         f"All {len({item['binding'] for item in links})} reviewed process fragments matched the expanded "
         "models and had the required observations in every profile. This guards against drift. "
         "It does not transfer model theorems to Kotlin.", "",
@@ -147,7 +196,7 @@ def report():
         f"The {len(mismatches)} project controls also produced the required replay divergences and changed terms. "
         "Swapping both peers' KEXINIT fields preserved the eight agreement and key judgments "
         "in each hybrid configuration. The independent transcript checks rejected both permutations. "
-        f"All {len(CHANGES)} Kotlin mutations produced the expected divergences across both epochs and directions.", "",
+        f"All {len(CHANGES)} Kotlin mutations produced the expected divergences across all three epochs and both directions.", "",
         "The SSH model is based on CryptoVerif under CeCILL-B. "
         "Copyright (C) ENS, CNRS, INRIA, MPI-SP, 2005-2026.", "",
     ])

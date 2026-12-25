@@ -132,8 +132,10 @@ class Game:
         self.calls.append((name, [event[0] for event in self.events[before:]]))
         return result
 
-    def value(self, name):
-        """Read a binding with exactly one dynamic instance in this schedule."""
+    def value(self, name, *, indices=None):
+        """Require a unique binding, or a specific replication instance."""
+        if indices is not None:
+            return self.variables[name, indices]
         value, = (v for (var, _), v in self.variables.items() if var == name)
         return value
 

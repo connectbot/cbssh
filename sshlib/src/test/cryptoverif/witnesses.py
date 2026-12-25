@@ -5,7 +5,7 @@ import sys
 
 from proofs import BUILD, SOURCE
 from mutations import mutations, sources
-from replay import FLOWS, REFUSALS
+from replay import EPOCHS, FLOWS, REFUSALS
 from review import inputs_digest
 
 # Reuse the isolated compiler used by TLA+ correspondence.
@@ -14,7 +14,8 @@ from kotlin_refinement import compile_sources
 
 MAIN = "org.connectbot.sshlib.client.verification.CryptoVerifWitness"
 SCENARIOS = (*FLOWS, "Short", "Long", "InvalidPoint", "BadSignature", "RejectHost",
-             "ChangedHost", "BadRekeySignature", "RejectRekey")
+             "ChangedHost", "BadRekeySignature", "RejectRekey",
+             "ChangedSecondHost", "BadSecondRekeySignature", "RejectSecondRekey")
 INPUTS = "transcript trust held proposals versions kexinit pin shares K H signature"
 DERIVATION = "A B C C2 D D2 E F widths"
 RECORDS = "encrypt decrypt header ciphertext tag direction order replay"
@@ -37,14 +38,21 @@ def expected(scenario, capture=False):
         initial = f"{before} rejected noInstall"
     else:
         initial = f"{before} {COUNTERS} connected {active}"
-    rekey = ""
-    if scenario in FLOWS:
-        rekey = f"{before} stale fresh serverSwitch switch {COUNTERS} {active}"
-    elif scenario in {"ChangedHost", "BadRekeySignature"}:
-        rekey = "binding untrusted noInstall disconnect"
-    elif scenario == "RejectRekey":
-        rekey = f"{before} stale fresh rejected noInstall"
-    return [f"initial.{item}" for item in initial.split()] + [f"rekey.{item}" for item in rekey.split()]
+    result = [f"initial.{item}" for item in initial.split()]
+    if scenario in {"Short", "Long", "InvalidPoint", "BadSignature", "RejectHost"}:
+        return result
+    for epoch in EPOCHS[1:]:
+        stale = "stale" if epoch == "rekey" else "stale staleInitial"
+        if scenario in REFUSALS and epoch == REFUSALS[scenario][0]:
+            steps = "binding untrusted noInstall disconnect"
+        elif (epoch, scenario) in {("rekey", "RejectRekey"), ("rekey2", "RejectSecondRekey")}:
+            steps = f"{before} {stale} fresh rejected noInstall"
+        else:
+            steps = f"{before} {stale} fresh serverSwitch switch {COUNTERS} {active}"
+        result.extend(f"{epoch}.{item}" for item in steps.split())
+        if "noInstall" in steps.split():
+            break
+    return result
 
 
 def profiles():
@@ -127,7 +135,7 @@ def run(java, compiler, runtime, main_classes):
     clean = [(f"{suite}/{scenario}", suite, scenario, "-", expected(scenario, capture=True))
              for suite in profiles() for scenario in FLOWS]
     captured, capture_traces = replay(java, private, "clean", clean, capture=True)
-    print(f"Matched {len(captured) * 2 * len(BYTE_CHECKS.split())} private byte comparisons", flush=True)
+    print(f"Matched {len(captured) * len(EPOCHS) * len(BYTE_CHECKS.split())} private byte comparisons", flush=True)
     faults = [(m.name, m.profile, "Accept", m.fault, ["Divergence=" + m.divergence]) for m in CHANGES]
     detected, _ = replay(java, private, "mutants", faults)
     print(f"Detected {len(detected)} implementation controls at their required observations", flush=True)
