@@ -1,0 +1,48 @@
+# JVM invocation with owner and descriptor	VM operation
+INVOKEINTERFACE java/util/Map.put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	mapPut
+INVOKEINTERFACE kotlin/jvm/functions/Function0.invoke()Ljava/lang/Object;	invokeReady
+INVOKEINTERFACE kotlinx/coroutines/CompletableDeferred.complete(Ljava/lang/Object;)Z	complete
+INVOKEINTERFACE kotlinx/coroutines/Job.isActive()Z	active
+INVOKEINTERFACE org/connectbot/sshlib/client/PendingProtection.installInbound(Lorg/connectbot/sshlib/transport/PacketIO;)V	call .installInbound
+INVOKEINTERFACE org/connectbot/sshlib/client/PendingProtection.installOutbound(Lorg/connectbot/sshlib/transport/PacketIO;)V	call .installOutbound
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry$Established.getChannel()Ljava/lang/Object;	channel
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry$Established.getKind()Lorg/connectbot/sshlib/client/SshChannelRegistry$Kind;	kind
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry$Established.getLocalChannelNumber()I	localNumber
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry$Established.getRemoteChannelNumber()Ljava/lang/Integer;	peerNumber
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry$Pending.getKind()Lorg/connectbot/sshlib/client/SshChannelRegistry$Kind;	kind
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry$Pending.getLocalChannelNumber()I	localNumber
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry$Pending.getRemoteChannelNumber()Ljava/lang/Integer;	peerNumber
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry$Pending.setRemoteChannelNumber(Ljava/lang/Integer;)V	setPeer
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry.getLocalChannelNumber()I	localNumber
+INVOKEINTERFACE org/connectbot/sshlib/client/SshChannelRegistry$Entry.getRemoteChannelNumber()Ljava/lang/Integer;	peerNumber
+INVOKEINTERFACE org/connectbot/sshlib/crypto/PacketAead.destroy()V	call .destroyAead
+INVOKEINTERFACE org/connectbot/sshlib/crypto/PacketCipher.destroy()V	call .destroyCipher
+INVOKEINTERFACE org/connectbot/sshlib/crypto/PacketMac.destroy()V	call .destroyMac
+INVOKESPECIAL java/lang/IllegalStateException.<init>(Ljava/lang/String;)V	init .state
+INVOKESPECIAL org/connectbot/sshlib/SshException.<init>(Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V	init .ssh
+INVOKESTATIC java/lang/Integer.valueOf(I)Ljava/lang/Integer;	box
+INVOKESTATIC java/lang/Math.min(JJ)J	minLong
+INVOKESTATIC kotlin/collections/CollectionsKt.toList(Ljava/lang/Iterable;)Ljava/util/List;	toList
+INVOKESTATIC kotlin/jvm/internal/Intrinsics.checkNotNullExpressionValue(Ljava/lang/Object;Ljava/lang/String;)V	check
+INVOKESTATIC kotlin/jvm/internal/Intrinsics.checkNotNullParameter(Ljava/lang/Object;Ljava/lang/String;)V	check
+INVOKESTATIC kotlinx/coroutines/JobKt.ensureActive(Lkotlinx/coroutines/Job;)V	ensureActive
+INVOKEVIRTUAL java/lang/Boolean.booleanValue()Z	unboxBool
+INVOKEVIRTUAL java/lang/Integer.intValue()I	unbox
+INVOKEVIRTUAL java/lang/Number.intValue()I	unbox
+INVOKEVIRTUAL java/lang/Object.toString()Ljava/lang/String;	toString
+INVOKEVIRTUAL java/util/HashMap.clear()V	mapClear
+INVOKEVIRTUAL java/util/HashMap.get(Ljava/lang/Object;)Ljava/lang/Object;	mapGet
+INVOKEVIRTUAL java/util/HashMap.remove(Ljava/lang/Object;)Ljava/lang/Object;	mapRemove
+INVOKEVIRTUAL java/util/HashMap.values()Ljava/util/Collection;	values
+INVOKEVIRTUAL kotlin/collections/ArrayDeque.get(I)Ljava/lang/Object;	getAt
+INVOKEVIRTUAL kotlin/collections/ArrayDeque.removeFirst()Ljava/lang/Object;	removeFirst
+INVOKEVIRTUAL kotlin/collections/ArrayDeque.size()I	size
+INVOKEVIRTUAL org/connectbot/sshlib/client/PacketWriter.completeKex()V	call .completeKex
+INVOKEVIRTUAL org/connectbot/sshlib/transport/PacketIO.enableReceiveAead(Lorg/connectbot/sshlib/crypto/PacketAead;)V	call .enableReceiveAead
+INVOKEVIRTUAL org/connectbot/sshlib/transport/PacketIO.enableReceiveCompression(Lorg/connectbot/sshlib/crypto/PacketCompressor;Z)V	call .enableReceiveCompression
+INVOKEVIRTUAL org/connectbot/sshlib/transport/PacketIO.enableReceiveEncryption(Lorg/connectbot/sshlib/crypto/PacketCipher;Lorg/connectbot/sshlib/crypto/PacketMac;Z)V	call .enableReceiveEncryption
+INVOKEVIRTUAL org/connectbot/sshlib/transport/PacketIO.enableSendAead(Lorg/connectbot/sshlib/crypto/PacketAead;)V	call .enableSendAead
+INVOKEVIRTUAL org/connectbot/sshlib/transport/PacketIO.enableSendCompression(Lorg/connectbot/sshlib/crypto/PacketCompressor;Z)V	call .enableSendCompression
+INVOKEVIRTUAL org/connectbot/sshlib/transport/PacketIO.enableSendEncryption(Lorg/connectbot/sshlib/crypto/PacketCipher;Lorg/connectbot/sshlib/crypto/PacketMac;Z)V	call .enableSendEncryption
+INVOKEVIRTUAL org/connectbot/sshlib/transport/PacketIO.resetReceiveSequenceNumber()V	call .resetReceiveSequenceNumber
+INVOKEVIRTUAL org/connectbot/sshlib/transport/PacketIO.resetSendSequenceNumber()V	call .resetSendSequenceNumber

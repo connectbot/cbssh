@@ -1,0 +1,43 @@
+# Program and concrete divergent input	Kotlin source relative to org/connectbot/sshlib	Single source occurrence	Private replacement
+consumeLocal 5 5	client/LocalChannelWindow.kt	if (size > localRemaining)	if (size >= localRemaining)
+releaseLocal 12 4 2 2 2	client/LocalChannelWindow.kt	releasedLocal < adjustmentThreshold	releasedLocal <= adjustmentThreshold
+adjustRemote 4294967294 1	client/LocalChannelWindow.kt	bytesToAdd > MAX_WINDOW_SIZE	bytesToAdd >= MAX_WINDOW_SIZE
+consumeRemote 5 5	client/LocalChannelWindow.kt	size > remoteRemaining	size >= remoteRemaining
+sendChunkSize 9 8 4	client/LocalChannelWindow.kt	maxPacketSize.toLong(),	remainingData.toLong(),
+boundRemotePacketSize 32769	client/SshConnection.kt	minOf(packetSize, 32L * 1024L)	minOf(packetSize, 64L * 1024L)
+exhausted 4294967296	client/sftp/SftpDispatcher.kt	allocatedRequests >= 0x1_0000_0000L	allocatedRequests > 0x1_0000_0000L
+allocate 0	client/sftp/SftpDispatcher.kt	allocatedRequests++	allocatedRequests += 2
+getId 4294967296	client/sftp/SftpDispatcher.kt	get() = serial.toInt()	get() = (serial + 1).toInt()
+accepts 1 2	protocol/SftpStateMachine.kt	expected == null || pending == expected	expected == null || pending != expected
+getHasCapacity 128	client/GlobalRequestStateMachine.kt	pending.size < 128	pending.size <= 128
+getHasReply 0	client/GlobalRequestStateMachine.kt	get() = received > 0	get() = received >= 0
+writing 1 2	client/GlobalRequestStateMachine.kt	pending[selected] !== request	pending[selected] === request
+receiveReply 1 1	client/GlobalRequestStateMachine.kt	received >= selected	received > selected
+settle 2 1 1	client/GlobalRequestStateMachine.kt	request.complete(result)	request.complete(null)
+aead_installOutbound 1 1	client/SshConnection.kt	packetIO.enableSendAead(aead)	packetIO.enableReceiveAead(aead)
+aead_installInbound 1 1	client/SshConnection.kt	packetIO.enableReceiveAead(aead)	packetIO.enableSendAead(aead)
+aead_destroy 1 1	client/SshConnection.kt	outbound?.destroy()	Unit
+pair_installOutbound 1 1 1	client/SshConnection.kt	packetIO.enableSendEncryption(cipher, mac, outboundEtm)	packetIO.enableSendEncryption(cipher, mac, false)
+pair_installInbound 1 1 1	client/SshConnection.kt	packetIO.enableReceiveEncryption(cipher, mac, inboundEtm)	packetIO.enableReceiveEncryption(cipher, mac, false)
+pair_destroy 1 1 1 1	client/SshConnection.kt	inboundMac?.destroy()	Unit
+installOutboundKeys 1 1 1	client/SshConnection.kt	if (reset) packetIO.resetSendSequenceNumber()	if (!reset) packetIO.resetSendSequenceNumber()
+installInboundKeys 1 1 1	client/SshConnection.kt	if (reset) packetIO.resetReceiveSequenceNumber()	if (!reset) packetIO.resetReceiveSequenceNumber()
+enableSendEncryption 1 0 0 1	transport/PacketIO.kt	sendEtm = etm	sendEtm = false
+enableReceiveEncryption 1 0 0 1	transport/PacketIO.kt	receiveEtm = etm	receiveEtm = false
+enableSendAead 0 1 1 0	transport/PacketIO.kt	sendAead = aead	sendAead = null
+enableReceiveAead 0 1 1 0	transport/PacketIO.kt	receiveAead = aead	receiveAead = null
+resetSendSequenceNumber 4294967295	transport/PacketIO.kt	sendSequenceNumber = 0	receiveSequenceNumber = 0
+resetReceiveSequenceNumber 4294967295	transport/PacketIO.kt	receiveSequenceNumber = 0	sendSequenceNumber = 0
+eligible 1 50	client/PacketWriter.kt	type in 7..49	type in 7..50
+canStartBatch 1 94	client/PacketWriter.kt	gates == 0 && type == 94	gates == 1 && type == 94
+canAppendBatch 8 94 1 2	client/PacketWriter.kt	count < 8 && type == 94	count <= 8 && type == 94
+beginKex 1	client/PacketWriter.kt	keyExchanges++	keyExchanges += 2
+releaseGate 1	client/PacketWriter.kt	check(keyExchanges > 0)	check(keyExchanges > 1)
+selectable 0 0	client/ProtocolExecutor.kt	caller?.isActive == false || ready()	caller?.isActive == true || ready()
+checkCaller 0	client/ProtocolExecutor.kt	caller?.ensureActive()	Unit
+insertLocked 0 0 1 0	client/SshChannelRegistry.kt	if (entriesByLocalRecipient[local] != null)	if (entriesByLocalRecipient[local] == null)
+bindLocked 0 1 0 0	client/SshChannelRegistry.kt	entriesByLocalRecipient[local] !== entry ||	entriesByLocalRecipient[local] === entry ||
+promoteLocked 0 1 1 1 1 1	client/SshChannelRegistry.kt	established.kind != pending.kind	established.kind == pending.kind
+ownsChannel 1	client/SshChannelRegistry.kt	entry.channel === channel	entry.channel !== channel
+removeLocked 1 1 1	client/SshChannelRegistry.kt	localRecipientByRemoteRecipient.remove(remoteChannelNumber)	localRecipientByRemoteRecipient.get(remoteChannelNumber)
+detachLocked 2	client/SshChannelRegistry.kt	localRecipientByRemoteRecipient.clear()	Unit
