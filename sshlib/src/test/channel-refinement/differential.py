@@ -87,7 +87,7 @@ def check_probe(work, build, run_lean, java, runtime, main_classes, library):
 
     # Import a distinct copy so that no checked .olean can be overwritten.
     source = (work / "Jvm.lean").read_text()
-    anchor = ".isOpen, .channel _ b :: stack => some ({s with stack := .bit b :: stack}, 0)"
+    anchor = ".isOpen, .channel _ b :: stack => some ({ s with stack := .bit b :: stack }, 0)"
     if source.count(anchor) != 1:
         raise ValueError("Changed isOpen interpreter contract")
     (work / "WrongJvm.lean").write_text(source.replace(anchor, anchor.replace(".bit b", ".bit (!b)")))

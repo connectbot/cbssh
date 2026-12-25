@@ -137,87 +137,101 @@ def step (s : Frame) (op : Op) : Option Frame :=
   match op, s.stack with
   | .load i, st => do
       let v ← s.locals[i]?
-      if let .unset := v then none else some {s with stack := v :: st}
+      if let .unset := v then none else some { s with stack := v :: st }
   | .store i, v :: st =>
-      if i < s.locals.length then some {s with locals := s.locals.set i v, stack := st} else none
-  | .push v, st => some {s with stack := v :: st}
+      if i < s.locals.length then some { s with locals := s.locals.set i v, stack := st } else none
+  | .push v, st => some { s with stack := v :: st }
   | .nop, _ => some s
-  | .pop, _ :: st => some {s with stack := st}
-  | .dup, x :: st => some {s with stack := x :: x :: st}
+  | .pop, _ :: st => some { s with stack := st }
+  | .dup, x :: st => some { s with stack := x :: x :: st }
   | .get field, .self :: st => do
       let v ← s.fields.lookup field
-      some {s with stack := v :: st}
+      some { s with stack := v :: st }
   | .put field, v :: .self :: st =>
-      some {s with fields := (field,v) :: s.fields, stack := st, log := s.log ++ [.put field v]}
-  | .i2l, .i n :: st => some {s with stack := .l n :: st}
-  | .l2i, .l n :: st => some {s with stack := .i (int32 n) :: st}
-  | .iadd, .i b :: .i a :: st => some {s with stack := .i (int32 (a+b)) :: st}
-  | .isub, .i b :: .i a :: st => some {s with stack := .i (int32 (a-b)) :: st}
-  | .ladd, .l b :: .l a :: st => some {s with stack := .l (int64 (a+b)) :: st}
-  | .lsub, .l b :: .l a :: st => some {s with stack := .l (int64 (a-b)) :: st}
-  | .lcmp, .l b :: .l a :: st => some {s with stack := .i (compareInt a b) :: st}
-  | .minLong, .l b :: .l a :: st => some {s with stack := .l (min a b) :: st}
+      some { s with fields := (field, v) :: s.fields, stack := st, log := s.log ++ [.put field v] }
+  | .i2l, .i n :: st => some { s with stack := .l n :: st }
+  | .l2i, .l n :: st => some { s with stack := .i (int32 n) :: st }
+  | .iadd, .i b :: .i a :: st => some { s with stack := .i (int32 (a + b)) :: st }
+  | .isub, .i b :: .i a :: st => some { s with stack := .i (int32 (a - b)) :: st }
+  | .ladd, .l b :: .l a :: st => some { s with stack := .l (int64 (a + b)) :: st }
+  | .lsub, .l b :: .l a :: st => some { s with stack := .l (int64 (a - b)) :: st }
+  | .lcmp, .l b :: .l a :: st => some { s with stack := .i (compareInt a b) :: st }
+  | .minLong, .l b :: .l a :: st => some { s with stack := .l (min a b) :: st }
   | .check, .string :: v :: st => do
-      if ← nonnull v then some {s with stack := st} else none
+      if ← nonnull v then some { s with stack := st } else none
   | .cast .deferred, .obj _ :: _
   | .cast .map, .localsMap _ :: _ | .cast .map, .peersMap _ :: _
   | .cast .number, .integer _ :: _ | .cast .boolean, .boolean _ :: _
   | .cast .iterable, .collection _ :: _
   | .toString, .string :: _ => some s
-  | .box, .i n :: st => some {s with stack := .integer (some n) :: st}
-  | .unboxBool, .boolean b :: st => some {s with stack := bit b :: st}
+  | .box, .i n :: st => some { s with stack := .integer (some n) :: st }
+  | .unboxBool, .boolean b :: st => some { s with stack := bit b :: st }
   | .active, .job b :: st =>
-      some {s with stack := bit b :: st, log := s.log ++ [.call .isActive [.job b]]}
+      some { s with stack := bit b :: st, log := s.log ++ [.call .isActive [.job b]] }
   | .invokeReady, .thunk b :: st =>
-      some {s with stack := .boolean b :: st, log := s.log ++ [.call .invokeReady [.thunk b]]}
-  | .localNumber, .entry e :: st => some {s with stack := .i e.number :: st}
-  | .peerNumber, .entry e :: st => some {s with stack := .integer e.peer :: st}
-  | .channel, .entry e :: st => some {s with stack := .obj e.channel :: st}
-  | .kind, .entry e :: st => some {s with stack := .obj e.kind :: st}
+      some { s with stack := .boolean b :: st, log := s.log ++ [.call .invokeReady [.thunk b]] }
+  | .localNumber, .entry e :: st => some { s with stack := .i e.number :: st }
+  | .peerNumber, .entry e :: st => some { s with stack := .integer e.peer :: st }
+  | .channel, .entry e :: st => some { s with stack := .obj e.channel :: st }
+  | .kind, .entry e :: st => some { s with stack := .obj e.kind :: st }
   | .setPeer, .integer (some n) :: .entry e :: st =>
-      some {s with stack := st, log := s.log ++ [.call .setPeer [.obj e.id, .i n]]}
+      some { s with stack := st, log := s.log ++ [.call .setPeer [.obj e.id, .i n]] }
   | .mapGet, .integer (some k) :: .localsMap xs :: st =>
-      some {s with stack := .identity (xs.lookup k) :: st}
+      some { s with stack := .identity (xs.lookup k) :: st }
   | .mapGet, .integer (some k) :: .peersMap xs :: st =>
-      some {s with stack := .integer (xs.lookup k) :: st}
+      some { s with stack := .integer (xs.lookup k) :: st }
   | .mapPut, .entry e :: .integer (some k) :: .localsMap xs :: st =>
-      some {s with stack := .ignored :: st, log := s.log ++ [.call .putLocal [.i k, .obj e.id]],
-                   fields := (.entriesByLocalRecipient, .localsMap ((k,e.id) :: xs.filter (·.1 != k))) :: s.fields}
+      some { s with
+        stack := .ignored :: st,
+        log := s.log ++ [.call .putLocal [.i k, .obj e.id]],
+        fields := (.entriesByLocalRecipient, .localsMap ((k, e.id) :: xs.filter (·.1 != k))) :: s.fields }
   | .mapPut, .integer (some v) :: .integer (some k) :: .peersMap xs :: st =>
-      some {s with stack := .ignored :: st, log := s.log ++ [.call .putPeer [.i k, .i v]],
-                   fields := (.localRecipientByRemoteRecipient, .peersMap ((k,v) :: xs.filter (·.1 != k))) :: s.fields}
+      some { s with
+        stack := .ignored :: st,
+        log := s.log ++ [.call .putPeer [.i k, .i v]],
+        fields := (.localRecipientByRemoteRecipient, .peersMap ((k, v) :: xs.filter (·.1 != k))) :: s.fields }
   | .mapRemove, .integer (some k) :: .localsMap xs :: st =>
-      some {s with stack := .identity (xs.lookup k) :: st, log := s.log ++ [.call .removeLocal [.i k]],
-                   fields := (.entriesByLocalRecipient, .localsMap (xs.filter (·.1 != k))) :: s.fields}
+      some { s with
+        stack := .identity (xs.lookup k) :: st,
+        log := s.log ++ [.call .removeLocal [.i k]],
+        fields := (.entriesByLocalRecipient, .localsMap (xs.filter (·.1 != k))) :: s.fields }
   | .mapRemove, .integer (some k) :: .peersMap xs :: st =>
-      some {s with stack := .integer (xs.lookup k) :: st, log := s.log ++ [.call .removePeer [.i k]],
-                   fields := (.localRecipientByRemoteRecipient, .peersMap (xs.filter (·.1 != k))) :: s.fields}
-  | .values, .localsMap xs :: st => some {s with stack := .collection (xs.map Prod.snd) :: st}
+      some { s with
+        stack := .integer (xs.lookup k) :: st,
+        log := s.log ++ [.call .removePeer [.i k]],
+        fields := (.localRecipientByRemoteRecipient, .peersMap (xs.filter (·.1 != k))) :: s.fields }
+  | .values, .localsMap xs :: st => some { s with stack := .collection (xs.map Prod.snd) :: st }
   | .toList, .collection xs :: st =>
-      some {s with stack := .snapshot xs :: st, log := s.log ++ [.call .copyValues [.snapshot xs]]}
+      some { s with stack := .snapshot xs :: st, log := s.log ++ [.call .copyValues [.snapshot xs]] }
   | .mapClear, .localsMap _ :: st =>
-      some {s with stack := st, log := s.log ++ [.call .clearLocals []],
-                   fields := (.entriesByLocalRecipient, .localsMap []) :: s.fields}
+      some { s with
+        stack := st,
+        log := s.log ++ [.call .clearLocals []],
+        fields := (.entriesByLocalRecipient, .localsMap []) :: s.fields }
   | .mapClear, .peersMap _ :: st =>
-      some {s with stack := st, log := s.log ++ [.call .clearPeers []],
-                   fields := (.localRecipientByRemoteRecipient, .peersMap []) :: s.fields}
+      some { s with
+        stack := st,
+        log := s.log ++ [.call .clearPeers []],
+        fields := (.localRecipientByRemoteRecipient, .peersMap []) :: s.fields }
   | .concat n, st =>
-      if n ≤ st.length then some {s with stack := .string :: st.drop n} else none
+      if n ≤ st.length then some { s with stack := .string :: st.drop n } else none
   | .init .ssh, .nil :: .i 2 :: .nil :: .string :: .fresh .ssh :: .fresh .ssh :: st =>
-      some {s with stack := .exception .ssh :: st}
+      some { s with stack := .exception .ssh :: st }
   | .init .state, .string :: .fresh .state :: .fresh .state :: st =>
-      some {s with stack := .exception .state :: st}
-  | .size, .queue xs :: st => some {s with stack := .i xs.length :: st}
+      some { s with stack := .exception .state :: st }
+  | .size, .queue xs :: st => some { s with stack := .i xs.length :: st }
   | .removeFirst, .queue (x :: xs) :: st =>
-      some {s with fields := (.pending, .queue xs) :: s.fields, stack := .obj x :: st,
-                   log := s.log ++ [.call .removeFirst [.obj x]]}
+      some { s with
+        fields := (.pending, .queue xs) :: s.fields,
+        stack := .obj x :: st,
+        log := s.log ++ [.call .removeFirst [.obj x]] }
   | .complete, payload :: .obj n :: st =>
-      some {s with stack := .ignored :: st, log := s.log ++ [.call .complete [.obj n, payload]]}
+      some { s with stack := .ignored :: st, log := s.log ++ [.call .complete [.obj n, payload]] }
   | .call f count, st => do
       let args := (st.take count).reverse
       let receiver ← args.head?
       if args.length = count && (← nonnull receiver) then
-        some {s with stack := st.drop count, log := s.log ++ [.call f args]}
+        some { s with stack := st.drop count, log := s.log ++ [.call f args] }
       else none
   | _, _ => none
 
@@ -225,7 +239,7 @@ def step (s : Frame) (op : Op) : Option Frame :=
     Missing frames, bad operands and falling off the end are stuck. -/
 def run : Nat → List Op → Frame → Option Outcome
   | 0, _, _ | _, [], _ => none
-  | fuel+1, op :: rest, s =>
+  | fuel + 1, op :: rest, s =>
     match op, s.stack with
     | .returnVoid, [] => some ⟨.done, s.log⟩
     | .ireturn, [.i i] => some ⟨.returns (.i i), s.log⟩
@@ -234,32 +248,32 @@ def run : Nat → List Op → Frame → Option Outcome
     | .athrow, [.exception e] => some ⟨.raises e, s.log⟩
     | .goto n, _ => run fuel (rest.drop n) s
     | .zero t n, .i i :: st =>
-        if test t i 0 then run fuel (rest.drop n) {s with stack := st}
-        else run fuel rest {s with stack := st}
+        if test t i 0 then run fuel (rest.drop n) { s with stack := st }
+        else run fuel rest { s with stack := st }
     | .cmp t n, .i y :: .i x :: st =>
-        if test t x y then run fuel (rest.drop n) {s with stack := st}
-        else run fuel rest {s with stack := st}
+        if test t x y then run fuel (rest.drop n) { s with stack := st }
+        else run fuel rest { s with stack := st }
     | .ifNull sense n, v :: st => do
         let b ← nonnull v
-        if b != sense then run fuel (rest.drop n) {s with stack := st}
-        else run fuel rest {s with stack := st}
+        if b != sense then run fuel (rest.drop n) { s with stack := st }
+        else run fuel rest { s with stack := st }
     | .unbox, .integer value :: st => do
         let n ← value
-        run fuel rest {s with stack := .i n :: st}
+        run fuel rest { s with stack := .i n :: st }
     | .getAt, .i i :: .queue xs :: st =>
         if i < 0 then none else do
           let x ← xs[i.toNat]?
-          run fuel rest {s with stack := .obj x :: st}
+          run fuel rest { s with stack := .obj x :: st }
     | .ensureActive, .job b :: st =>
         let log := s.log ++ [.call .ensureActive [.job b]]
-        if b then run fuel rest {s with stack := st, log := log}
+        if b then run fuel rest { s with stack := st, log := log }
         else some ⟨.raises .cancelled, log⟩
     | .same sense n, .entry y :: .identity x :: st =>
-        if (decide (x = some y.id)) == sense then run fuel (rest.drop n) {s with stack := st}
-        else run fuel rest {s with stack := st}
+        if (decide (x = some y.id)) == sense then run fuel (rest.drop n) { s with stack := st }
+        else run fuel rest { s with stack := st }
     | .same sense n, .obj y :: .obj x :: st =>
-        if (decide (x = y)) == sense then run fuel (rest.drop n) {s with stack := st}
-        else run fuel rest {s with stack := st}
+        if (decide (x = y)) == sense then run fuel (rest.drop n) { s with stack := st }
+        else run fuel rest { s with stack := st }
     | _, _ => do run fuel rest (← step s op)
 
 def invoke (ops : List Op) (fields : Heap) (args : List Word) :=

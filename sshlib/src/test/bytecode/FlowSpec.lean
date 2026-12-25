@@ -36,20 +36,20 @@ def allowed (_ : Window) : Input → Prop
 
 def spec (s : Window) : Input → Outcome
   | .receive n =>
-    if 0 ≤ n ∧ n ≤ s.available then finished [.put .localRemaining (.l (s.available-n))]
+    if 0 ≤ n ∧ n ≤ s.available then finished [.put .localRemaining (.l (s.available - n))]
     else rejected
   | .release n =>
     if 0 < n ∧ s.available + s.held + n ≤ s.initial then
       let total := s.held + n
       let add := Effect.put .releasedLocal (.i total)
       if total < s.threshold then returned (.i 0) [add]
-      else returned (.i total) [add, .put .releasedLocal (.i 0), .put .localRemaining (.l (s.available+total))]
+      else returned (.i total) [add, .put .releasedLocal (.i 0), .put .localRemaining (.l (s.available + total))]
     else rejected
   | .adjust n =>
-    if 0 < n ∧ s.remote + n ≤ 4294967295 then finished [.put .remoteRemaining (.l (s.remote+n))]
+    if 0 < n ∧ s.remote + n ≤ 4294967295 then finished [.put .remoteRemaining (.l (s.remote + n))]
     else rejected
   | .send n =>
-    if 0 ≤ n ∧ n ≤ s.remote then finished [.put .remoteRemaining (.l (s.remote-n))]
+    if 0 ≤ n ∧ n ≤ s.remote then finished [.put .remoteRemaining (.l (s.remote - n))]
     else rejected
   | .chunk n m => returned (.i (min n (min s.remote m)))
   | .packet n =>
@@ -57,9 +57,9 @@ def spec (s : Window) : Input → Outcome
     else returned .nil
 
 def write (s : Window) : Effect → Window
-  | .put .localRemaining (.l n) => {s with available := n}
-  | .put .releasedLocal (.i n) => {s with held := n}
-  | .put .remoteRemaining (.l n) => {s with remote := n}
+  | .put .localRemaining (.l n) => { s with available := n }
+  | .put .releasedLocal (.i n) => { s with held := n }
+  | .put .remoteRemaining (.l n) => { s with remote := n }
   | _ => s
 
 def advance (s : Window) (_ : Input) (o : Outcome) := o.effects.foldl write s

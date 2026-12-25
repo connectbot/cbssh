@@ -43,10 +43,10 @@ def routedDispatch (e : Env) (id : Nat) (error : Option Nat)
   let some q := e.calls id | return .done (e, [])
   if q.phase != .selected || e.disconnected.isSome then return .done (e, [])
   let some l ← lookupTarget e q.channel lookup |
-    return .done (e.updateCall id (fun c => {c with phase := .refused}), [])
+    return .done (e.updateCall id (fun c => { c with phase := .refused }), [])
   -- The reply slot belongs to the registry entry. The packet address is
   -- taken from the API object, independently of the registry.
-  return e.offer id {q with channel := l.generation} {l with peer := e.peerNumber q.channel} error
+  return e.offer id { q with channel := l.generation } { l with peer := e.peerNumber q.channel } error
 
 theorem dispatch_refines (e : Env) (ok : e.consistent) (id : Nat) (error : Option Nat) :
     routedDispatch e id error = some (e.dispatch id error) := by
@@ -68,7 +68,7 @@ theorem dispatch_refines (e : Env) (ok : e.consistent) (id : Nat) (error : Optio
           cases kind : l.session <;> cases closed : e.closeRequested q.channel <;>
             simp [routedDispatch, Env.dispatch, call, disabled, target, found, kind, closed,
               peer, generation, pure, bind, Script.bind]
-          have original : {l with generation := q.channel, session := true} = l := by
+          have original : { l with generation := q.channel, session := true } = l := by
             rw [← generation, ← kind]
           exact congrArg (fun live => e.offer id q live error) original
 
@@ -111,7 +111,7 @@ theorem finite_execution (events : List Event) :
 theorem every_schedule (events : Nat → Event) :
     ∃ actual : Nat → Concrete, actual 0 = image initial ∧
       ∀ i, routedStep (actual i) (events i) =
-        some (actual (i+1), (abstractStep (stateAt events i) (events i)).2) := by
+        some (actual (i + 1), (abstractStep (stateAt events i) (events i)).2) := by
   refine ⟨fun i => image (stateAt events i), rfl, ?_⟩
   intro i
   rw [routed_step _ _ (registry_consistent events i)]
@@ -119,8 +119,8 @@ theorem every_schedule (events : Nat → Event) :
 
 theorem routed_execution (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i+1), seen i)) :
-    ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i) := by
+    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i + 1), seen i)) :
+    ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i) := by
   have linked (i : Nat) : actual i = image (stateAt events i) := by
     induction i with
     | zero => exact start

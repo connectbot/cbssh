@@ -96,7 +96,7 @@ theorem delivery_at (w : Abstract) (ev : Event) (id : Nat) (out : Outcome)
     the committed result unless the caller has already cancelled. -/
 theorem committed_delivery (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i + 1), seen i))
     (i id : Nat) (out : Outcome) (done : Committed (actual i).env id out)
     (waiting : (actual i).env.results id = none) (j : Nat) (later : i ≤ j)
     (scheduled : events j = .resume id) :

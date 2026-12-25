@@ -75,11 +75,11 @@ def Spec.step (s : Spec) : Command → Spec × Decision
       match s.queue with
       | .free =>
           if kind.program && s.winner.isSome then (s, .refuse)
-          else ({s with queue := .reserved ⟨id, kind⟩}, .enqueue)
+          else ({ s with queue := .reserved ⟨id, kind⟩ }, .enqueue)
       | _ => (s, .refuse)
   | .write =>
       match s.queue with
-      | .reserved t => ({s with queue := .owed t}, .none)
+      | .reserved t => ({ s with queue := .owed t }, .none)
       | _ => (s, .none)
   | .reply success =>
       match s.queue with
@@ -90,7 +90,7 @@ def Spec.step (s : Spec) : Command → Spec × Decision
   | .abort cause _ =>
       match s.queue with
       | .free => (s, .none)
-      | .reserved t | .owed t => ({s with queue := .free}, .fail t.id cause)
+      | .reserved t | .owed t => ({ s with queue := .free }, .fail t.id cause)
   | .incoming want session report =>
       let delivery := if session then report else none
       (s, .respond delivery (if want then some delivery.isSome else none))

@@ -41,14 +41,14 @@ theorem modified (old : Calls) (i : Nat) (v : Option Invocation) (seen : List Ob
 
 theorem new_call (old : Calls) (i ch : Nat) (req : Request) (p : Phase)
     (fresh : old i = none) :
-    supported old (put old i (some {channel := ch, request := req, phase := p}))
+    supported old (put old i (some { channel := ch, request := req, phase := p }))
       [.invoked i ch req] := by
   apply modified
   · simp [fresh]
   simp [evidence]
 
 theorem write_completed (old : Calls) (i : Nat) :
-    supported old (put old i ((old i).map (fun q => {q with written := true})))
+    supported old (put old i ((old i).map (fun q => { q with written := true })))
       [.receipt i] := by
   apply modified
   · cases old i <;> exact fun _ h => h
@@ -56,16 +56,16 @@ theorem write_completed (old : Calls) (i : Nat) :
 
 theorem phase_changed (old : Calls) (i : Nat) (p : Invocation → Phase)
     (seen : List Observation) :
-    supported old (put old i ((old i).map (fun q => {q with phase := p q}))) seen := by
+    supported old (put old i ((old i).map (fun q => { q with phase := p q }))) seen := by
   apply modified
   · cases old i <;> exact fun _ h => h
   cases old i <;> exact fun _ h => Or.inl h
 
 theorem settled (old mid : Calls) (i : Nat) (out : Outcome)
     (before : supported old mid [.settled i out]) :
-    supported old (put mid i ((mid i).map (fun q => {q with decision := some out})))
+    supported old (put mid i ((mid i).map (fun q => { q with decision := some out })))
       [.settled i out] := by
-  have step : supported mid (put mid i ((mid i).map (fun q => {q with decision := some out})))
+  have step : supported mid (put mid i ((mid i).map (fun q => { q with decision := some out })))
       [.settled i out] := by
     apply modified
     · cases mid i <;> exact fun _ h => h
@@ -133,7 +133,7 @@ theorem evidence_origin (events : Nat → Event) (seen : Nat → List Observatio
 
 theorem success_evidence (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (id i : Nat) (ok : .result id (.returned true) ∈ seen i) :
     ∃ ch req, ((stateAt events i).env.calls id).map origin = some (ch, req) ∧
       Previously seen i (.invoked id ch req) ∧ Previously seen i (.receipt id) ∧

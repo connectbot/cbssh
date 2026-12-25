@@ -47,14 +47,14 @@ theorem no_traffic (w : Abstract) (ev : Event) (halted : stopped w.env) :
 
 theorem shutdown_silent (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (i cause : Nat) (live : (actual i).env.disconnected = none)
     (stop : events i = .shutdown cause) :
     ∀ j, i < j → stopped (actual j).env ∧ quiet (seen j) := by
   have linked := infinite_refinement events actual seen start runs
   intro j later
   have halted : stopped (stateAt events j).env := by
-    change i+1 ≤ j at later
+    change i + 1 ≤ j at later
     induction later with
     | refl =>
         rw [(linked i).1] at live

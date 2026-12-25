@@ -37,13 +37,13 @@ def accepts (actual expected : Option Nat) : Bool :=
 def spec (s : Cursor) : Input → Outcome
   | .admit =>
     if s.spent < limit then
-      returned (.i (wire (s.spent+1))) [.put .allocatedRequests (.l (s.spent+1))]
+      returned (.i (wire (s.spent + 1))) [.put .allocatedRequests (.l (s.spent + 1))]
     else returned .nil
   | .checkKind x y => boolResult (accepts x y)
 
 def advance (s : Cursor) (i : Input) (o : Outcome) : Cursor :=
   match i, o with
-  | .admit, ⟨.returns (.i id), [.put .allocatedRequests (.l n)]⟩ => ⟨n,id :: s.issued⟩
+  | .admit, ⟨.returns (.i id), [.put .allocatedRequests (.l n)]⟩ => ⟨n, id :: s.issued⟩
   | _, _ => s
 
 def allowed (_ : Cursor) (_ : Input) := True
@@ -59,14 +59,14 @@ theorem preserves (s : Cursor) (i : Input) (h : valid s) (_ : allowed s i) :
       simp only [advance, returned, valid, List.nodup_cons]
       refine ⟨by bounds, by bounds, ⟨?_, unique⟩, ?_⟩
       · intro seen
-        obtain ⟨x,hx,bound,eq⟩ := prev _ seen
-        have ne := (distinct (x := s.spent+1) (y := x) (by bounds) (by bounds)).mp eq
+        obtain ⟨x, hx, bound, eq⟩ := prev _ seen
+        have ne := (distinct (x := s.spent + 1) (y := x) (by bounds) (by bounds)).mp eq
         bounds
       · intro id member
-        rcases List.mem_cons.mp member with eq|tail
-        · exact ⟨s.spent+1, by bounds, by bounds, eq⟩
-        · obtain ⟨x,hx,bound,eq⟩ := prev id tail
-          exact ⟨x,hx,by bounds,eq⟩
+        rcases List.mem_cons.mp member with eq | tail
+        · exact ⟨s.spent + 1, by bounds, by bounds, eq⟩
+        · obtain ⟨x, hx, bound, eq⟩ := prev id tail
+          exact ⟨x, hx, by bounds, eq⟩
     · exact h
 
 end VM.Sftp

@@ -24,14 +24,14 @@ def busy (e : Env) (n r : Nat) :=
   e.disconnected.isSome || e.live.any (fun l => l.localId == n || l.peer == r)
 
 theorem admitted (e : Env) (l : Link) (h : ¬busy e l.localId l.peer = true) :
-    insertLink (index e) l = some (index {e with live := l :: e.live}, true) := by
-  obtain ⟨opened,free,unused⟩ := (absent_pair e _ _).mpr h
+    insertLink (index e) l = some (index { e with live := l :: e.live }, true) := by
+  obtain ⟨opened, free, unused⟩ := (absent_pair e _ _).mpr h
   unfold insertLink attempt
   rw [insertExact]
   simp only [VM.Registry.insert, entry, opened, free, unused, and_self, ↓reduceIte]
   change some (Index.mk (index e).closed
-    ((number l.localId,l.generation) :: erase (index e).owners (number l.localId))
-    ((number l.peer,number l.localId) :: erase (index e).peers (number l.peer)), true) = _
+    ((number l.localId, l.generation) :: erase (index e).owners (number l.localId))
+    ((number l.peer, number l.localId) :: erase (index e).peers (number l.peer)), true) = _
   rw [erase_absent _ _ free, erase_absent _ _ unused]
   rfl
 
@@ -61,7 +61,7 @@ def unregister (s : Index) (l : Link) (caller : Nat) : Option Index := do
 theorem stale_unregister (s : Index) (l : Link) (caller : Nat) (old : l.generation ≠ caller) :
     unregister s l caller = some s := by
   unfold unregister
-  rw [ownsChannel, if_pos (by simp [entry,old])]
+  rw [ownsChannel, if_pos (by simp [entry, old])]
   rfl
 
 theorem erase_entries (e : Env) (ok : e.consistent) (l : Link) (mem : l ∈ e.live) :
@@ -69,7 +69,7 @@ theorem erase_entries (e : Env) (ok : e.consistent) (l : Link) (mem : l ∈ e.li
       (e.live.filter (·.localId != l.localId)).map byNumber ∧
     erase (index e).peers (number l.peer) =
       (e.live.filter (·.localId != l.localId)).map byPeer := by
-  have owner := ok l.binding (List.mem_map.mpr ⟨l,mem,rfl⟩)
+  have owner := ok l.binding (List.mem_map.mpr ⟨l, mem, rfl⟩)
   simp only [erase, index, List.filter_map]
   constructor
   · apply congrArg (List.map byNumber)
@@ -81,7 +81,7 @@ theorem erase_entries (e : Env) (ok : e.consistent) (l : Link) (mem : l ∈ e.li
     apply List.filter_congr
     intro x belongs
     have same : x.peer = l.peer ↔ x.localId = l.localId := by
-      have uniq := owner.2.2 x.binding (List.mem_map.mpr ⟨x,belongs,rfl⟩)
+      have uniq := owner.2.2 x.binding (List.mem_map.mpr ⟨x, belongs, rfl⟩)
       exact ⟨fun h => congrArg Binding.localId (uniq (.inl h)),
         fun h => congrArg Binding.peer (uniq (.inr h))⟩
     apply Bool.eq_iff_iff.mpr
@@ -89,7 +89,7 @@ theorem erase_entries (e : Env) (ok : e.consistent) (l : Link) (mem : l ∈ e.li
 
 theorem unregistered (e : Env) (ok : e.consistent) (l : Link) (mem : l ∈ e.live) :
     unregister (index e) l l.generation =
-      some (index {e with live := e.live.filter (·.localId != l.localId)}) := by
+      some (index { e with live := e.live.filter (·.localId != l.localId) }) := by
   have pair := local_agrees e ok l mem
   have removed := erase_entries e ok l mem
   let removal := Input.remove (entry l)
@@ -112,7 +112,7 @@ def disconnect (s : Index) : Option Index := do
   let out ← step s .detach
   return advance s .detach out
 
-theorem disconnected (s : Index) : disconnect s = some ⟨true,[],[]⟩ := by
+theorem disconnected (s : Index) : disconnect s = some ⟨true, [], []⟩ := by
   rw [disconnect, detachLocked]
   rfl
 

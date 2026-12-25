@@ -48,7 +48,7 @@ inductive History {S I : Type} (step : S → I → Option Outcome)
   | nil (s) : History step advance allowed s [] s
   | cons {s i o rest last} : allowed s i → step s i = some o →
       History step advance allowed (advance s i o) rest last →
-      History step advance allowed s ((i,o) :: rest) last
+      History step advance allowed s ((i, o) :: rest) last
 
 /-- Forward simulation for arbitrary finite histories, hence each observable
     finite prefix of an infinite run. Makes no fairness or termination claim. -/

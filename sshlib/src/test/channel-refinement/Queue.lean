@@ -9,7 +9,7 @@ variable {a : Ledger} {past : Observation → Prop}
 
 theorem requeue (h : Coherent a past) (rest : List Packet)
     (same : ∀ ch, waiting ch rest = waiting ch a.queue) :
-    Coherent {a with queue := rest} past := by
+    Coherent { a with queue := rest } past := by
   refine ⟨?_, h.bound, h.unique, ?_, h.issued⟩
   · intro ch ge
     exact (same ch).trans (h.fresh ch ge)

@@ -28,10 +28,10 @@ def bySide {α : Type} (d : Side) (outbound inbound : α) : α :=
 
 def transfer (d : Side) (io : Nat) : Material → Outcome
   | .aead a => finished [
-    .call (bySide d .enableSendAead .enableReceiveAead) [.obj io,.obj a],
+    .call (bySide d .enableSendAead .enableReceiveAead) [.obj io, .obj a],
     .put (bySide d .outbound .inbound) .nil]
   | .pair c m etm => finished [
-    .call (bySide d .enableSendEncryption .enableReceiveEncryption) [.obj io,.obj c,.obj m,bit etm],
+    .call (bySide d .enableSendEncryption .enableReceiveEncryption) [.obj io, .obj c, .obj m, bit etm],
     .put (bySide d .outboundCipher .inboundCipher) .nil, .put (bySide d .outboundMac .inboundMac) .nil]
 
 def installAead (d : Side) (io : Nat) : Option Nat → Outcome
@@ -94,9 +94,9 @@ structure Epochs where
 def selected (s : Epochs) (d : Side) : Direction := bySide d s.outbound s.inbound
 
 def providers : Option Material → Option Nat × Option Nat × Option Nat
-  | none => (none,none,none)
-  | some (.aead x) => (some x,none,none)
-  | some (.pair x y _) => (none,some x,some y)
+  | none => (none, none, none)
+  | some (.aead x) => (some x, none, none)
+  | some (.pair x y _) => (none, some x, some y)
 
 inductive Input where
   | beginKex
@@ -118,29 +118,29 @@ def advance (s : Epochs) (i : Input) (o : Outcome) : Epochs :=
     | some (.put .keyExchanges (.i n)) => n
     | _ => s.holds
   match i, o.exit with
-  | .beginKex, .done => {s with holds := depth}
-  | .switch .send k _, .done => {s with holds := depth, outbound := ⟨some k,s.outbound.generation+1⟩}
-  | .switch .receive k _, .done => {s with inbound := ⟨some k,s.inbound.generation+1⟩}
+  | .beginKex, .done => { s with holds := depth }
+  | .switch .send k _, .done => { s with holds := depth, outbound := ⟨some k, s.outbound.generation + 1⟩ }
+  | .switch .receive k _, .done => { s with inbound := ⟨some k, s.inbound.generation + 1⟩ }
   | _, _ => s
 
 /-- Flatten a successful switch in invocation order. Both the external
     calls and the stores performed inside their checked bodies are visible. -/
 def switchLog (s : Epochs) (d : Side) (k : Material) (ctx : Context) : List Effect :=
-  let (a,c,m) := providers (selected s d).active
+  let (a, c, m) := providers (selected s d).active
   let move := (transfer d ctx.io k).effects
   let outer := (callback d ctx).effects
   outer.take 1 ++ move.take 1 ++ (replace d a c m k).effects ++ move.drop 1 ++
     (outer.drop 1).take 1 ++
     (if ctx.strict then (outer.drop 2).take 1 ++ (reset d).effects else []) ++
-    bySide d [.call .completeKex [.obj ctx.writer], .put .keyExchanges (.i (s.holds-1))] []
+    bySide d [.call .completeKex [.obj ctx.writer], .put .keyExchanges (.i (s.holds - 1))] []
 
 def spec (s : Epochs) : Input → Outcome
-  | .beginKex => finished [.put .keyExchanges (.i (s.holds+1))]
+  | .beginKex => finished [.put .keyExchanges (.i (s.holds + 1))]
   | .switch d k ctx => finished (switchLog s d k ctx)
 
 theorem sendDepth (s : Epochs) (k : Material) (ctx : Context) :
-    (switchLog s .send k ctx).getLast? = some (.put .keyExchanges (.i (s.holds-1))) := by
-  simp [switchLog,bySide,List.getLast?_append]
+    (switchLog s .send k ctx).getLast? = some (.put .keyExchanges (.i (s.holds - 1))) := by
+  simp [switchLog, bySide, List.getLast?_append]
 
 theorem preserves (s : Epochs) (i : Input) (h : valid s) (enabled : allowed s i) :
     valid (advance s i (spec s i)) := by
@@ -148,7 +148,7 @@ theorem preserves (s : Epochs) (i : Input) (h : valid s) (enabled : allowed s i)
   cases i with
   | beginKex =>
     simp only [allowed] at enabled
-    simp [advance,spec,finished]
+    simp [advance, spec, finished]
     bounds
   | switch d k ctx =>
     cases d <;> simp only [allowed] at enabled <;>

@@ -63,15 +63,15 @@ theorem finite_refinement (w : Abstract) (events : List Event) :
 
 def stateAt (events : Nat → Event) : Nat → Abstract
   | 0 => initial
-  | i+1 => (abstractStep (stateAt events i) (events i)).1
+  | i + 1 => (abstractStep (stateAt events i) (events i)).1
 
 /-- Any infinite run is matched by *one* abstract execution with the same
     observations at every index, including an unfair, permanently stalled run. -/
 theorem infinite_refinement (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i)) :
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i)) :
     ∀ i, actual i = image (stateAt events i) ∧
-         abstractStep (stateAt events i) (events i) = (stateAt events (i+1), seen i) := by
+         abstractStep (stateAt events i) (events i) = (stateAt events (i + 1), seen i) := by
   have linked (i : Nat) : actual i = image (stateAt events i) := by
     induction i with
     | zero => exact start
@@ -90,7 +90,7 @@ theorem infinite_refinement (events : Nat → Event) (actual : Nat → Concrete)
 theorem all_schedules (events : Nat → Event) :
     ∃ actual : Nat → Concrete, actual 0 = image initial ∧
       ∀ i, concreteStep (actual i) (events i) =
-        some (actual (i+1), (abstractStep (stateAt events i) (events i)).2) :=
+        some (actual (i + 1), (abstractStep (stateAt events i) (events i)).2) :=
   ⟨fun i => image (stateAt events i), rfl, fun i => step_refines (stateAt events i) (events i)⟩
 
 end SSH

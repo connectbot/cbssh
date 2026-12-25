@@ -29,7 +29,7 @@ theorem retained_change (old : Calls) (i : Nat) (v : Option Invocation) (obs : L
   · exact ⟨q, by simp [put, eq, present], fun h => h, .inl rfl⟩
 
 theorem retains_phase (old : Calls) (i : Nat) (f : Invocation → Phase) (obs : List Observation) :
-    Retained old (put old i ((old i).map (fun q => {q with phase := f q}))) obs := by
+    Retained old (put old i ((old i).map (fun q => { q with phase := f q }))) obs := by
   apply retained_change
   intro q h
   rw [h, Option.map_some]
@@ -37,12 +37,12 @@ theorem retains_phase (old : Calls) (i : Nat) (f : Invocation → Phase) (obs : 
 
 theorem retains_settlement (old mid : Calls) (i : Nat) (out : Outcome)
     (before : Retained old mid [.settled i out]) :
-    Retained old (put mid i ((mid i).map fun q => {q with decision := some out})) [.settled i out] := by
+    Retained old (put mid i ((mid i).map fun q => { q with decision := some out })) [.settled i out] := by
   intro id q present
   obtain ⟨r, found, written, answer⟩ := before id q present
   by_cases same : id = i
   · subst i
-    exact ⟨{r with decision := some out}, by simp [put, found], written, .inr ⟨out, by simp⟩⟩
+    exact ⟨{ r with decision := some out }, by simp [put, found], written, .inr ⟨out, by simp⟩⟩
   · exact ⟨r, by simp [put, same, found], written, answer⟩
 
 set_option maxHeartbeats 1500000

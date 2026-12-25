@@ -34,7 +34,7 @@ def body (result : Option Outcome) : Option (List Effect) :=
 def step (s : Epochs) : Input → Option Outcome
   | .beginKex => Writer.step s.holds .beginKex
   | .switch d k ctx => do
-    let (a,c,m) := providers (selected s d).active
+    let (a, c, m) := providers (selected s d).active
     let calls ← body (outer d ctx)
     let moved ← body (pendingStep d ctx.io k)
     let installed ← body (enable d a c m k)
@@ -46,14 +46,14 @@ def step (s : Epochs) : Input → Option Outcome
     some (finished (first ++ rest.take beforeGate ++ resetLog ++ rest.drop beforeGate ++ release))
 
 theorem beginExact (s : Epochs) (h : valid s) (enabled : allowed s .beginKex) :
-    Writer.step s.holds .beginKex = some (finished [.put .keyExchanges (.i (s.holds+1))]) := by
-  have bound : Writer.valid s.holds := ⟨h.1,h.2.1⟩
+    Writer.step s.holds .beginKex = some (finished [.put .keyExchanges (.i (s.holds + 1))]) := by
+  have bound : Writer.valid s.holds := ⟨h.1, h.2.1⟩
   rw [Writer.exactStep _ .beginKex bound trivial]
   simp only [Writer.spec, if_pos (show s.holds < 2147483647 from enabled)]
 
 theorem releaseExact (s : Epochs) (h : valid s) (enabled : 0 < s.holds) :
-    Writer.step s.holds .releaseGate = some (finished [.put .keyExchanges (.i (s.holds-1))]) := by
-  have bound : Writer.valid s.holds := ⟨h.1,h.2.1⟩
+    Writer.step s.holds .releaseGate = some (finished [.put .keyExchanges (.i (s.holds - 1))]) := by
+  have bound : Writer.valid s.holds := ⟨h.1, h.2.1⟩
   rw [Writer.exactStep _ .releaseGate bound trivial]
   simp only [Writer.spec, if_pos enabled]
 
@@ -62,7 +62,7 @@ theorem exactStep (s : Epochs) (i : Input) (h : valid s) (e : allowed s i) :
   cases i with
   | beginKex => exact beginExact s h e
   | switch d k ctx =>
-    rcases ctx with ⟨io,p,w,compressor,immediate,strict⟩
+    rcases ctx with ⟨io, p, w, compressor, immediate, strict⟩
     cases d with
     | send =>
       cases strict <;> cases k <;>

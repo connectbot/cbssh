@@ -139,20 +139,20 @@ def Env.resume (e : Env) (id : Nat) : Tick := Id.run do
   return e.finish id out
 
 def Env.settle (e : Env) (id : Nat) (out : Outcome) : Tick :=
-  (e.updateCall id (fun q => {q with decision := some out}), [.settled id out])
+  (e.updateCall id (fun q => { q with decision := some out }), [.settled id out])
 
 def Env.report (e : Env) (link : Link) (out : Exit) : Tick :=
   let ch := link.generation
   if link.session && (e.exits ch).isNone then
-    ({e with exits := put e.exits ch (some out)}, [.exit ch out])
+    ({ e with exits := put e.exits ch (some out) }, [.exit ch out])
   else (e, [])
 
 def Env.enqueue (e : Env) (p : Packet) : Tick :=
   if e.writerFailure.isSome then (e, [])
-  else ({e with queue := e.queue ++ [p]}, [.queued p])
+  else ({ e with queue := e.queue ++ [p] }, [.queued p])
 
 def Env.violation (e : Env) (n : Nat) : Tick :=
-  ({e with protocolError := true}, [.violation n])
+  ({ e with protocolError := true }, [.violation n])
 
 def abort (e : Env) (ch cause : Nat) (peerClose : Bool := false) : Script Tick :=
   .call ch (.abort cause peerClose) fun d =>
@@ -168,17 +168,17 @@ def Env.offer (e : Env) (id : Nat) (q : Invocation) (link : Link)
   match decision with
   | .enqueue =>
       if let some why := error then
-        let failed := e.updateCall id (fun c => {c with phase := .failed why})
+        let failed := e.updateCall id (fun c => { c with phase := .failed why })
         if req.want then abort failed q.channel why else return (failed, [])
       else
-        let sent := e.updateCall id (fun c => {c with phase := .admitted})
+        let sent := e.updateCall id (fun c => { c with phase := .admitted })
         return sent.enqueue (.request q.channel link.peer id req)
-  | _ => return (e.updateCall id (fun c => {c with phase := .refused}), [])
+  | _ => return (e.updateCall id (fun c => { c with phase := .refused }), [])
 
 def Env.dispatch (e : Env) (id : Nat) (error : Option Nat) : Script Tick := do
   let some q := e.calls id | return (e, [])
   if q.phase != .selected || e.disconnected.isSome then return (e, [])
-  let refused := (e.updateCall id (fun c => {c with phase := .refused}), [])
+  let refused := (e.updateCall id (fun c => { c with phase := .refused }), [])
   let some link := e.byHandle q.channel | return refused
   if !link.session || e.closeRequested q.channel then return refused
   e.offer id q link error
@@ -189,18 +189,18 @@ def Env.writer (e : Env) : Script Tick := do
   if let .request ch _ _ req := packet then
     if req.want then
       let _ ← Script.call ch .write Script.done
-  return ({e with active := some packet, queue := rest}, [.writing packet])
+  return ({ e with active := some packet, queue := rest }, [.writing packet])
 
 def Env.receipt (e : Env) : Tick :=
-  let idle := {e with active := none}
+  let idle := { e with active := none }
   match e.active with
   | some (.request _ _ id _) =>
-      (idle.updateCall id (fun q => {q with written := true}), [.receipt id])
+      (idle.updateCall id (fun q => { q with written := true }), [.receipt id])
   | _ => (idle, [])
 
 def Env.failWrites (e : Env) (cause : Nat) : Env :=
   if e.writerFailure.isSome then e
-  else {e with writerFailure := some cause, active := none, queue := []}
+  else { e with writerFailure := some cause, active := none, queue := [] }
 
 def Env.reply (e : Env) (n : Nat) (ok : Bool) : Script Tick := do
   let some link := e.byLocal n | return e.violation n
@@ -224,14 +224,14 @@ def Env.incoming (e : Env) (n : Nat) (want : Bool) (info : Option Nat) : Script 
 
 def Env.close (e : Env) (ch : Nat) (sent : Bool) : Tick := Id.run do
   if ch >= e.next then return (e, [])
-  let closing := {e with closeRequested := put e.closeRequested ch true}
+  let closing := { e with closeRequested := put e.closeRequested ch true }
   let some link := e.byHandle ch | return (closing, [])
   if !sent then return (closing, [])
-  let live := e.live.map fun l => if l.generation == ch then {l with sentClose := true} else l
-  return Env.report {closing with live} link .unknown
+  let live := e.live.map fun l => if l.generation == ch then { l with sentClose := true } else l
+  return Env.report { closing with live } link .unknown
 
 def retire (e : Env) (l : Link) (cause : Nat) (peerClose : Bool) : Script Tick :=
-  abort {e with finishing := l :: e.finishing} l.generation cause peerClose
+  abort { e with finishing := l :: e.finishing } l.generation cause peerClose
 
 def schedule (e : Env) : Event → Script Tick
   | .open n peer session =>
@@ -240,21 +240,21 @@ def schedule (e : Env) : Event → Script Tick
       else
         let l : Link := { generation := e.next, localId := n, peer, session }
         let peers := put e.peerNumber e.next peer
-        let opened := {e with next := e.next + 1, live := l :: e.live, peerNumber := peers}
+        let opened := { e with next := e.next + 1, live := l :: e.live, peerNumber := peers }
         .create e.next (.done (opened, []))
   | .invoke id ch req valid =>
       if (e.calls id).isSome || ch >= e.next then .done (e, [])
       else
         let phase := if valid && !e.closeRequested ch then Phase.submitted else Phase.refused
-        let call := some {channel := ch, request := req, phase : Invocation}
-        .done ({e with calls := put e.calls id call}, [.invoked id ch req])
+        let call := some { channel := ch, request := req, phase : Invocation }
+        .done ({ e with calls := put e.calls id call }, [.invoked id ch req])
   | .select id =>
       if (e.results id).isSome then .done (e, [])
       else .done (e.updateCall id (fun q =>
-        if q.phase == .submitted then {q with phase := .selected} else q), [])
+        if q.phase == .submitted then { q with phase := .selected } else q), [])
   | .prepareFailed id cause =>
       .done (e.updateCall id (fun q =>
-        if q.phase == .selected then {q with phase := .failed cause} else q), [])
+        if q.phase == .selected then { q with phase := .failed cause } else q), [])
   | .dispatch id error => e.dispatch id error
   | .resume id => .done (e.resume id)
   | .cancel id => .done (e.finish id .cancelled)
@@ -275,22 +275,22 @@ def schedule (e : Env) : Event → Script Tick
       if e.protocolError || e.disconnected.isSome then .done (e, [])
       else match e.byLocal n with
       | none => .done (e.violation n)
-      | some link => retire {e with live := e.live.filter (·.localId != n)} link cause true
+      | some link => retire { e with live := e.live.filter (·.localId != n) } link cause true
   | .shutdown cause =>
       if e.disconnected.isSome then .done (e, [])
       else
         -- The registry unpublishes all its entries at once. Subsequent
         -- completions and caller continuations can run in arbitrary order.
-        .done ({e.failWrites cause with disconnected := some cause, live := [], retiring := e.live}, [])
+        .done ({ e.failWrites cause with disconnected := some cause, live := [], retiring := e.live }, [])
   | .retire ch =>
       match e.disconnected, e.retiring.find? (·.generation == ch) with
       | some cause, some link =>
-          retire {e with retiring := e.retiring.filter (·.generation != ch)} link cause false
+          retire { e with retiring := e.retiring.filter (·.generation != ch) } link cause false
       | _, _ => .done (e, [])
   | .finishExit ch =>
       match e.finishing.find? (·.generation == ch) with
       | some link =>
-          let next := {e with finishing := e.finishing.filter (·.generation != ch)}
+          let next := { e with finishing := e.finishing.filter (·.generation != ch) }
           .done (next.report link .unknown)
       | _ => .done (e, [])
   | .idle => .done (e, [])

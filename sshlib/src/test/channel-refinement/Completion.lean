@@ -16,7 +16,7 @@ variable {events : Nat → Event} {seen : Nat → List Observation}
 include outputs in
 theorem recorded_receipt (id ack i : Nat) (recorded : .receipt id ∈ seen ack) (later : ack < i) :
     ∃ q, (stateAt events i).env.calls id = some q ∧ q.written = true := by
-  change ack+1 ≤ i at later
+  change ack + 1 ≤ i at later
   induction later with
   | refl =>
       have trace := wire_trace outputs
@@ -28,7 +28,7 @@ theorem recorded_receipt (id ack i : Nat) (recorded : .receipt id ∈ seen ack) 
       have source := stable_call events id a ack _ (Nat.le_of_lt (Nat.lt_trans earlier sa))
         (by rw [called, Option.map_some, label])
       obtain ⟨r, found, _⟩ := Option.map_eq_some_iff.mp source
-      exact ⟨{r with written := true}, by
+      exact ⟨{ r with written := true }, by
         simp [stateAt, event, abstractStep, schedule, Env.receipt, Env.updateCall, referenceRun,
           active, found, put], rfl⟩
   | @step k _ ih =>
@@ -48,12 +48,12 @@ theorem record_peer (w : Abstract) (id n : Nat) (b : Bool) (l : Link) (q : Invoc
       simp [abstractStep, schedule, stopped, Env.reply, found, session, pure, Env.violation,
         referenceRun] at said
   | true =>
-      exact ⟨{q with decision := some (.returned b)}, by
+      exact ⟨{ q with decision := some (.returned b) }, by
         simp [abstractStep, schedule, stopped, Env.reply, found, session, pure, bind, Script.bind,
           referenceRun, Spec.step, owed, Env.settle, Env.updateCall, call, put], rfl⟩
 
 theorem recorded_decision {actual : Nat → Concrete} (start : actual 0 = image initial)
-    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i + 1), seen i))
     (id d i : Nat) (b : Bool) (answer : .settled id (.returned b) ∈ seen d) (later : d < i) :
     ∃ q, (stateAt events i).env.calls id = some q ∧ q.phase = .admitted ∧
       q.request.want = true ∧ q.decision = some (.returned b) := by
@@ -68,7 +68,7 @@ theorem recorded_decision {actual : Nat → Concrete} (start : actual 0 = image 
   have stored : ∃ r, (stateAt events i).env.calls id = some r ∧
       r.decision = some (.returned b) := by
     clear accepted fromCall
-    change d+1 ≤ i at later
+    change d + 1 ≤ i at later
     induction later with
     | refl =>
         obtain ⟨q, call, same⟩ := Option.map_eq_some_iff.mp called
@@ -125,7 +125,7 @@ theorem waiting_before (j id : Nat) (silent : ∀ k, k < j → ∀ value, .resul
     cancellation or result is excluded by the last premise. -/
 theorem peer_delivery (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i + 1), seen i))
     (id d ack j : Nat) (ok : Bool) (answer : .settled id (.returned ok) ∈ seen d)
     (receipt : .receipt id ∈ seen ack) (responded : d < j) (written : ack < j)
     (scheduled : events j = .resume id)

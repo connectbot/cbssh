@@ -12,50 +12,51 @@ open VM.Registry hiding bind put
     rejection. No link may be created by a failed JVM insert. -/
 def publication (s : Index) (e : Env) : Event → Option (Index × Event)
   | .open n r kind => do
-    let (s',accepted) ← publishLink s ⟨e.next,n,r,kind,false⟩
-    return (s',if accepted then .open n r kind else .idle)
+    let (s', accepted) ← publishLink s ⟨e.next, n, r, kind, false⟩
+    return (s', if accepted then .open n r kind else .idle)
   | .remoteClose n why => do
     let ev := Event.remoteClose n why
-    if e.protocolError || e.disconnected.isSome then return (s,ev)
-    let some l := e.byLocal n | return (s,ev)
+    if e.protocolError || e.disconnected.isSome then return (s, ev)
+    let some l := e.byLocal n | return (s, ev)
     let s' ← unregister s l l.generation
-    return (s',ev)
+    return (s', ev)
   | .shutdown why => do
-    if e.disconnected.isSome then return (s,.shutdown why)
+    if e.disconnected.isSome then return (s, .shutdown why)
     let s' ← disconnect s
-    return (s',.shutdown why)
-  | ev => some (s,ev)
+    return (s', .shutdown why)
+  | ev => some (s, ev)
 
 /-- Compute the registry effects of the scheduler independently of the JVM. -/
 def published (e : Env) : Event → Index
   | .open n p kind =>
     if busy e n p then index e
-    else index {e with live := ⟨e.next,n,p,kind,false⟩ :: e.live}
+    else index { e with live := ⟨e.next, n, p, kind, false⟩ :: e.live }
   | .remoteClose n _ =>
     if e.protocolError || e.disconnected.isSome then index e
     else match e.byLocal n with
-    | some _ => index {e with live := e.live.filter (·.localId != n)}
+    | some _ => index { e with live := e.live.filter (·.localId != n) }
     | none => index e
-  | .shutdown _ => if e.disconnected.isSome then index e else ⟨true,[],[]⟩
+  | .shutdown _ => if e.disconnected.isSome then index e else ⟨true, [], []⟩
   | _ => index e
 
 theorem publication_refines (e : Env) (ok : e.consistent) (ev : Event) :
     ∃ actual, publication (index e) e ev = some (published e ev, actual) ∧
       schedule e actual = schedule e ev := by
-  cases ev <;> try exact ⟨_,rfl,rfl⟩
+  cases ev <;> try exact ⟨_, rfl, rfl⟩
   case «open» n peer kind =>
-    let l : Link := ⟨e.next,n,peer,kind,false⟩
+    let l : Link := ⟨e.next, n, peer, kind, false⟩
     by_cases h : busy e n peer = true
-    · refine ⟨.idle,?_,?_⟩
-      · rw [publication,publish_link,declined e l h,published,if_pos h]
+    · refine ⟨.idle, ?_, ?_⟩
+      · rw [publication, publish_link, declined e l h, published, if_pos h]
         rfl
-      · simp only [schedule, if_pos (show (e.disconnected.isSome || e.live.any (fun l => l.localId == n || l.peer == peer)) = true from h)]
-    · refine ⟨.open n peer kind,?_,rfl⟩
-      rw [publication,publish_link,admitted e l h,published,if_neg h]
+      · simp only [schedule, if_pos (show (e.disconnected.isSome ||
+          e.live.any (fun l => l.localId == n || l.peer == peer)) = true from h)]
+    · refine ⟨.open n peer kind, ?_, rfl⟩
+      rw [publication, publish_link, admitted e l h, published, if_neg h]
       rfl
   case remoteClose n why =>
-    refine ⟨.remoteClose n why,?_,rfl⟩
-    simp only [publication,published]
+    refine ⟨.remoteClose n why, ?_, rfl⟩
+    simp only [publication, published]
     split
     · rfl
     · cases found : e.byLocal n with
@@ -66,12 +67,12 @@ theorem publication_refines (e : Env) (ok : e.consistent) (ev : Event) :
         rw [localEq] at removed
         simp [removed]
   case shutdown why =>
-    refine ⟨.shutdown why,?_,rfl⟩
-    simp only [publication,published,disconnected]
+    refine ⟨.shutdown why, ?_, rfl⟩
+    simp only [publication, published, disconnected]
     split <;> rfl
 
 theorem mark_close (e : Env) (ch : Nat) :
-    index {e with live := e.live.map (fun l => if l.generation == ch then {l with sentClose := true} else l)}
+    index { e with live := e.live.map (fun l => if l.generation == ch then { l with sentClose := true } else l) }
       = index e := by
   simp only [index, List.map_map]
   congr 1 <;> rw [List.map_inj_left] <;> intro l _ <;>

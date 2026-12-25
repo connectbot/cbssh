@@ -104,16 +104,16 @@ theorem ExitStep.observed (step : ExitStep e ev v) (ch : Nat) (x : Exit)
 
 theorem exit_once (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (ch i : Nat) (x : Exit) (published : .exit ch x ∈ seen i) :
     ExitSource (actual i).env (events i) ch x ∧
       ∀ j, i < j → (actual j).env.exits ch = some x ∧ ∀ y, .exit ch y ∉ seen j := by
   have linked := infinite_refinement events actual seen start runs
   have rule (k : Nat) : ExitStep (actual k).env (events k)
-      (exitView ((actual (k+1)).env, seen k)) := by
+      (exitView ((actual (k + 1)).env, seen k)) := by
     have ok := exit_boundary (stateAt events k) (events k)
     rw [(linked k).2] at ok
-    rw [(linked k).1, (linked (k+1)).1]
+    rw [(linked k).1, (linked (k + 1)).1]
     exact ok
   have now := (rule i).observed ch x (List.mem_filterMap.mpr ⟨_, published, rfl⟩)
   refine ⟨now.2.2, ?_⟩
