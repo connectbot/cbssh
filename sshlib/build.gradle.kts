@@ -117,6 +117,7 @@ fun TaskContainer.registerTlcCheck(
     configFile: String,
     tlaFile: String,
     stateSubdir: String? = null,
+    workers: Int = 1,
     configure: (JavaExec.() -> Unit)? = null,
 ): TaskProvider<JavaExec> = register<JavaExec>(name) {
     group = "verification"
@@ -133,7 +134,7 @@ fun TaskContainer.registerTlcCheck(
 
     args(
         "-workers",
-        "1",
+        workers.toString(),
         "-metadir",
         metaDir,
         "-config",
@@ -202,6 +203,7 @@ tasks.registerTlcCheck(
     description = "Checks the generated SSH lifecycle model with TLC",
     configFile = "SshClientStateMachine.cfg",
     tlaFile = "SshClientStateMachine.tla",
+    workers = 4,
 )
 
 listOf(
@@ -213,6 +215,7 @@ listOf(
         description = "Checks the generated SSH lifecycle model with the $profile hostile environment",
         configFile = configFile,
         tlaFile = "SshClientStateMachine.tla",
+        workers = 4,
         stateSubdir = "ssh-${profile.lowercase()}",
     )
 }
@@ -419,14 +422,18 @@ tasks.named("check") {
 val verificationJava = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(17))
 }
-// Python receives a classpath string in doFirst. Depend on the file collection
-// so a standalone replay also builds runtime artifacts such as :protocol:jar.
-val replayClasspath = sourceSets.test.get().runtimeClasspath
+// All clean formal witnesses start with the same two archives as publication.
+// Keep test output and external dependencies, never loose production classes.
+val verificationLibrary = tasks.named<Jar>("jar").flatMap { it.archiveFile }
+val verificationProtocol = project(":protocol").tasks.named<Jar>("jar").flatMap { it.archiveFile }
+val verifiedArchives = files(verificationLibrary, verificationProtocol)
+val replayClasspath = verifiedArchives +
+    (sourceSets.test.get().runtimeClasspath - sourceSets.main.get().output)
 listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamples", "Comparisons", "ChannelFlow", "System", "Contracts").forEach { profile ->
     tasks.register<Exec>("checkTla$profile") {
         group = "verification"
         description = "Runs isolated SSH TLC $profile checks"
-        if (profile != "Extended") dependsOn(clearFormalEvidence)
+        dependsOn(clearFormalEvidence)
         val replayKotlin = profile in setOf("Counterexamples", "ChannelFlow", "System")
         if (replayKotlin) dependsOn(replayClasspath)
         doFirst {
@@ -442,18 +449,42 @@ listOf("Reference", "Extended", "Progress", "Mutations", "Traces", "Counterexamp
     }
 }
 
+// Formal witnesses execute the packaged bytes without the coverage agent.
+kover {
+    currentProject {
+        instrumentation {
+            disabledForTestTasks.addAll("recordSshTraces", "formalKotlin")
+        }
+    }
+}
+
+// Share the required classes with the aggregation check. A filtered or
+// skipped test suite cannot contribute a complete publication receipt.
+val formalSuites = providers.fileContents(layout.projectDirectory.file("src/test/resources/tla/kotlin-suites.tsv"))
+    .asText.get().lineSequence().filterNot { it.startsWith("#") }.groupBy(
+        { it.substringAfter('\t').substringBefore('\t') },
+        { it.substringBefore('\t') },
+    )
+
+fun Test.useFormalSuites() {
+    // CI uploads these reports as evidence. Keep packet logs out of the XML.
+    reports.junitXml.includeSystemOutLog.set(false)
+    reports.junitXml.includeSystemErrLog.set(false)
+    val suites = formalSuites.getValue(name)
+    filter { suites.forEach { includeTestsMatching(it) } }
+}
+
 val recordSshTraces = tasks.register<Test>("recordSshTraces") {
     val dir = layout.buildDirectory.dir("tla/recordings")
     outputs.dir(dir)
     useJUnitPlatform()
     testClassesDirs = sourceSets.test.get().output.classesDirs
-    classpath = sourceSets.test.get().runtimeClasspath
+    classpath = replayClasspath
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("Every formal run produces fresh evidence") { true }
     javaLauncher.set(verificationJava)
     systemProperty("ssh.trace.dir", dir.get().asFile.absolutePath)
-    filter {
-        includeTestsMatching("*ConnectionBackpressureTest")
-        includeTestsMatching("*PacketWriterTest")
-    }
+    useFormalSuites()
 }
 tasks.named("checkTlaTraces") { dependsOn(recordSshTraces) }
 tasks.named("checkTlaExtended") { dependsOn(recordSshTraces) }
@@ -488,24 +519,11 @@ val formalKotlin = tasks.register<Test>("formalKotlin") {
     description = "Run Kotlin witnesses for the formal requirements register"
     useJUnitPlatform()
     testClassesDirs = sourceSets.test.get().output.classesDirs
-    classpath = sourceSets.test.get().runtimeClasspath
+    classpath = replayClasspath
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("Every formal run produces fresh evidence") { true }
     javaLauncher.set(verificationJava)
-    filter {
-        // PacketWriterTest and ConnectionBackpressureTest already run in recordSshTraces.
-        listOf(
-            "SshStateMachineFormalModelTest", "GlobalRequestStateMachineTest", "ProtocolExecutorTest", "ContinuationSchedulesTest",
-            "SshClientStateMachineTest", "SshChannelStateMachineTest", "SftpStateMachineTest",
-            "SshConnectionFlowTest", "SshConnectionCloseTest", "SshConnectionHandshakeTimeoutTest",
-            "SshMultiFactorAuthTest", "ExtInfoNegotiationTest", "PingConnectionTest",
-            "CryptoPolicyEnforcementTest", "KnownHostsVerifierTest", "HostKeyUpdateTest",
-            "SshCertificateTest", "SshKeyRevocationListTest", "Socks5HandlerTest",
-            "PacketIOTest", "PacketIOEtmTest", "KaitaiLengthValidationTest",
-            "SessionChannelTest", "ChannelDeliveryRaceTest", "SshChannelRegistryTest",
-            "ForwardingChannelTest", "ForwardingListenerTest", "SshChannelDrainTest",
-            "AgentChannelTest", "AgentProtocolTest", "AgentDestinationConstraintTest",
-            "SftpDispatcherTest", "SftpPacketIOTest", "SftpClientImplTest",
-        ).forEach { includeTestsMatching("*.$it") }
-    }
+    useFormalSuites()
 }
 
 val channelVerifierTests = tasks.register<Exec>("testChannelRefinement") {
@@ -517,7 +535,7 @@ val channelVerifierTests = tasks.register<Exec>("testChannelRefinement") {
 tasks.register<Exec>("checkChannelRefinement") {
     group = "verification"
     description = "Check the compiled SSH channel request methods and their trace refinement in Lean"
-    val library = tasks.named<Jar>("jar").flatMap { it.archiveFile }
+    val library = verificationLibrary
     dependsOn(replayClasspath, library, channelVerifierTests)
     val compiler = configurations.named("kotlinCompilerClasspath")
     val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
@@ -581,9 +599,15 @@ val testFormalCoverage = tasks.register<Exec>("testFormalCoverage") {
 
 // CI runs these groups in separate workspaces. Keep the local aggregate on
 // the same task graph so every profile contributes evidence in both modes.
-val tlaModels = tasks.register("checkTlaModels") {
+val tlaProgress = tasks.register("checkTlaProgressAndMutations") {
     group = "verification"
-    description = "Check protocol models, comparisons, progress and mutations"
+    description = "Check progress and seeded specification defects"
+    dependsOn("checkTlaMutations", "checkTlaProgress")
+}
+
+tasks.register("checkTlaProtocol") {
+    group = "verification"
+    description = "Check protocol models, comparisons and independent contracts"
     dependsOn(
         "checkSshStateMachineTla",
         "checkSshStateMachineOnPathTla",
@@ -592,10 +616,14 @@ val tlaModels = tasks.register("checkTlaModels") {
         "checkSshTerrapinTla",
         "checkTlaReference",
         "checkTlaComparisons",
-        "checkTlaMutations",
-        "checkTlaProgress",
         "checkTlaContracts",
     )
+}
+
+val tlaModels = tasks.register("checkTlaModels") {
+    group = "verification"
+    description = "Check protocol models, comparisons, progress and mutations"
+    dependsOn("checkTlaProtocol", tlaProgress)
 }
 
 val tlaKotlin = tasks.register("checkTlaKotlin") {
@@ -623,4 +651,105 @@ tasks.register("checkTla") {
     group = "verification"
     description = "Checks all TLA+ formal models and their Kotlin evidence"
     dependsOn(formalVerificationCoverage)
+}
+
+val bytecodeTests = tasks.register<Exec>("testBytecodeRefinement") {
+    group = "verification"
+    description = "Test the bytecode correspondence gate"
+    commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/bytecode", "-p", "test_*.py")
+}
+
+val bytecodeGroups = listOf("Data", "Ownership", "Transport")
+val bytecodeChecks = bytecodeGroups.map { slice ->
+    tasks.register<Exec>("checkBytecode$slice") {
+        group = "verification"
+        description = "Check $slice bytecode against independent Lean contracts and HotSpot"
+        dependsOn(replayClasspath, bytecodeTests)
+        val compiler = configurations.named("kotlinCompilerClasspath")
+        val mainClasses = layout.buildDirectory.dir("classes/kotlin/main")
+        val launcher = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) }
+        doFirst {
+            commandLine(
+                "python3",
+                "-B",
+                "src/test/bytecode/verify.py",
+                slice,
+                launcher.get().executablePath.asFile.absolutePath,
+                compiler.get().asPath,
+                replayClasspath.asPath,
+                mainClasses.get().asFile.absolutePath,
+                verificationLibrary.get().asFile.absolutePath,
+            )
+        }
+    }
+}
+
+tasks.register("checkBytecodeRefinement") {
+    group = "verification"
+    description = "Check every protocol kernel against the packaged library"
+    dependsOn(bytecodeChecks)
+}
+
+// A receipt can be written only after its checks. All producers and the
+// local aggregate use the exact same archive, source and report checks as CI.
+val evidenceScript = "src/test/python/formal_evidence.py"
+val prepareFormalInputs = tasks.register<Exec>("prepareFormalInputs") {
+    dependsOn(verifiedArchives)
+    doFirst {
+        commandLine("python3", "-B", evidenceScript, "prepare", verifiedArchives.asPath)
+    }
+}
+
+// Only jobs that execute Kotlin need the test compiler and replay dependencies.
+// Check for shadowing both before and after the JVM processes run.
+val prepareFormalReplay = tasks.register<Exec>("prepareFormalReplay") {
+    dependsOn(prepareFormalInputs, replayClasspath)
+    doFirst {
+        commandLine("python3", "-B", evidenceScript, "classpath", replayClasspath.asPath)
+    }
+}
+
+val verificationJobs = mapOf(
+    "TlaHostile" to "checkSshStateMachineHostilePeerTla",
+    "TlaModels" to "checkTlaProtocol",
+    "TlaProgress" to "checkTlaProgressAndMutations",
+    "TlaKotlin" to "checkTlaKotlin",
+    "TlaCorrespondence" to "checkTlaCorrespondence",
+    "TlaExtended" to "checkTlaExtended",
+    "Channel" to "checkChannelRefinement",
+    "CryptoProofs" to "checkCryptoVerifProofs",
+    "CryptoKotlin" to "checkCryptoVerifKotlin",
+) + bytecodeGroups.associateWith { "checkBytecode$it" }
+
+tasks.configureEach {
+    if (
+        name.startsWith("checkTla") || name.startsWith("checkSsh") || name.startsWith("checkSftp") ||
+        name.startsWith("checkCryptoVerif") || name in verificationJobs.values ||
+        name == "formalKotlin" || name == "recordSshTraces"
+    ) {
+        mustRunAfter(prepareFormalInputs, prepareFormalReplay)
+    }
+}
+
+val sealedVerification = verificationJobs.map { (job, verificationTask) ->
+    val modelsOnly = job in setOf("TlaHostile", "TlaModels", "TlaProgress", "CryptoProofs")
+    val runtime = if (modelsOnly) verifiedArchives else replayClasspath
+    tasks.register<Exec>("verify$job") {
+        group = "verification"
+        description = "Check $job and bind its evidence to the packaged archives"
+        dependsOn(if (modelsOnly) prepareFormalInputs else prepareFormalReplay, verificationTask)
+        if (job == "CryptoProofs") dependsOn(cryptoVerifTests)
+        doFirst {
+            commandLine("python3", "-B", evidenceScript, "seal", job, runtime.asPath)
+        }
+    }
+}
+
+tasks.register<Exec>("checkFormalVerification") {
+    group = "verification"
+    description = "Check the complete Lean, TLA+ and CryptoVerif evidence for publication"
+    dependsOn(sealedVerification)
+    doFirst {
+        commandLine("python3", "-B", evidenceScript, "aggregate", replayClasspath.asPath)
+    }
 }
