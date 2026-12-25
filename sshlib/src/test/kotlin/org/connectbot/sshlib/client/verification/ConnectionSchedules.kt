@@ -193,6 +193,7 @@ internal fun History.exec(ops: List<String>) = runTest {
             connection.autoDisconnectOnLastChannelClose = ops.first() != "Keep"
             val session = openSession(connection, server)
             val id = session.localChannelNumber
+            val entry = connection.registry.findByLocalRecipient(id) as SshChannelRegistry.Entry.Established.Session
             val call = backgroundScope.async(caller + CoroutineName("Caller")) {
                 runCatching { session.requestExec("echo ok") }
             }
@@ -221,11 +222,11 @@ internal fun History.exec(ops: List<String>) = runTest {
                         call.getCompleted().getOrThrow() -> "Success"
                         else -> "Refused"
                     }
-                    val pending = connection.field("pendingChannelRequests") as Map<*, *>
-                    observe(true, result, pending.containsKey(id), connection.protocolExecutor.isClosed)
+                    observe(true, result, entry.requests.hasPending(), connection.protocolExecutor.isClosed)
                 }
                 caller.finished()
-                check(call.isCompleted)
+                // A leaked slot stays Waiting even after disconnect. Report
+                // that state to the trace comparator before cancelling it.
             } finally {
                 call.cancel()
                 caller.drainCancelled()

@@ -109,6 +109,65 @@ class SshChannelDrainTest {
     }
 
     @Test
+    fun `successful exec consumes the program start even when its caller was cancelled`() = runTest {
+        fixture { connection, server ->
+            val session = openSession(connection, server)
+            val exec = backgroundScope.async { session.requestExec("echo ok") }
+            assertEquals("exec", server.awaitChannelRequest().requestType().value())
+            exec.cancel()
+            runCurrent()
+            server.sendChannelSuccess(session.localChannelNumber)
+            runCurrent()
+
+            val shell = backgroundScope.async { session.requestShell() }
+            runCurrent()
+            assertTrue(shell.isCompleted)
+            assertFalse(shell.await())
+            assertFalse(session.requestSubsystem("sftp"))
+            assertFalse(session.requestExec("echo again"))
+            assertTrue(session.sendEnv("LANG", "C", wantReply = false))
+            assertEquals("env", server.awaitChannelRequest().requestType().value())
+        }
+    }
+
+    @Test
+    fun `a refusal retires the cancelled slot and leaves the program start available`() = runTest {
+        fixture { connection, server ->
+            val session = openSession(connection, server)
+            val shell = backgroundScope.async { session.requestShell() }
+            assertEquals("shell", server.awaitChannelRequest().requestType().value())
+            shell.cancel()
+            runCurrent()
+            assertFalse(session.requestExec("busy"))
+            assertTrue(session.resizeTerminal(120, 30, 0, 0))
+            assertEquals("window-change", server.awaitChannelRequest().requestType().value())
+            server.sendChannelFailure(session.localChannelNumber)
+            runCurrent()
+
+            val retry = backgroundScope.async { session.requestSubsystem("sftp") }
+            assertEquals("subsystem", server.awaitChannelRequest().requestType().value())
+            server.sendChannelSuccess(session.localChannelNumber)
+            assertTrue(retry.await())
+            assertFalse(session.requestShell())
+        }
+    }
+
+    @Test
+    fun `local close still permits the reply owed to the outstanding request`() = runTest {
+        fixture { connection, server ->
+            val session = openSession(connection, server)
+            val shell = backgroundScope.async { session.requestShell() }
+            server.awaitChannelRequest()
+            session.close()
+            assertFalse(session.requestEnv("LANG", "C"))
+            assertEquals(SshEnums.MessageType.SSH_MSG_CHANNEL_CLOSE, server.awaitClosingPacket())
+            server.sendChannelSuccess(session.localChannelNumber)
+            server.sendChannelClose(session.localChannelNumber)
+            assertTrue(shell.await())
+        }
+    }
+
+    @Test
     fun `a no-reply environment request leaves the next exec decision to the peer`() = runTest {
         fixture { connection, server ->
             val session = openSession(connection, server)

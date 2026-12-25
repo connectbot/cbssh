@@ -250,8 +250,9 @@ class SshClientConfig private constructor(
 
         /**
          * Maximum wait for sending the final disconnect packet during automatic
-         * last-channel shutdown or a key-exchange failure. Defaults to 5 seconds;
-         * 0 waits until the write completes or the connection is closed explicitly.
+         * last-channel shutdown, protocol errors or key-exchange failures.
+         * Defaults to 5 seconds. Setting 0 waits until the write completes
+         * or the connection is closed explicitly.
          * Explicit [SshClient.disconnect] always aborts outstanding writes immediately.
          */
         var disconnectTimeoutMs: Long = Timeouts.DEFAULT_DISCONNECT_TIMEOUT_MS
