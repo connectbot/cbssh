@@ -141,7 +141,7 @@ class ArchiveEvidence(unittest.TestCase):
                 reports()
         counts = {s: sum(rows.values()) for s, rows in evidence.suite_inventory().items()}
         self.assertGreaterEqual(counts["formalKotlin"], 561)
-        self.assertGreaterEqual(counts["recordSshTraces"], 56)
+        self.assertGreaterEqual(counts["recordSshTraces"], 58)
 
     def test_local_aggregate_requires_the_original_jars(self):
         shards = self.root / "shards"

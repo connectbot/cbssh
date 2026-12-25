@@ -69,7 +69,7 @@ base or previous push and publishes the report when available. Without
 CI runs six TLA+ jobs in isolated workspaces, including the extended
 job. Each uploads a `formal-shard-*` artifact. The Kotlin group supplies
 JUnit XML for [all declared suites](kotlin-suites.tsv). The register
-requires 37 fully qualified test classes and at least 617 executed cases.
+requires 37 fully qualified test classes and at least 619 executed cases.
 Keep its case counts current when adding coverage. All named witnesses
 and adverse cases in the requirements register must have passed individually.
 The required
