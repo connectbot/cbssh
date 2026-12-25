@@ -1,4 +1,4 @@
-"""Check a successful exchange and one strict rekey on the parsed project games.
+"""Check a successful exchange and two strict rekeys on the parsed project games.
 
 These are bounded witnesses. Reusing outputs as samples at model boundaries
 checks their contexts in this execution. It does not compose security bounds.
@@ -15,7 +15,14 @@ LABELS = "ABCDEF"
 # Independent of how the JVM selects messages and drives its test peer.
 FLOWS = {"Accept": (True, "CD"), "AcceptRight": (False, "CD"),
          "PeerFirst": (True, "DC"), "PeerFirstRight": (False, "DC")}
-REFUSALS = ("BadSignature", "BadRekeySignature", "ChangedHost")
+EPOCHS = ("initial", "rekey", "rekey2")
+REFUSALS = {
+    "BadSignature": ("initial", "signature"),
+    "BadRekeySignature": ("rekey", "signature"),
+    "ChangedHost": ("rekey", "pin"),
+    "BadSecondRekeySignature": ("rekey2", "signature"),
+    "ChangedSecondHost": ("rekey2", "pin"),
+}
 
 
 class Divergence(ValueError):
@@ -53,6 +60,7 @@ class Epoch:
 
 def exchange(trees, variant, previous=None, *, left=None, reject=None):
     """Execute either the key-only model or a role pair with application oracles."""
+    epoch_name = EPOCHS[0] if previous is None else EPOCHS[EPOCHS.index(previous.name) + 1]
     stage = "initial" if previous is None else "rekey"
     name = ("traffic-" if left is not None else "") + stage + "-" + variant
     # The key-only and combined games run with the same symbolic cookies,
@@ -60,8 +68,8 @@ def exchange(trees, variant, previous=None, *, left=None, reject=None):
     def begin(seed):
         samples = {"skeyseed": seed, "diff_bit": left}
         if previous:
-            samples["first_H"] = previous.digest
-        game = Game(trees[name], name, samples, random_scope=(stage, variant))
+            samples["first_H"] = previous.sid
+        game = Game(trees[name], name, samples, random_scope=(epoch_name, variant))
         if left is not None:
             game.call("diff_o")
         host, = game.call("Ostart")
@@ -73,7 +81,7 @@ def exchange(trees, variant, previous=None, *, left=None, reject=None):
 
     game, host, messages = begin("pinned")
     peer = game
-    if reject == "ChangedHost":
+    if reject == "pin":
         # Change only the host identity. A client pinned to the replacement
         # key must validate this very reply before the original client sees it.
         peer, other, alternate = begin("rotated")
@@ -96,7 +104,7 @@ def exchange(trees, variant, previous=None, *, left=None, reject=None):
     # Independently reconstruct the transcript from the messages delivered to the peer.
     prefix = ("exchange_prefix", "client", "server", client[1], server[1], host, init[1][2], reply[1][2][2])
     require(hs == hc == ("digest", prefix, ("string_K", k)), name + ".transcript")
-    epoch = Epoch(stage, k, hc, previous.digest if previous else hc)
+    epoch = Epoch(epoch_name, k, hc, previous.sid if previous else hc)
     identity, outputs = epoch.context()
     require(game.events == [("endS", identity, outputs, 1), ("endC", identity, outputs)], name + ".agreement")
     require([(op, events) for op, events in game.calls if events] ==
@@ -126,14 +134,14 @@ def application_oracles(game):
 
 
 def refused(game, reply, reason, server_event):
-    if reason != "ChangedHost":
+    if reason != "pin":
         pad, (message, tag, (fields, key, share, signature)), coins = reply
         signature = ("sign_r", ("block_of_hash", "other"), *signature[2:])
         reply = (pad, (message, tag, (fields, key, share, signature)), coins)
     try:
         game.call("key_exchange3C", "client", "server", reply)
     except Blocked as stop:
-        expected_events = [] if reason == "ChangedHost" else [server_event]
+        expected_events = [] if reason == "pin" else [server_event]
         require(stop.oracle == "key_exchange3C" and not application_oracles(game)
                 and game.events == expected_events, game.name + "." + reason)
         if game.failed_tests == [("equal", game.trusted[0])]:
@@ -146,9 +154,18 @@ def refused(game, reply, reason, server_event):
     raise Divergence(game.name + "." + reason)
 
 
-def schedule(tree, first, second):
-    game = Game(tree, "key-schedule", {"initialK": first.secret, "newK": second.secret})
-    for epoch, prefix, oracle in ((first, "initial", "Install"), (second, "new", "Rekey")):
+def schedule(tree, epochs):
+    # Both Rekey calls must be continuations of the same Install. The typed
+    # process indexes new outputs by the inner rekey and then the session.
+    first = epochs[0]
+    game = Game(tree, "key-schedule", {"initialK": first.secret})
+    for number, epoch in enumerate(epochs):
+        require(epoch.sid == first.digest, "key-schedule.sessionId")
+        if number:
+            prefix, oracle, indices = "new", "Rekey", (number, 1)
+            game.samples["newK"] = epoch.secret
+        else:
+            prefix, oracle, indices = "initial", "Install", (1,)
         game.call(oracle, epoch.digest)
         extensions = [("extension", epoch.digest, epoch.block(label)) for label in "CD"]
         event = ("Schedule", 1, first.digest, epoch.digest, *map(epoch.seed, LABELS),
@@ -158,9 +175,10 @@ def schedule(tree, first, second):
         epoch.trace.append(game.events[-1][0])
         game.events.clear()
         for label in LABELS:
-            require(game.value(prefix + label) == epoch.block(label), prefix + label)
+            require(game.value(prefix + label, indices=indices) == epoch.block(label), prefix + label)
         for label, context in zip("CD", extensions):
-            require(game.value(prefix + label + "2") == ("derive", epoch.secret, context), prefix + label + "2")
+            require(game.value(prefix + label + "2", indices=indices) == ("derive", epoch.secret, context),
+                    prefix + label + "2")
 
 
 def challenge(epoch, direction, position):
@@ -264,14 +282,20 @@ def compare_exchange(name, keys, live):
 def run_traces(trees):
     traces = {}
     for variant in VARIANTS:
-        first, _ = exchange(trees, variant)
-        second, _ = exchange(trees, variant, first)
-        schedule(trees["key-schedule"], first, second)
+        epochs = []
+        for name in EPOCHS:
+            epoch, _ = exchange(trees, variant, epochs[-1] if epochs else None)
+            require(epoch.name == name and all(epoch.secret != old.secret and epoch.digest != old.digest
+                                                for old in epochs), "distinct exchanges")
+            epochs.append(epoch)
+        schedule(trees["key-schedule"], epochs)
         for scenario, (left, order) in FLOWS.items():
-            transition = cutover(trees["cutover"], first, second, left, order)
+            # The one-switch game takes the first exchange hash as the old
+            # context. It cannot represent a switch from one rekey to another.
+            transition = cutover(trees["cutover"], epochs[0], epochs[1], left, order)
             trace = []
             previous = None
-            for epoch in (first, second):
+            for epoch in epochs:
                 # Only the combined games consume handshake keys directly. The
                 # standalone schedule and record games check the same contexts.
                 live, game = exchange(trees, variant, previous, left=left)
@@ -286,15 +310,15 @@ def run_traces(trees):
                         steps.extend(["ReceiveNewKeys", *events])
                     elif op == "get_keysC":
                         steps.extend(["ReceiveNewKeysD", *events])
-                if previous:
+                if epoch.name == "rekey":
                     require([step for step in steps if "NewKeys" in step] == transition, "cutover.order")
                 game.events.clear()
                 traffic = transfer(game, live, left, order, connected=True)
                 require(traffic == records(trees["records"], epoch, left, order), game.name + ".records")
                 if scenario == "Accept":
-                    for refusal in REFUSALS:
-                        if (refusal == "BadSignature") == (previous is None):
-                            rejected = exchange(trees, variant, previous, left=left, reject=refusal)
+                    for refusal, (target, reason) in REFUSALS.items():
+                        if epoch.name == target:
+                            rejected = exchange(trees, variant, previous, left=left, reject=reason)
                             traces[variant + "/" + refusal] = trace + [live.name + "." + e for e in rejected]
                 trace.extend(live.name + "." + step for step in [*steps, "Active", *traffic])
                 previous = live
@@ -413,22 +437,22 @@ def verify_games(root, cases, controls):
 def required_trace(scenario):
     """Public trace contract independent of both the game interpreter and the client."""
     trace = []
-    for epoch in ("initial", "rekey"):
+    for epoch in EPOCHS:
         def event(step):
             trace.append(epoch + "." + step)
 
         event("endS")
         event("SendNewKeysD")
-        refusal = "initial" if scenario == "BadSignature" else "rekey"
-        if scenario in REFUSALS and epoch == refusal:
-            event("Rejected.pin" if scenario == "ChangedHost" else "Rejected.signature")
+        if scenario in REFUSALS and epoch == REFUSALS[scenario][0]:
+            event("Rejected." + REFUSALS[scenario][1])
             break
         for step in ("endC", "Schedule", "SendNewKeys", "ReceiveNewKeys", "InstalledS",
                      "ReceiveNewKeysD", "InstalledC", "Active"):
             event(step)
         left, order = FLOWS.get(scenario, FLOWS["Accept"])
         kind = "left" if left else "right"
-        lengths = {"C": 17, "D": 15} if epoch == "initial" else {"C": 15, "D": 13}
+        lengths = {"initial": {"C": 17, "D": 15}, "rekey": {"C": 15, "D": 13},
+                   "rekey2": {"C": 16, "D": 14}}[epoch]
         for position in range(2):
             for d in order:
                 event(f"Sent.{d}.{position}")

@@ -37,6 +37,7 @@ internal object GlobalRequestReplay {
     private fun replay(file: File) = runBlocking {
         val machine = GlobalRequestStateMachine()
         val requests = mutableListOf<CompletableDeferred<ByteArray?>>()
+        var selected = 0
         val cause = IllegalStateException("disconnected")
         val steps = file.readLines()
         for ((index, line) in steps.withIndex()) {
@@ -46,9 +47,17 @@ internal object GlobalRequestReplay {
                 "Submit" -> {
                     val request = CompletableDeferred<ByteArray?>()
                     machine.register(request, byteArrayOf()).also {
-                        if (it) requests.add(request) else assertFalse(request.isCompleted, context)
+                        if (it) {
+                            requests.add(request)
+                        } else {
+                            assertFalse(request.isCompleted, context)
+                        }
                     }
                 }
+
+                "Send" -> machine.writing(requests[selected]).also { if (it) selected++ }
+
+                "Receive" -> machine.receiveReply()
 
                 "Success" -> machine.success(byteArrayOf((index + 1).toByte()))
 
@@ -83,11 +92,23 @@ internal object GlobalRequestReplay {
             }
             assertEquals(fields.drop(2), results, context)
         }
-        // Probe for a hidden queue entry or a change of state after rejection.
+        // A premature reply leaves its slot intact. A duplicate reservation
+        // must leave precisely one dispatchable reply for the selected slot.
+        val received = steps.count { it.startsWith("Receive accept") }
+        for ((index, request) in requests.withIndex()) {
+            if (request.isCompleted) continue
+            if (index >= selected) assertTrue(machine.writing(request))
+            if (index >= received) assertTrue(machine.receiveReply())
+            assertTrue(machine.failure())
+            assertTrue(request.isCompleted)
+        }
+        assertFalse(machine.receiveReply())
         assertFalse(machine.failure())
         val probe = CompletableDeferred<ByteArray?>()
         val active = steps.none { it.startsWith("Disconnect accept") }
         assertEquals(active, machine.register(probe, byteArrayOf()))
+        assertEquals(active, machine.writing(probe))
+        assertEquals(active, machine.receiveReply())
         assertEquals(active, machine.failure())
         assertEquals(active, probe.isCompleted)
         println("Replayed ${file.parentFile.name} (${steps.size} inputs)")

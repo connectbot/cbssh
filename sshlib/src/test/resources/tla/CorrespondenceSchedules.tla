@@ -1,5 +1,5 @@
 ---- MODULE CorrespondenceSchedules ----
-EXTENDS WrapSchedules, PendingSchedules, ComposedSchedules, HandshakeSchedules, WireSchedules, TrustSchedules, ExtensionSchedules, AuthenticationSchedules, AgentSchedules, ForwardingSchedules, OwnerSchedules, ConnectionSchedules, ContinuationSchedules, FileSchedules, PipelineSchedules, WriterSchedules, ChannelSchedules, ScheduleHistory, Json
+EXTENDS WrapSchedules, PendingSchedules, ComposedSchedules, EpochSchedules, HandshakeSchedules, WireSchedules, TrustSchedules, ExtensionSchedules, AuthenticationSchedules, AgentSchedules, ForwardingSchedules, OwnerSchedules, ConnectionSchedules, ContinuationSchedules, FileSchedules, PipelineSchedules, WriterSchedules, ChannelSchedules, ScheduleHistory, Json
 \* plan = <<family, fixed prefix, racing actions, happens-before pairs, fixed suffix>>.
 \* Order is in the state, so merging TLC states cannot erase a schedule.
 VARIABLES plan, order
@@ -30,8 +30,9 @@ DispatchResult(s,id) ==
 Dispatch(s) ==
     LET result(i) == DispatchResult(s,i)
         tracked(i) == result(i) = "Waiting" /\ ~Has(s,"Packet" \o i)
-    IN Result(s,<<result("1"),result("2"),tracked("1"),tracked("2")>>,
-              IF Last(s) = "Issue" THEN <<"queue1","queue2">> ELSE <<>>)
+        ids == IF Head(s) = "IssueThree" THEN <<"1","2","3">> ELSE <<"1","2">>
+    IN Result(s,[i \in DOMAIN ids |-> result(ids[i])] \o [i \in DOMAIN ids |-> tracked(ids[i])],
+              IF Len(s) = 1 THEN [i \in DOMAIN ids |-> "queue" \o ids[i]] ELSE <<>>)
 
 \* The frame writer has one suspended write and sixteen buffered frames.
 \* Closing before the release fails the entire outstanding set. A cancelled
@@ -63,6 +64,7 @@ Observation(f,s) ==
       [] f = "OwnerTasks" -> OwnerTasks(s)
       [] f = "WriterTasks" -> WriterTasks(s)
       [] f = "Exec" -> Exec(s)
+      [] f = "BufferedReplies" -> BufferedReplies(s)
       [] f = "Opening" -> Opening(s)
       [] f = "Sessions" -> Sessions(s)
       [] f = "Owner" -> OwnerStep(s)
@@ -78,6 +80,7 @@ Observation(f,s) ==
       [] f = "Banner" -> Identification(s)
       [] f = "Length" -> FrameLength(s)
       [] f = "Protection" -> Protection(s)
+      [] f = "Epochs" -> EpochStep(s)
       [] f = "Handshake" -> Handshake(s)
       [] f = "Subsystem" -> Subsystem(s)
       [] f = "Capacity" -> Capacity(s)

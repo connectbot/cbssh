@@ -1,0 +1,3 @@
+# Opt in with MISE_ENV=channel for the channel and JVM proofs.
+[tools]
+"github:leanprover/lean4" = { version = "v4.22.0", asset_pattern = "lean-*-linux.tar.zst", strip_components = 1, bin_path = "bin", checksum = "sha256:85097a4d659fe388193a5efb0c413b880e101f1290cc41d00eb60847b18f064e" }

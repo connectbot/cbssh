@@ -14,6 +14,7 @@ from correspondence_coverage import INVENTORY_WIDTH, coverage_lines, evaluate_pl
 SOURCE = Path("src/test/resources/tla")
 BUILD = Path("build/tla")
 TEST_RESULTS = Path("build/test-results")
+TESTS = ("formalKotlin", "recordSshTraces")
 EVIDENCE = BUILD / "evidence"
 REPORT = BUILD / "coverage"
 PROFILES = ("Reference", "Comparisons", "Mutations", "Traces", "Implementation",
@@ -48,7 +49,7 @@ def load_cases():
 
 def passed_tests():
     passed, seen = set(), set()
-    for task in ("recordSshTraces", "formalKotlin"):
+    for task in TESTS:
         for xml in (TEST_RESULTS / task).glob("TEST-*.xml"):
             for test in ET.parse(xml).iter("testcase"):
                 cls = test.attrib["classname"].rsplit(".", 1)[-1]
@@ -73,6 +74,48 @@ def read_rows(text, fields):
     if not rows:
         raise ValueError("Empty register")
     return rows
+
+
+def suite_inventory():
+    required = {suite: {} for suite in TESTS}
+    for name, (suite, minimum) in read_rows((SOURCE / "kotlin-suites.tsv").read_text(), 3).items():
+        if (suite not in required or int(minimum) <= 0 or
+                not re.fullmatch(r"org\.connectbot\.sshlib(?:\.\w+)*\.\w+Test", name)):
+            raise ValueError(f"Invalid Kotlin suite: {name}")
+        required[suite][name] = int(minimum)
+    if not all(required.values()):
+        raise ValueError("Empty Kotlin test suite")
+    return required
+
+
+def test_reports(base, suite, required):
+    names = set()
+    for xml in (base / "test-results" / suite).glob("TEST-*.xml"):
+        root = ET.parse(xml).getroot()
+        name = root.get("name", "")
+        cases = root.findall("testcase")
+        if (
+            xml.name != f"TEST-{name}.xml"
+            or root.tag != "testsuite"
+            or any(node.text for tag in ("system-out", "system-err") for node in root.iter(tag))
+            or name not in required
+            or name in names
+            # Parameterized methods can share display names within a class.
+            or len(cases) < required[name]
+            or int(root.get("tests", 0)) != len(cases)
+            or any(root.get(n) != "0" for n in ("skipped", "failures", "errors"))
+            or any(
+                t.get("classname") != name
+                or not t.get("name")
+                or any(t.find(tag) is not None for tag in ("failure", "error", "skipped"))
+                for t in cases
+            )
+        ):
+            raise ValueError(f"Incomplete or unsuccessful Kotlin suite: {xml.name}")
+        names.add(name)
+        yield xml.relative_to(base).as_posix()
+    if names != required.keys():
+        raise ValueError(f"Missing or unexpected suites for {suite}: {names ^ required.keys()}")
 
 
 def base_text(base, name):
@@ -161,6 +204,8 @@ def evaluate(requirements, controls, cases, tests):
 
 def main():
     cases = load_cases()
+    for suite, minimums in suite_inventory().items():
+        list(test_reports(TEST_RESULTS.parent, suite, minimums))
     tests = passed_tests()
     requirements = read_rows((SOURCE / "requirements.tsv").read_text(), 8)
     controls = read_rows((SOURCE / "controls.tsv").read_text(), 3)
@@ -184,7 +229,8 @@ def main():
         for name, current, width in (
                 ("requirements.tsv", requirements, 8), ("controls.tsv", controls, 3),
                 ("correspondence.tsv", inventory, INVENTORY_WIDTH), ("correspondence-requirements.tsv", links, 3),
-                ("correspondence-mutations.tsv", mutations, 5), ("kotlin-transitions.tsv", transitions, 2)):
+                ("correspondence-mutations.tsv", mutations, 5), ("kotlin-transitions.tsv", transitions, 2),
+                ("kotlin-suites.tsv", read_rows((SOURCE / "kotlin-suites.tsv").read_text(), 3), 3)):
             old = base_text(base, name)
             if old is not None:
                 compared.append(name)

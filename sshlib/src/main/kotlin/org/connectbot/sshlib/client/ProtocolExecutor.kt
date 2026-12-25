@@ -40,9 +40,18 @@ internal class ProtocolExecutor(scope: CoroutineScope, dispatcher: CoroutineDisp
     }
     private class Operation<T>(val caller: Job?, val ready: () -> Boolean, val action: suspend () -> T) {
         val result = CompletableDeferred<Pair<T, DeferredIo>>()
+
+        // A cancelled caller must leave the queue even when readiness is
+        // false. The final check runs after removal, before any effects.
+        fun selectable(): Boolean = caller?.isActive == false || ready()
+
+        private fun checkCaller() {
+            caller?.ensureActive()
+        }
+
         suspend fun execute() {
             try {
-                caller?.ensureActive()
+                checkCaller()
                 val effects = DeferredIo()
                 result.complete(withContext(effects) { action() } to effects)
             } catch (failure: Throwable) {
@@ -68,9 +77,9 @@ internal class ProtocolExecutor(scope: CoroutineScope, dispatcher: CoroutineDisp
         var failure: Throwable = IllegalStateException("Protocol processor closed")
         try {
             for (command in commands) {
-                if (command.ready() || command.caller?.isActive == false) command.execute() else waiting.addLast(command)
+                if (command.selectable()) command.execute() else waiting.addLast(command)
                 while (true) {
-                    val next = waiting.firstOrNull { it.caller?.isActive == false || it.ready() } ?: break
+                    val next = waiting.firstOrNull { it.selectable() } ?: break
                     waiting.remove(next)
                     next.execute()
                 }

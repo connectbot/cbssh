@@ -203,7 +203,7 @@ internal class CryptoVerifEpoch(
     private fun incoming() = ReferenceProtection(key('D'), iv('B'))
     private fun outgoing() = ReferenceProtection(key('C'), iv('A'))
 
-    fun verifyRecords(previous: CryptoVerifEpoch?) = with(observations) {
+    fun verifyRecords(history: List<CryptoVerifEpoch>) = with(observations) {
         val suite = checkNotNull(CipherEntry.fromSshName(profile.cipher))
         fun receive() = (suite.create(key('D'), iv('B'), false) as EncryptionInstance.Aead).aead
         val send = (suite.create(key('C'), iv('A'), true) as EncryptionInstance.Aead).aead
@@ -234,6 +234,7 @@ internal class CryptoVerifEpoch(
         val afterFirst = receive()
         open(afterFirst, 0, first)
         reject("replay", first, afterFirst, 1)
-        if (previous != null) reject("stale", seal(previous.incoming(), 0, plain))
+        if (history.isNotEmpty()) reject("stale", seal(history.last().incoming(), 0, plain))
+        if (history.size > 1) reject("staleInitial", seal(history.first().incoming(), 0, plain))
     }
 }

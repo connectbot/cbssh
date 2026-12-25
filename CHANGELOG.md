@@ -4,6 +4,18 @@
 
 Changes for library users since `0.6.15`.
 
+### Fixed
+
+- Reject SSH global and channel replies that arrive before the writer
+  selects the request. A rekey can no longer turn an early reply into a
+  successful or failed request.
+- Preserve channel request ownership and settled program-start results
+  across cancellation, channel closure and shutdown.
+- Reject channel window adjustments and debits outside the available range.
+- Prevent delayed SFTP responses from reaching a later caller. Each SFTP
+  session can issue 2^32 requests, including wire ID zero. Further requests
+  return `SftpResult.ProtocolError`. Open a new SFTP session to continue.
+
 ## [0.6.15][0.6.15]
 
 Changes for library users since `0.6.14`.

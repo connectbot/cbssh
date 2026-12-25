@@ -95,6 +95,33 @@ tests. The Gradle wrapper handles Gradle installation.
 ./gradlew :sshlib:compileKotlin
 ```
 
+### Source formatting
+
+Run `./gradlew spotlessApply` to format code and `./gradlew spotlessCheck`
+to check it. Spotless uses google-java-format with four-space indentation
+for Java, including the JVM probes. Generated files and the verified
+Bouncy Castle sources are excluded.
+
+For Lean, use the [proof toolchain](sshlib/src/test/bytecode/README.md#how-to-run-the-checks).
+Exporting `LEAN` includes Lean in both Spotless commands. To format or check
+just the proof sources and their formatter, run the following from the
+repository root.
+
+```sh
+export MISE_ENV=channel
+mise install github:leanprover/lean4
+export LEAN="$(mise where github:leanprover/lean4)/bin/lean"
+./gradlew leanFormatApply
+./gradlew leanFormatCheck
+```
+
+The [Lean formatter](spotless/LeanFormat.lean) uses Lean's parser and
+pretty-printer to normalize spacing between tokens. It preserves line
+breaks and indentation, then checks that each edit parses to the same
+syntax tree before writing any files. If spacing would break the alignment
+of a multiline record, put the first field on its own line. CI runs
+`leanFormatCheck` in the Lean job.
+
 ### Use the Test CLI Client
 
 There is a "testapp" that allows you to try the library from a test client app.
@@ -196,8 +223,8 @@ host-key approval.  `sftpRequestTimeoutMs` sets the response deadline for
 ordinary SFTP requests.  `copyData` keeps its per-call `timeoutMs` override and
 unlimited default. `hostKeyUpdateTimeoutMs` limits the background proof and
 persistence work for host-key updates. `disconnectTimeoutMs` limits final
-disconnect writes during automatic shutdown and key-exchange failures; explicit
-`disconnect()` still aborts immediately. Each setting accepts `0` for an
+disconnect writes during automatic shutdown, protocol errors and key-exchange
+failures. Explicit `disconnect()` still aborts immediately. Each setting accepts `0` for an
 unlimited wait, and negative values are rejected.
 
 Environment defaults are sent before starting each session, including SFTP.
@@ -330,6 +357,15 @@ Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 
 ## Formal verification
 
+[The Lean checks](sshlib/src/test/bytecode/README.md) compare selected
+methods from the packaged JVM library with independent contracts for
+channel credit, SFTP request IDs, global replies, channel ownership,
+packet selection and directional key changes. They prove safety for
+arbitrarily long sequences of these operations under stated assumptions.
+[The channel request proof](sshlib/src/test/channel-refinement/README.md)
+also relates finite and infinite scheduled executions to an abstract SSH
+contract, including cancellation, shutdown and replies buffered during rekey.
+
 [The TLA+ checks](sshlib/src/test/resources/tla/PROOF_STRATEGY.md) compare
 Kotlin transitions, coroutine schedules and observable effects with bounded
 SSH and SFTP models. [The CryptoVerif proofs](sshlib/src/test/cryptoverif/PROOF_STRATEGY.md)
@@ -337,13 +373,16 @@ connect selected hybrid key exchanges, key installation and authenticated
 traffic in both directions under explicit cryptographic assumptions.
 Each combined proof covers one exchange. A separate model checks a strict
 rekey transition. A test peer independently computes shared secrets,
-traffic keys and protected packets. The verification job compares accepted
-and rejected model traces with the Kotlin client across an initial exchange
-and one rekey. Review the [assumptions](sshlib/src/test/cryptoverif/reviewed.tsv)
+traffic keys and protected packets. The replay compares successful and
+rejected model traces with Kotlin through the initial exchange and two
+rekeys. Review the [assumptions](sshlib/src/test/cryptoverif/reviewed.tsv)
 and [symbolic bounds](sshlib/src/test/cryptoverif/reviewed-bounds.tsv)
 when changing a protocol model.
-These checks do not establish end-to-end security for every configuration
-or execution of the library.
+
+CI requires the same SHA-256 digests for the `protocol` and `sshlib`
+JARs across all verification jobs and checks the staged JARs again
+before publication. These checks do not establish whole-JVM refinement
+or end-to-end security for every library configuration or execution.
 
 ## Current Limitations
 

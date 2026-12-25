@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from replay import EPOCHS
+
 
 @dataclass(frozen=True)
 class Site:
@@ -21,6 +23,9 @@ def sites():
                "val publicKey = PublicKey(keyType, if (@fault) byteArrayOf() else serverHostKey)")
     yield Site("session-id", "sessionId", connection,
                "if (sessionId == null) {", "if (sessionId == null || @fault) {")
+    yield Site("previous-session-id", "sessionId", connection, "serverHostKeyBlob = serverHostKey",
+               "serverHostKeyBlob = serverHostKey\n                        if (@fault) sessionId = "
+               "org.connectbot.sshlib.client.verification.CryptoVerifInputs.previousHash()")
     derivation = "crypto/KeyDerivation.kt"
     for label, other in zip("ABCDEF", "BADCFE"):
         yield Site(f"label-{label}", label, derivation, f"deriveKey('{label}',",
@@ -57,9 +62,11 @@ class Mutation:
 
 def mutations(suites):
     for profile, params in suites.items():
-        for epoch in ("initial", "rekey"):
+        for epoch in EPOCHS:
             for site in sites():
                 if site.name == "session-id" and epoch == "initial":
+                    continue
+                if site.name == "previous-session-id" and epoch != "rekey2":
                     continue
                 if params[4].startswith(site.cipher):
                     yield Mutation(profile, f"{epoch}.{site.name}", f"{epoch}.{site.observation}")

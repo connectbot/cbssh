@@ -329,6 +329,10 @@ internal suspend fun History.global(ops: List<String>) {
                 }
             }
 
+            "Select@1", "Select@2" -> machine.writing(requests.getOrNull(op.last().digitToInt() - 1) ?: CompletableDeferred())
+
+            "Receive" -> machine.receiveReply()
+
             "Success" -> machine.success(byteArrayOf(42))
 
             "Failure" -> machine.failure()
@@ -337,9 +341,15 @@ internal suspend fun History.global(ops: List<String>) {
 
             else -> error(op)
         }
+        fun prefix(name: String) = machine.javaClass.getDeclaredField(name).apply { isAccessible = true }.getInt(machine)
+        var index = 0
         val states = requests.map { result ->
             when {
-                !result.isCompleted -> "Pending"
+                !result.isCompleted -> when (index++) {
+                    in 0 until prefix("received") -> "Received"
+                    in 0 until prefix("selected") -> "Selected"
+                    else -> "Registered"
+                }
 
                 result.isCancelled -> {
                     check(runCatching { result.await() }.exceptionOrNull() === cause)

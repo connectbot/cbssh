@@ -16,6 +16,7 @@ KEX-09	Transport;Sessions;Subsystem;Pipeline;Sustained	no-rekey-start;writer-ung
 KEX-10	Transport;Authentication	duplicate-kex
 EXT-01	Transport;Extensions	reset-extensions
 EXT-02	Extensions	ping-id
+KEX-11	Epochs;Handshake;Writer;WriterTasks	epoch-single-gate;epoch-leak-cipher;epoch-leak-aead;epoch-inbound-reset;epoch-outbound-reset;epoch-no-buffer;writer-lost-callback
 AUTH-01	Transport;Handshake;Authentication	no-start-auth;no-activate
 AUTH-02	Transport;Authentication	auth-compete;auth-early-clear;auth-abandoned
 AUTH-03	Transport;Authentication	auth-withdrawal;auth-no-partial
@@ -27,6 +28,7 @@ CHAN-03	Channel;ChannelTasks;Sessions;Streams	lost-eof;no-eof-effect;continuatio
 CHAN-04	Transport;Channel;Sessions	request-namespace;wrong-recipient
 CHAN-05	Channel;Sessions	lost-exit
 CHAN-06	Exec	exec-cleanup;exec-ignore-close
+CHAN-07	BufferedReplies	buffer-early;buffer-duplicate;buffer-lost;buffer-retarget
 FLOW-01	Streams;Channel	under-debit
 FLOW-02	Streams;Channel	wrong-window
 FLOW-03	SessionSend;ForwardSend;ChannelTasks	packet-ceiling;forward-debit
@@ -37,6 +39,7 @@ REQ-02	Global;GlobalTasks;Pipeline;Capacity;Trust	swapped-global;lost-global-clo
 REQ-03	Sessions;Pipeline;Capacity;Global	lost-global-close;global-closes-channel
 REQ-04	Transport;Global;Pipeline;Trust	global-as-failure;swapped-global
 REQ-05	Writer;WriterTasks;Owner;OwnerTasks;Pipeline;Capacity;Global;GlobalTasks	writer-permit;no-global-limit;owner-buffered;lost-global-close;owner-run-cancelled
+REQ-06	Global;GlobalTasks;Pipeline	global-registered;global-double-claim;global-wrong-selection
 WRITE-01	Writer;Sustained;Pipeline	writer-ungated;control-starvation
 WRITE-02	Writer;WriterTasks;Pipeline	writer-early-receipt;writer-lost-callback
 WRITE-03	Writer;WriterTasks;Owner;OwnerTasks;Pipeline	writer-lost-failure;owner-buffered;owner-undelivered
@@ -55,3 +58,4 @@ SFTP-04	Sftp;Handles;Pending;Dispatcher;SftpTasks;Subsystem;Wrap	sftp-misroute;s
 SFTP-05	Sftp;File;Handles;Pending	sftp-wrong-read;sftp-wrong-kind
 SFTP-06	Dispatcher;Pending;SftpTasks;Subsystem	sftp-stale;sftp-no-timeout;sftp-leak
 SFTP-07	Dispatcher;FrameQueue;SftpTasks;Subsystem;Pending	sftp-drop-failure;sftp-batch-order
+SFTP-08	Wrap;Dispatcher;Subsystem	wrap-collision;discard-zero;sftp-third-sibling

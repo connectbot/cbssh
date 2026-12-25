@@ -17,16 +17,30 @@ There is no general refinement proof for the JVM implementation, no proof for
 arbitrary bounds and no end-to-end proof of SSH security. The library models
 a client. Peer behavior, transport outcomes and verification results are inputs.
 
+The [bytecode proof guide](../../bytecode/README.md) identifies the
+independent Lean contracts for flow control, SFTP serials, global replies,
+channel ownership, packet selection and directional key changes. It also
+explains how the CI evidence and Maven builder check the exact JAR digests.
+A theorem about a compiled decision still depends on the caller invoking it
+with the right arguments at the right time.
+
+Channel requests also have a [Lean trace refinement proof](../../channel-refinement/README.md).
+It checks the compiled request methods under a scheduling contract for
+arbitrary finite and infinite event sequences. Keep that claim scoped to
+those methods and assumptions. The coverage percentages below measure the
+bounded TLA+ work separately.
+
 The [CryptoVerif proof strategy](../../cryptoverif/PROOF_STRATEGY.md)
 covers the computational assumptions behind selected inputs to these
 state machines. Its combined games connect the RFC 10042 exchange and
 installation to AEAD traffic in both directions within a qualified epoch.
 Separate proofs cover directional key derivation and one switch in each
 direction. Bounded executions compare successful and rejected model traces
-with Kotlin across the initial exchange and one rekey. Check the
+with Kotlin through the initial exchange and two rekeys. Only the first switch
+is covered by the cutover game. Check the
 [assumptions](../../cryptoverif/reviewed.tsv) and [symbolic probability
 bounds](../../cryptoverif/reviewed-bounds.tsv) when reviewing changes.
-Changes at this boundary need both verification jobs. Keep the
+Changes at this boundary need all three verification layers. Keep the
 denominators separate.
 A computational judgment, a finite TLC property and a successful Kotlin
 execution answer different questions.
@@ -46,7 +60,7 @@ different subsystem has thousands of checks.
 A row covers one client behavior whose failure could admit an unauthorized
 operation, corrupt or misroute a message, lose data or a reply, strand a
 caller, leak ownership or prevent progress under promised service conditions.
-The inventory has 56 rows. It groups related inputs that share a
+The inventory has 60 rows. It groups related inputs that share a
 single decision and lists the evidence for each. Audit the inventory when
 adding a feature, changing an assumption or investigating a defect.
 
@@ -134,26 +148,28 @@ allowed divergences.
    Try a variation that the model ought to reject. If it survives, review
    the schedule, projection and assertion before adding it as a control.
 
-For example, follow SFTP-04 from a READ through admission, framing, the
-response router and the suspended caller. In `Wrap` the first request
-remains live while the test sets the next counter to the unsigned 32-bit
-maximum. The next three wire IDs must be 4294967295, 0 and 2. Distinct
-data bytes identify the correct caller even when replies arrive out of
-order. Overwriting ID 1 must be visible at allocation, before a later reply
-could conceal the missing slot.
+For example, follow SFTP-04 and SFTP-08 from a READ through admission,
+framing, the response router and the suspended caller. In `Wrap` the
+first request spends ID 1. The test advances the cursor so that the last
+two available IDs are 4294967295 and zero. The next call and a later retry
+must both fail before framing. The original request can still be live or
+cancelled. Distinct data bytes identify each caller even when replies
+arrive out of order. A delayed response for ID 1 must never settle a new
+request. The cursor jump keeps this a short test. The
+[serial proof](../../bytecode/Sftp.lean) covers the full ID space.
 
 ### What the gate counts
 
 | Reviewed denominator | Required observation |
 |---|---|
-| 56 critical rows | All L4 prerequisites and every mapped L4+ family and mutation pass. Unmapped rows, families and mutations fail. |
-| 5,435 command cases | Try each outgoing input from every reachable bounded menu node, including refusals, self-loops and returns to visited states. |
+| 60 critical rows | All L4 prerequisites and every mapped L4+ family and mutation pass. Unmapped rows, families and mutations fail. |
+| 5,569 command cases | Try each outgoing input from every reachable bounded menu node, including refusals, self-loops and returns to visited states. |
 | 121 Kotlin transitions and six constructor outcomes | Fire every declared protocol transition in the five machines. Match startup leaves and the commands triggering each transition. |
-| 1,779 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
+| 2,925 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
 | 1,248 runnable choices | At each of the 813 distinct prefixes with runnable work, exercise every reported next coroutine. Check this independently on the TLC and JVM traces. |
-| 10,441 distinct steps | Compare 5,940 positive and 4,501 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
-| 2,557 effect slots and 8,780 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
-| 93 implementation mutations | Detect 86 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 275 registered control runs. |
+| 13,802 distinct steps | Compare 9,196 positive and 4,606 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
+| 3,743 effect slots and 11,886 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
+| 108 implementation mutations | Detect 101 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 307 registered control runs. |
 
 These counts describe the current [inventory](correspondence.tsv).
 The [report](README.md#critical-requirement-coverage) gives measured and
@@ -227,12 +243,14 @@ of omitted fields, private state or arbitrary bytes.
 |---|---|
 | Transport, Channel, Global, HostUpdate, Sftp | Run the five real machines. Check transport phase and flags, callback arguments, channel effect sets, two FIFO promises, one-shot advertisement and two typed SFTP slots. |
 | Banner, Length, Protection, Handshake | Identification and trailing bytes, framing limits, packet outcomes and counters, negotiated policy, trust callback, key activation, rekey and handshake expiry. |
+| Epochs | Three key epochs, two overlapping holds, strict and legacy counters, directional transfer, queued application data and cleanup at either failure. |
+| BufferedReplies | Writer eligibility at first observation, duplicate replies, cancellation, release of a buffered decision and reader error. |
 | Authentication, Extensions, Certificate, Trust | Direct and strategy ownership, challenges, method changes and retry, extension retention, ping recipients, trust decisions, advertisement and update completion alongside forwarding requests. |
 | Opening, Exec, Sessions, Ownership, RemoteForward, Socks | Session and forwarding opens, exec decisions during teardown, cancellation, sibling traffic, EOF and exit notifications, local and remote ID reuse, forwarding handlers and SOCKS reply timing. |
 | SessionSend, ForwardSend, Streams, ChannelTasks | Window grants and debit, packet boundaries, stdout and stderr retention, blocked reads, local and remote close, EOF, cancellation and write resumption. |
 | Owner, OwnerTasks, Writer, WriterTasks, Sustained, Pipeline, Capacity, GlobalTasks | Protocol executor ownership, permits, selection, transport return, receipts, gate and shutdown, two outstanding global requests in the connection and the real 128-request boundary. |
 | Agent, Binding | Worker responses and close, agent access, session binding, destination constraints and sign outcomes. |
-| Dispatcher, FrameQueue, SftpTasks, Pending, Wrap | Two callers, receipts before or after replies, failure, timeout, cancellation, stale IDs, writer backpressure, teardown, wraparound and live-slot preservation. |
+| Dispatcher, FrameQueue, SftpTasks, Pending, Wrap | Up to three callers, receipts before or after replies, failure, timeout, cancellation, stale IDs, writer backpressure, teardown, final ID zero, irreversible exhaustion and live-slot preservation. |
 | File, Handles, Subsystem | Nineteen SFTP operations crossed with thirteen response classes, malformed frames, file and directory handle routing, and the SFTP client on an SSH session through initialization, two reads, cancellation, rekey and close. |
 
 `Pipeline` and `Subsystem` compare composed executions. For example,
@@ -306,7 +324,8 @@ or schedules a callback.
   finish under weak fairness of the finite worker actions. Failure or stop
   may terminate outstanding work. Kotlin tests cover cancellation before
   and after a receipt, reordered replies and malformed sibling responses.
-  Request ID wrap and arbitrary outstanding depths remain outside the bound.
+  The separate [identifier model](SftpIdentifiers.tla) checks exhaustion
+  and delayed packets. Arbitrary outstanding depths remain outside TLC's bound.
 * The replenished writer test alternates the delayed producer over eight
   rekey gates per run. It checks actual packet selection and receipts under
   a deterministic schedule. The simultaneous stream adjustment test holds
@@ -325,7 +344,8 @@ missing case, duplicate ID or unrelated tool error fails verification.
 A green baseline is required independently of the controls.
 
 Compare the register, control list, family inventory, requirement links,
-Kotlin transitions and mutation expectations with the PR base or previous push.
+[Kotlin suites and minimum case counts](kotlin-suites.tsv), transitions
+and mutation expectations with the PR base or previous push.
 Each edited or removed row needs a change-specific rationale in
 [coverage-changes.tsv](coverage-changes.tsv). The checker reports the digest
 of the ID, previous row and replacement. Review the explanation with the
@@ -372,7 +392,7 @@ explicit client policy before inspecting the generated transition.
 |---|---|---|
 | [Transport and authentication](TransportReference.tla) | From the phase, saved state, pending authentication, strict negotiation and verification facts, compute legal inputs, their origins, resulting state and effects. Include protocol-error exits and rekey initiated locally, by a timer or by the peer. | [SshComparison](SshComparison.tla) observes the generated SSH `Next` relation. |
 | [Channel lifecycle](ChannelReference.tla) | Derive commands from the open handshake, directional EOF and close state. Distinguish connection-owned operations from direct attempts. Predict the updated slot vector and effects, including silent late packets and invalid IDs. | The same SSH comparison also checks the generated eligibility decision. An accepted late EOF and a refused attempt can both have empty effects. |
-| [Global requests](GlobalReference.tla) | Require authenticated dispatch and exact registration, transmission and completion effects. Derive outstanding obligations from submission history minus completed IDs. Cancellation never changes that difference. | SSH checks dispatch. [GlobalComparison](GlobalComparison.tla) compares the separate [request model](SshRequests.tla) with the history specification, including interleaved channel replies and shutdown. Kotlin replay supplies the implementation evidence. |
+| [Global requests](GlobalReference.tla) | Require authenticated dispatch, registration, writer selection, arrival claims and completion effects. Derive outstanding obligations from submission history minus completed IDs. Cancellation never changes that difference. | SSH checks dispatch. [GlobalComparison](GlobalComparison.tla) compares the separate [request model](SshRequests.tla) with the history specification, including interleaved channel replies and shutdown. Kotlin replay supplies the implementation evidence. |
 | [SFTP v3](SftpReference.tla) | Compute commands from usable handles and free request IDs. Derive responses from pending request types and the original target. Predict session, handle and request tables, event origin and effect. | [SftpComparison](SftpComparison.tla) observes the generated SFTP `Next` relation for every reachable table. |
 
 ### Why the comparison runs in both directions
@@ -453,6 +473,41 @@ the strict KEX extension and the client's lifecycle contract.
 | Save and restore the correct state across rekey. Preserve channel state and eligibility for local channel operations. Suppress higher-layer send effects during KEX. Check actual writer gating separately. | `RekeyStartIsWellFormed`, `RekeyingHasSavedPostAuthenticationState`, `RekeyCompletionIsWellFormed`, `RekeyTransitionsPreserveChannels`, `AuthenticatedRekeyChannelGuardsRemainEnabled`, `NoHigherLayerPacketsSentDuringKex` |
 | Once established, authentication and strict KEX stay established. A disconnected connection never resumes. These temporal safety properties make no promise that a session reaches those states. | `AuthenticationNeverDowngrades`, `StrictKexIsSticky`, `DisconnectedIsTerminal` |
 
+#### Directional key changes and overlapping exchanges
+
+[KEX-11](requirements.tsv) spans the writer, reader and key callbacks.
+[KeyEpochs](KeyEpochs.tla) starts on a clear transport with a nonzero
+counter prefix. It permits an initial exchange and two rekeys. Each
+stage assumes a verified exchange and fresh material. Count gate holds
+independently of the active send and receive epochs. Sending NEWKEYS uses
+the old protection. Only a successful transport return can activate
+outbound protection and release that hold. Processing the peer's NEWKEYS
+activates inbound protection before reading another packet. In strict
+mode reset only that direction. Preserve the counter in legacy mode.
+
+An inbound packet can be decrypted and counted before dispatch is
+permitted. Preserve its epoch. Keep a queued outbound packet gated after
+the first return if the second exchange has already begun. Cancellation
+does not retract admitted work. Failure or shutdown must release unused
+material and terminate queued work. `Safety` checks the boundaries and
+`Progress` assumes weak fairness of the finite `Advance` action. The
+three witnesses require overlapping holds, a completed transfer after
+cancellation and discard on failure. Eight model controls target the
+staging slot, early activation, hold count, both counters, early dispatch,
+cleanup and stalled work.
+
+[EpochSchedules](EpochSchedules.tla) drives
+[the Kotlin connection](../../kotlin/org/connectbot/sshlib/client/verification/EpochSchedules.kt)
+through 112 programs. Pause a real NEWKEYS write after peer delivery
+and before return. Interleave a second exchange, cancellation and an
+incoming packet. Try failure or stop with either write outstanding.
+Compare 424 distinct steps, 1,116 ordered effects and 208 silent steps.
+Six Kotlin mutations cover losing a hold, leaking either provider family,
+omitting either reset and dispatching too early. The
+[Lean contract](../../bytecode/KeysSpec.lean) checks handoff, retirement
+calls and the gate for arbitrary allowed histories. Provider behavior,
+key quality and actual erasure are separate obligations.
+
 ### Untrusted input and trust assumptions
 
 The [on-path](SshClientStateMachineOnPath.cfg) and
@@ -513,6 +568,95 @@ pending entry before completing its deferred. A cancelled waiter leaves
 the entry in place until a reply, channel close or connection teardown.
 The caller must never need another command permit to return a result.
 
+[CHAN-07](requirements.tsv) adds the packet reader boundary. A reply
+observed during rekey may wait until later dispatch. Testing eligibility
+only at dispatch allowed an earlier success or failure to become valid
+when the writer selected the queued request in the meantime. At the
+first serialized owner observation, require an issued promise and no
+earlier buffered reply for it. Retain its identity and decision. At
+drain, recheck the identity even if the local number is live again.
+A caller cancellation leaves the slot and the decision intact. Packet
+arrival at the socket and peer receipt of a write are outside this
+observation boundary.
+
+[SshBufferedReplies](SshBufferedReplies.tla) models two lifetimes of
+one number and a preceding close. `Safety` distinguishes correct
+dispatch, premature, duplicate and stale inputs. `Progress` requires a
+result for a released buffered reply under weak fairness of drain. Four
+witnesses and seven model controls keep both acceptance and rejection
+observable. The 26 `BufferedReplies` schedules exercise the connection
+with the request queued, writing or sent. Compare 88 steps, 44 effects
+and 68 silent steps. Detect premature acceptance, duplicate claims,
+lost decisions and delivery to the wrong owner.
+
+In two schedules the test replaces the issued promise on the serial
+owner after buffering a success or refusal. This deliberately bypasses
+the normal admission gate, which waits for the drain. It tests the
+identity check independently. Removing that check must deliver a stale
+success to the replacement in the mutation run. The test makes no claim
+that a caller can force this ordering through the public API.
+
+The [buffered history theorem](../../channel-refinement/BufferedHistory.lean)
+also covers arbitrary sequences of the modeled reader and actor actions.
+It assumes the driver classifies and orders packets correctly and initiates
+teardown after a reader failure.
+
+The complementary [channel request proof](../../channel-refinement/README.md)
+starts before admission. Each registry generation has a separate object.
+The [implementation step](../../channel-refinement/Implementation.lean)
+looks up the peer-assigned number and runs the compiled identity and
+open-state check. The reference looks up the generation directly.
+[Routing.lean](../../channel-refinement/Routing.lean) proves that live
+lookups agree and a retired handle cannot target the new owner of an ID.
+A cancelled caller can leave an obligation behind. A no-reply command
+must preserve it. Only the writer can advance a reservation to a request
+the peer may answer, and the caller still needs a successful write receipt.
+Peer success for any of exec, shell and subsystem permanently consumes the
+one program start on that generation. A refusal permits another attempt.
+
+Read [the public theorem](../../channel-refinement/Theorem.lean) alongside
+[the observable contract](../../channel-refinement/Observable.lean). A single
+abstract history must explain the caller results, packets, exits and protocol
+errors of each execution. The separate [public rules](../../channel-refinement/Observable.lean)
+also constrain the input and output trace without running the scheduler.
+Every wire prefix must be a prefix of authorized packets. Each send has a
+unique source. Boolean results must agree with the same channel assignment
+and authorization history. A local refusal excludes any send for its caller.
+An exception must be traced to that submission, a peer close on its own
+channel, a shared writer failure or disconnect. These requirements also
+hold for incomplete histories ending in a pending request or write.
+The queue [ownership invariant](../../channel-refinement/Ownership.lean)
+connects the shared writer FIFO to the reply slot for each live generation.
+Review [the reply history](../../channel-refinement/Replies.lean) and
+[program acceptance](../../channel-refinement/Starts.lean) when changing
+writer selection, teardown or recipient routing. The proof treats handoff
+to packet I/O as a send attempt. Transport delivery can still fail.
+The [cancellation theorem](../../channel-refinement/Cancellation.lean)
+excludes a send if cancellation wins while the command is submitted.
+The [shutdown theorem](../../channel-refinement/Shutdown.lean) forbids new
+queue entries, writer selections and peer decisions after disconnect.
+Cleanup and resumption of previously decided calls may still run.
+The [promise theorem](../../channel-refinement/Finality.lean) separately
+excludes two completions of the same reply promise, including after the
+caller leaves. Check the completion itself as well as the caller result.
+The runtime can silently ignore a second completion.
+The [delivery theorem](../../channel-refinement/Completion.lean) requires
+a still-waiting caller to return the exact peer decision on resumption
+after both the decision and the write receipt. Either can arrive first.
+Channel close, number reuse and disconnect may intervene. This theorem
+does not assume or guarantee that the caller will be scheduled.
+
+When changing these paths, run `:sshlib:checkChannelRefinement` in addition
+to `:sshlib:checkTla`. Review the [independent contract](../../channel-refinement/ChannelSpec.lean),
+[scheduling assumptions](../../channel-refinement/Protocol.lean), and
+[return rules](../../channel-refinement/Publication.lean) against the API
+and wire effects. The gate extracts the methods from the same library
+JAR that runs the replay and checks them against the compiler output.
+The Lean proof covers those request methods.
+Real dispatchers, packet processing, lifecycle callbacks and library
+primitives remain implementation correspondence obligations. Keep these
+independent checks for them.
+
 - [SshChannelReply](SshChannelReply.tla) separates the peer decision, stored
   result and caller continuation. `Safety` preserves the first outcome and
   permits at most one delivery. `Progress` assumes weak fairness only for
@@ -531,11 +675,35 @@ The caller must never need another command permit to return a result.
   slot, caller result, transport closure and ordered peer messages.
 - [SshChannelDrainTest](../../kotlin/org/connectbot/sshlib/client/SshChannelDrainTest.kt)
   also exercises data, EOF, exit status and close after success. Its
-  no-reply case closes one of two channels with outstanding exec requests.
+  two-channel case closes one session with an outstanding exec request.
   Only that caller fails. The sibling stays pending until its own success.
+  Check both outcomes of a cancelled start, a refusal followed by a retry,
+  and a late response after local close.
+- [ConnectionBackpressureTest](../../kotlin/org/connectbot/sshlib/client/ConnectionBackpressureTest.kt)
+  holds the writer before and after delivery. A premature response while
+  the request is still queued is a protocol error. Check that the configured
+  disconnect deadline still releases callers when this final write is
+  blocked. A legitimate response while the write receipt is outstanding
+  must survive until the caller can use it.
+- In the bounded replay, retain the old registry entry for observation
+  after unregistration. A deleted registry index alone cannot tell us
+  whether its original deferred was settled.
   The private Kotlin controls reintroduce a second submission
   and strand a waiter after channel close. Each must diverge at its
   declared step.
+- The [Lean replay controls](../../channel-refinement/adapters.py) separately
+  compare the shipping build and a clean private build. The private adapter
+  mutations must reach the predicted first divergence. A crash, missing
+  observation or unrelated failure must fail the job. The held-caller
+  matrix exercises every ordering of cancellation, caller release, write
+  release and shutdown with either verdict before shutdown or no reply.
+  The reuse case submits directly to the owner with a retired handle.
+  Retain observed reply promises after cancellation. Compare their
+  completion values and exception classes separately from caller results.
+  Include a transport failure after the peer sees a packet and before
+  the writer supplies its receipt, with another channel queued.
+  These controls and the [compiled method mutations](../../channel-refinement/controls.py)
+  have their own denominator outside the TLA+ register.
 
 #### Global reply ownership
 
@@ -544,12 +712,27 @@ replies carry no request ID. For requests A then B, cancellation of A's caller
 must leave A at the head. A failure followed by success must resolve A with
 a refusal and B with the successful payload. A third reply must be rejected.
 
-- [SshRequests](SshRequests.tla) records issued and replied IDs separately.
-  `Safety` requires replies to form an issued prefix and the open queue to
-  be the remaining suffix. Shutdown clears waiters. Channel requests use
-  separate IDs and do not enter this FIFO.
+[REQ-06](requirements.tsv) defines the earliest point at which a reply
+can count. Registration reserves a slot. Writer selection of the exact
+next slot just before I/O makes it eligible. Arrival claims the next
+eligible slot at the first serialized observation, before any buffering.
+Dispatch consumes that claim and completes the head. A write receipt is
+independent and may arrive later. Checking only the size of the pending
+queue admitted premature replies. Checking at dispatch alone allowed a
+selection during rekey to hide that error.
+
+- [SshRequests](SshRequests.tla) records registered, selected, arrived and
+  replied IDs separately. `Safety` requires each history to be a prefix
+  of the preceding one. While open, the queue is the suffix after replies.
+  Shutdown clears waiters. Channel requests use separate IDs.
+- [GlobalReference](GlobalReference.tla) derives the legal next event
+  independently. [GlobalComparison](GlobalComparison.tla) checks enabled
+  and required behavior. The `Global` menu covers 208 cases including
+  a wrong selection, early arrival and a second claim without a new
+  selection. Check the [compiled prefix and settlement operations](../../bytecode/Global.lean)
+  for the 128-slot production capacity and ordered deferred completion.
 - [Request refinement](SshRequestsRefinement.tla) compares registration,
-  attempted transmission, cancellation, observed reply IDs and actual deferred
+  writer selection, arrival, cancellation, observed reply IDs and actual deferred
   outcomes. The inbound message determines the expected result. Empty success,
   refusal and exceptional shutdown are distinct. A cancelled caller can stop
   waiting while its independent deferred remains pending.
@@ -561,6 +744,13 @@ a refusal and B with the successful payload. A third reply must be rejected.
   128-slot limit. Running out of model IDs must never count as a Kotlin rejection.
 
 ### Channel flow control
+
+The [compiled window proof](../../bytecode/Flow.lean) additionally
+checks all valid local and remote balances and signed input widths.
+An adjustment must fit the remaining unsigned 32-bit capacity before
+addition. Reject a negative or excessive remote debit. Local release
+cannot restore more than has been consumed. The history proof assumes
+serialized accounting and correct sizes from the surrounding code.
 
 The [flow model](SshChannelFlow.tla) starts with one open session. Its
 [configuration](SshChannelFlow.cfg) and the [profile runner](../../python/check_tla.py)
@@ -653,7 +843,7 @@ does not imply peer receipt.
 | Model | Required `Progress` | Weak fairness assumptions |
 |---|---|---|
 | Writer | Each admitted ID eventually settles or fails. A raised gate eventually sees inbound keys or closure and eventually clears or closes. | `Worker` as a group, admission of NEWKEYS, peer keys and each reserved item's enqueue. There is no fairness requirement to admit every ordinary caller. |
-| Requests | Each waiting ID eventually enters the done set, including outstanding slots whose callers cancelled. | Each continuously enabled `Reply(i)` eventually runs. Shutdown can also finish requests. |
+| Requests | Each waiting ID eventually enters the done set, including outstanding slots whose callers cancelled. | Continuously enabled selection, claim and reply actions for each ID eventually run. Shutdown can also finish requests. |
 
 Weak fairness applies to continuously enabled actions. These claims assume
 finite worklists, eventual worker service including transport return, and the
@@ -665,6 +855,29 @@ covers all fair behaviors within the model. The lifecycle configurations
 disable deadlock checking, so passing their invariants cannot establish progress.
 
 ### SFTP v3
+
+[SFTP-08](requirements.tsv) binds wire ID lifetime to a single SFTP
+session. There is no generation number in a reply. An ID must remain
+spent even if a request failed or its caller timed out. Under the write
+mutex, check the session budget before admission. Spend a serial only in
+the accepted registration callback. Use the low 32 bits of serials
+1 through 2^32. The last two wire values are 4294967295 and 0. After
+exhaustion, return `SftpResult.ProtocolError` before registering or sending
+a request. Opening a new SFTP session creates a fresh budget.
+
+[SftpIdentifiers](SftpIdentifiers.tla) uses three wire values and a
+fourth attempt. It distinguishes the sender of a delayed response from
+the wire number visible to the dispatcher. Check unique spending, live
+slot ownership, correct results, refusal and shutdown. Reach exhaustion
+both with all three slots live and after cancellation and timeout. Reject
+reuse and aliasing controls. [Dispatcher](schedules.tsv) includes orders
+of three replies and three write receipts, with cancellation, timeout,
+failure and stop variants. [Wrap](WrapSchedules.tla) checks the real
+unsigned boundary, delayed responses and permanent exhaustion in 54
+programs. The [Lean proof](../../bytecode/SftpSpec.lean) uses the full
+wire range and a history of consumed IDs. Production keeps only a counter
+and the outstanding map. Abstract request slots in the generated lifecycle
+model can be reused independently of numeric wire IDs.
 
 The [SFTP specification](SftpClientStateMachine.tla) checks the
 [generated model](SftpClientStateMachineGenerated.tla) with
@@ -830,6 +1043,18 @@ nor throughput, latency or a bound on queue size in production.
   projected and full runs and killing the same mutations provides evidence
   for the reduction. It does not prove that the view is sound in general.
 
+### Publication evidence
+
+The [publication gate](../../bytecode/README.md#what-publication-requires)
+joins six TLA+ groups with the channel, bytecode and CryptoVerif groups.
+The five producer jobs share setup within each job. All 12 groups record
+both packaged JAR hashes in separate receipts. A passing coverage
+percentage alone cannot authorize publication. Preserve the extended
+bounds, complete Kotlin XML, mutation expectations and group identities
+when changing the sharding. A regression explanation can account for a
+reviewed inventory change. It cannot excuse a missing observation or a
+surviving control.
+
 ### Correspondence and failure criteria
 
 | Evidence | Required result | What could still escape |
@@ -868,7 +1093,7 @@ is defective. Keep them visible when describing coverage.
 | What happens when independently checked paths overlap? | Combine interrupted authentication, repeated method changes, host verification and trust updates on a single connection. |
 | Does the composed execution match every Kotlin boundary? | Extend Pipeline and Subsystem to partially delivered batches, repeated overlapping rekeys and shutdown at each individual write receipt. |
 | Does credit survive all worker schedules? | Extend the named continuation scheduler to listener replacement during delivery, stale callbacks after recipient reuse and simultaneous agent traffic. |
-| Which histories remain unchecked? | Exercise more than two concurrent handle operations, delayed replies after actual ID reuse and repeated cancellation between framing and dispatch. Check longer paths to the same menu state. |
+| Which histories remain unchecked? | Exercise more than two concurrent handle operations, independent SFTP session restarts and repeated cancellation between framing and dispatch. Check longer paths to the same menu state. |
 | Does production provide the service assumed under load? | Extend the eight-round rekey schedule to delayed reads and arbitrary producer interleavings. Establish when the runtime guarantees service during an open gate. |
 | Are trust inputs and byte-level observations faithful? | Extend the fixed framing, handshake and trust examples to more encodings and providers. Keep cryptographic correctness and interoperability evidence separate from the lifecycle result. |
 
@@ -898,7 +1123,7 @@ is defective. Keep them visible when describing coverage.
 - [ ] Run relevant Kotlin tests and `:sshlib:checkTla`. Run
       `:sshlib:checkTlaExtended` for the larger bounds and overlapping rekey
       scenario. The [CI workflow](../../../../../.github/workflows/ci.yml)
-      runs four Java 17 groups in parallel with the build matrix. The
-      coverage job requires all four and checks their combined evidence.
+      runs three TLA+ jobs in parallel with the build matrix. The
+      coverage job requires all six groups, including the extended
+      suite, and checks their combined evidence.
       Publication requires the coverage job and the build matrix to pass.
-      PRs and scheduled runs also run the extended suite separately.

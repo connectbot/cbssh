@@ -64,4 +64,26 @@ Exec(s) ==
                      [] Last(s) = "Remote" -> <<"close100">>
                      [] OTHER -> <<>>
     IN Result(s,<<outcome,~settled,stopped>>,effects)
+\* Allow one undelivered reply for a selected request. A successful or
+\* unsuccessful peer decision survives cancellation, but still waits for
+\* dispatch. Expire ends the disconnect grace period for a rejected packet.
+BufferedReplies(s) ==
+    LET a == Last(s)
+        issued == s[1] \in {"Writing","Sent"}
+        decision == IF Has(s,"Success") THEN "Success" ELSE "Refusal"
+        answer == a \in {"Success","Refusal"}
+        settled == Has(s,"Release")
+        replaced == Has(s,"Replace")
+        closed == Has(s,"Expire") \/ Has(s,"Stop") \/ (replaced /\ settled)
+        cancel == Earlier(s,"Cancel","Release") /\ Earlier(s,"Cancel","Expire")
+        caller == CASE cancel -> "Cancelled"
+                    [] replaced -> "Failed"
+                    [] settled -> decision
+                    [] closed -> "Failed"
+                    [] OTHER -> "Waiting"
+        effects == CASE answer /\ issued -> <<"Buffered" \o decision>>
+                     [] a = "Release" /\ ~replaced -> <<"Dispatch" \o decision,"Settled","Accepted" \o decision>>
+                     [] OTHER -> <<>>
+        owner == Only(replaced,IF settled THEN "Failed" ELSE "Waiting")
+    IN Result(s,<<caller,~settled /\ ~closed,closed>> \o owner,effects)
 ====

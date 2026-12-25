@@ -189,6 +189,34 @@ internal fun isKeyExchangeMessage(messageId: Int): Boolean = messageId == SshEnu
     messageId == SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt() ||
     messageId in 30..49
 
+// The queued callback owns the captured generation, even if inbound NEWKEYS
+// has already allowed the connection to start staging a later exchange.
+private fun installOutboundKeys(
+    packetIO: PacketIO,
+    protection: PendingProtection,
+    compressor: PacketCompressor?,
+    immediate: Boolean,
+    reset: Boolean,
+    writer: PacketWriter,
+) {
+    protection.installOutbound(packetIO)
+    packetIO.enableSendCompression(compressor, immediate)
+    if (reset) packetIO.resetSendSequenceNumber()
+    writer.completeKex()
+}
+
+private fun installInboundKeys(
+    packetIO: PacketIO,
+    protection: PendingProtection,
+    compressor: PacketCompressor?,
+    immediate: Boolean,
+    reset: Boolean,
+) {
+    protection.installInbound(packetIO)
+    packetIO.enableReceiveCompression(compressor, immediate)
+    if (reset) packetIO.resetReceiveSequenceNumber()
+}
+
 private sealed interface PendingProtection {
     fun installOutbound(packetIO: PacketIO)
     fun installInbound(packetIO: PacketIO)
@@ -386,7 +414,11 @@ class SshConnection(
         override fun receiveChannelFailure(recipientChannel: Int) = this@SshConnection.receiveChannelFailure(recipientChannel)
         override suspend fun sendGlobalRequest(payload: ByteArray, reply: CompletableDeferred<ByteArray?>) {
             check(globalRequests.register(reply, payload)) { "Cannot register global request" }
-            writePacket(SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(), payload)
+            outboundPacketController.writePacket(
+                SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(),
+                payload,
+                beforeWrite = { check(globalRequests.writing(reply)) { "Out of order global request" } },
+            )
         }
         override suspend fun completeGlobalRequestSuccess(payload: ByteArray) {
             if (!globalRequests.success(payload)) {
@@ -520,7 +552,6 @@ class SshConnection(
 
     // Pending async operations - completed by callbacks
     private val pendingAuth = PendingValue<PublicAuthResult>()
-    private val pendingChannelRequests = HashMap<Int, CompletableDeferred<Boolean>>()
     private val globalRequests = GlobalRequestStateMachine()
     private val hostKeyUpdates = HostKeyUpdateStateMachine()
 
@@ -1714,13 +1745,8 @@ class SshConnection(
             outboundPacketController.writePacket(
                 SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt(),
                 afterWrite = {
-                    protection.installOutbound(packetIO)
+                    installOutboundKeys(packetIO, protection, compressor, compressionImmediate, resetSequenceNumber, outboundPacketController)
                     protocolTrace?.record("OutboundKeys")
-                    packetIO.enableSendCompression(compressor, compressionImmediate)
-                    if (resetSequenceNumber) {
-                        packetIO.resetSendSequenceNumber()
-                    }
-                    outboundPacketController.completeKex()
                 },
                 discard = { protection.destroy() },
             )
@@ -1808,13 +1834,9 @@ class SshConnection(
         logger.info("Received NEW_KEYS from server")
         val protection = pendingProtection
             ?: throw SshException("No staged packet protection")
-        protection.installInbound(packetIO)
-        protocolTrace?.record("InboundKeys")
-        packetIO.enableReceiveCompression(pendingReceiveCompressor, pendingCompressionImmediate)
+        installInboundKeys(packetIO, protection, pendingReceiveCompressor, pendingCompressionImmediate, resetSequenceNumber)
         pendingReceiveCompressor = null
-        if (resetSequenceNumber) {
-            packetIO.resetReceiveSequenceNumber()
-        }
+        protocolTrace?.record("InboundKeys")
     }
 
     private fun activateEncryption() {
@@ -2282,6 +2304,7 @@ class SshConnection(
                     runCatching { stateMachine.disconnect() }
                     clearPendingKeys()
                     val error = Exception("Connection closed")
+                    channelRegistry.disconnectAll(error)
                     for ((_, pending) in pendingPings) {
                         pending.deferred.complete(PingResult.Failure(error))
                     }
@@ -2373,19 +2396,29 @@ class SshConnection(
         }
     }
 
+    private fun sessionForRequest(recipientChannel: Int) = channelRegistry.findByRemoteRecipient(recipientChannel) as? SshChannelRegistry.Entry.Established.Session
+
     private suspend fun sendChannelRequest(recipientChannel: Int, requestType: String, wantReply: Boolean, message: SshMsgChannelRequest) {
         logger.debug("Sending CHANNEL_REQUEST: $requestType (channel=$recipientChannel, wantReply=$wantReply)")
-        writePacket(
-            SshEnums.MessageType.SSH_MSG_CHANNEL_REQUEST.id().toInt(),
-            message.toByteArray(),
-        )
+        val type = SshEnums.MessageType.SSH_MSG_CHANNEL_REQUEST.id().toInt()
+        val payload = message.toByteArray()
+        if (wantReply) {
+            val requests = checkNotNull(sessionForRequest(recipientChannel)).requests
+            outboundPacketController.writePacket(type, payload, beforeWrite = requests::writing)
+        } else {
+            writePacket(type, payload)
+        }
     }
 
     private fun receiveChannelSuccess(recipientChannel: Int) {
         logger.debug("Channel request succeeded")
-        val pending = pendingChannelRequests.remove(recipientChannel)
-            ?: throw ProtocolViolationException("Channel success with no pending request for channel $recipientChannel")
-        pending.complete(true)
+        receiveChannelReply(recipientChannel, success = true)
+    }
+
+    private fun receiveChannelReply(recipientChannel: Int, success: Boolean) {
+        val session = channelRegistry.findByLocalRecipient(recipientChannel) as? SshChannelRegistry.Entry.Established.Session
+        val pending = session?.requests?.reply(success)
+            ?: throw ProtocolViolationException("Channel reply with no issued request for channel $recipientChannel")
         protocolTrace?.let { it.record("Reply", it.requestId(pending), recipientChannel) }
     }
 
@@ -2407,10 +2440,7 @@ class SshConnection(
 
     private fun receiveChannelFailure(recipientChannel: Int) {
         logger.warn("Channel request failed")
-        val pending = pendingChannelRequests.remove(recipientChannel)
-            ?: throw ProtocolViolationException("Channel failure with no pending request for channel $recipientChannel")
-        pending.complete(false)
-        protocolTrace?.let { it.record("Reply", it.requestId(pending), recipientChannel) }
+        receiveChannelReply(recipientChannel, success = false)
     }
 
     private suspend fun receiveGlobalRequest(msg: SshMsgGlobalRequest) {
@@ -2683,12 +2713,14 @@ class SshConnection(
 
     // Packet processing
 
+    private class BufferedPacket(val packet: PacketIO.ReceivedPacket, val reply: CompletableDeferred<Boolean>?)
+
     /**
      * Read and dispatch the next packet through the state machine.
      * This is the central packet processing loop that converts packets to events.
      */
     private inner class InboundPacketController {
-        private val packetsReceivedDuringRekey = ArrayDeque<PacketIO.ReceivedPacket>()
+        private val packetsReceivedDuringRekey = ArrayDeque<BufferedPacket>()
         val hasBufferedPackets: Boolean get() = packetsReceivedDuringRekey.isNotEmpty()
 
         private fun requireAccepted(accepted: Boolean, messageType: Any) {
@@ -2835,9 +2867,9 @@ class SshConnection(
                         is SshChannelRegistry.Entry.Established.Session -> {
                             // No further replies can arrive on this channel. A sibling
                             // may keep the connection alive indefinitely.
-                            pendingChannelRequests.remove(recipientChannel)?.completeExceptionally(
-                                TransportException("Channel closed before request reply"),
-                            )
+                            if (entry.requests.hasPending()) {
+                                entry.requests.abort(TransportException("Channel closed before request reply"))
+                            }
                             entry.channel.onClose()
                         }
 
@@ -2864,32 +2896,24 @@ class SshConnection(
                             logger.debug("Received channel request: ${msg.requestType().value()} (want_reply=$wantReply)")
                             // RFC 4254 section 6.10: surface how the remote
                             // process terminated to exitInfo waiters.
-                            val handled = if (entry is SshChannelRegistry.Entry.Established.Session) {
-                                when (val fields = msg.requestSpecificFields()) {
-                                    is ChannelRequestExitStatus -> {
-                                        entry.channel.receiveExitInfo(SessionExit.Status(fields.exitStatus()))
-                                        true
-                                    }
+                            val session = entry as? SshChannelRegistry.Entry.Established.Session
+                            val report = when (val fields = msg.requestSpecificFields()) {
+                                is ChannelRequestExitStatus -> SessionExit.Status(fields.exitStatus())
 
-                                    is ChannelRequestExitSignal -> {
-                                        entry.channel.receiveExitInfo(
-                                            SessionExit.Signal(
-                                                signalName = fields.signalName().data().decodeToString(),
-                                                coreDumped = fields.coreDumped() != 0,
-                                                errorMessage = fields.errorMessage().value(),
-                                            ),
-                                        )
-                                        true
-                                    }
+                                is ChannelRequestExitSignal -> SessionExit.Signal(
+                                    signalName = fields.signalName().data().decodeToString(),
+                                    coreDumped = fields.coreDumped() != 0,
+                                    errorMessage = fields.errorMessage().value(),
+                                )
 
-                                    else -> false
-                                }
-                            } else {
-                                false
+                                else -> null
                             }
-                            if (SshChannelEffect.SEND_REQUEST_REPLY in transition.effects) {
-                                sendChannelRequestReply(entry.remoteChannelNumber, handled)
-                            }
+                            val handled = answerChannelRequest(
+                                SshChannelEffect.SEND_REQUEST_REPLY in transition.effects,
+                                session?.channel?.exitResult,
+                                report,
+                            )
+                            if (handled != null) sendChannelRequestReply(entry.remoteChannelNumber, handled)
                         }
                     }
                     val requestAccepted = when (entry) {
@@ -2916,6 +2940,20 @@ class SshConnection(
             }
         }
 
+        // A request queued behind NEWKEYS cannot acquire a reply that
+        // arrived before the writer selected it. Retain the actual promise
+        // across buffering, even if a channel number is later reused.
+        private fun channelReplyOwner(packet: UnencryptedPacket.UnencryptedPayload): CompletableDeferred<Boolean>? {
+            val recipient = when (packet.messageType()) {
+                SshEnums.MessageType.SSH_MSG_CHANNEL_SUCCESS -> parseBody(packet, ::SshMsgChannelSuccess).recipientChannel()
+                SshEnums.MessageType.SSH_MSG_CHANNEL_FAILURE -> parseBody(packet, ::SshMsgChannelFailure).recipientChannel()
+                else -> return null
+            }
+            val entry = channelRegistry.findByLocalRecipient(recipient.toInt()) as? SshChannelRegistry.Entry.Established.Session
+            return entry?.requests?.issuedOwner()
+                ?: throw ProtocolViolationException("Buffered channel reply with no issued request for channel $recipient")
+        }
+
         suspend fun processNextPacket() {
             // Only this dispatcher adds/removes buffered packets, through completed owner calls.
             // An empty deque cannot produce a packet; avoid a mailbox round trip in that case.
@@ -2926,7 +2964,7 @@ class SshConnection(
                     if (stateMachine.isKexInProgress()) null else packetsReceivedDuringRekey.firstOrNull()
                 }
             }
-            val receivedPacket = queuedPacket ?: packetIO.readPacketWithSequence()
+            val receivedPacket = queuedPacket?.packet ?: packetIO.readPacketWithSequence()
             val packet = receivedPacket.payload
             val packetSequenceNumber = receivedPacket.sequenceNumber
             val messageNumber = receivedPacket.messageNumber
@@ -2941,15 +2979,33 @@ class SshConnection(
                     }
                 }
 
+                // Eligibility belongs to arrival. A write selected during the
+                // delay must never make a premature global reply valid.
+                if (queuedPacket == null &&
+                    (msgType == SshEnums.MessageType.SSH_MSG_REQUEST_SUCCESS || msgType == SshEnums.MessageType.SSH_MSG_REQUEST_FAILURE) &&
+                    !globalRequests.receiveReply()
+                ) {
+                    throw ProtocolViolationException("Received $msgType with no pending global request selected for a reply")
+                }
+
                 if (isRekeying && stateMachine.isKexInProgress() && messageNumber >= SSH_MSG_USERAUTH_REQUEST_ID) {
+                    // A new exchange can delay draining the front again.
+                    if (queuedPacket != null) return@run
                     if (packetsReceivedDuringRekey.size >= MAX_REKEY_IN_FLIGHT_PACKETS) {
                         throw ProtocolViolationException("Too many higher-layer packets received during key exchange")
                     }
-                    packetsReceivedDuringRekey.addLast(receivedPacket)
+                    val reply = channelReplyOwner(packet)
+                    if (reply != null && packetsReceivedDuringRekey.any { it.reply === reply }) {
+                        throw ProtocolViolationException("Duplicate buffered channel reply")
+                    }
+                    packetsReceivedDuringRekey.addLast(BufferedPacket(receivedPacket, reply))
                     protocolTrace?.record("Buffered", receivedPacket.traceId, messageNumber)
                     return@run
                 }
 
+                if (queuedPacket?.reply != null && queuedPacket.reply !== channelReplyOwner(packet)) {
+                    throw ProtocolViolationException("Buffered channel reply no longer belongs to the issued request")
+                }
                 protocolTrace?.record("Dispatch", receivedPacket.traceId, messageNumber)
                 when (msgType) {
                     SshEnums.MessageType.SSH_MSG_KEXINIT -> {
@@ -3373,7 +3429,11 @@ class SshConnection(
                                 receipt.await()
                             }
                         } else if (e is ProtocolViolationException && !e.responseSent) {
-                            sendProtocolError(e.message ?: "Unexpected SSH packet")
+                            // An unexpected reply can arrive while the writer is
+                            // blocked. Bound the final write so teardown can run.
+                            withOptionalTimeout(disconnectTimeoutMs) {
+                                sendProtocolError(e.message ?: "Unexpected SSH packet")
+                            }
                         }
                     } catch (sendFailure: Exception) {
                         logger.debug("Failed to send error disconnect", sendFailure)
@@ -3415,8 +3475,6 @@ class SshConnection(
                         authResultChannel?.close(loopError)
                         authResultChannel = null
                         currentAuthMethod = null
-                        pendingChannelRequests.values.forEach { it.completeExceptionally(loopError) }
-                        pendingChannelRequests.clear()
                         globalRequests.disconnect(loopError)
 
                         for ((_, pending) in pendingPings) {
@@ -3556,11 +3614,12 @@ class SshConnection(
     }
 
     internal suspend fun beginChannelRequest(
-        recipientChannel: Int,
+        channel: SessionChannel,
         requestType: String,
         wantReply: Boolean,
         configureRequest: (SshMsgChannelRequest) -> Unit,
     ): CompletableDeferred<Boolean>? {
+        val recipientChannel = channel.remoteChannelNumber
         val msg = SshMsgChannelRequest().apply {
             setRecipientChannel(recipientChannel.toLong())
             setRequestType(createAsciiString(requestType))
@@ -3571,28 +3630,22 @@ class SshConnection(
         }
 
         val deferred = if (wantReply) CompletableDeferred<Boolean>() else null
-        protocolExecutor.run {
-            if (deferred != null) {
-                val remoteEntry = channelRegistry.findByRemoteRecipient(recipientChannel)
-                val localChannelNumber = (remoteEntry as? SshChannelRegistry.Entry.Established.Session)?.localChannelNumber
-                    ?: throw IllegalStateException("No session channel has remote channel number $recipientChannel")
-                check(localChannelNumber !in pendingChannelRequests) {
-                    "Channel $localChannelNumber already has a pending request"
-                }
-                pendingChannelRequests[localChannelNumber] = deferred
-                protocolTrace?.let { it.record("Request", it.requestId(deferred), localChannelNumber) }
+        return protocolExecutor.run {
+            val session = sessionForRequest(recipientChannel)
+            if (session == null || !isCurrentSession(channel, session.channel) || !session.requests.admit(requestType, deferred)) {
+                return@run CompletableDeferred(false)
             }
-            check(
-                stateMachine.sendChannelRequest(
-                    recipientChannel,
-                    requestType,
-                    wantReply,
-                    msg,
-                ),
-            )
+            try {
+                check(stateMachine.sendChannelRequest(recipientChannel, requestType, wantReply, msg))
+            } catch (failure: Throwable) {
+                if (deferred != null) session.requests.abort(failure)
+                throw failure
+            }
+            if (deferred != null) {
+                protocolTrace?.let { it.record("Request", it.requestId(deferred), session.localChannelNumber) }
+            }
+            deferred
         }
-
-        return deferred
     }
 
     /**

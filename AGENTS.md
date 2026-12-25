@@ -42,8 +42,14 @@ This is a **multi-module Gradle project**:
 ```bash
 ./gradlew :sshlib:compileKotlin          # fast compile check
 ./gradlew build                          # compile + test all modules
+./gradlew spotlessApply                  # format sources, including Lean when LEAN is set
+./gradlew spotlessCheck                  # check source formatting
+./gradlew leanFormatCheck                # check all Lean sources with LEAN or lean on PATH
 ./gradlew :sshlib:build                  # compile + test library only
 ./gradlew :sshlib:checkTla               # bounded protocol and concurrency checks
+./gradlew :sshlib:checkFormalVerification # all formal jobs and publication evidence
+./gradlew :sshlib:checkBytecodeRefinement # six Lean contracts and JVM comparisons
+./gradlew :sshlib:checkChannelRefinement # Lean proof of channel requests (requires Lean and JDK 25)
 ./gradlew :sshlib:checkCryptoVerif       # computational proofs and client correspondence
 ./gradlew :sshlib:test                   # unit and integration tests (requires Docker)
 ./gradlew :protocol:kaitai               # regenerate Kaitai Struct classes
@@ -68,6 +74,8 @@ Run a single test class:
 
 - **[Internal implementation](docs/agents/internals.md)** — architecture, Kaitai Struct usage, concurrency rules, coding guidelines
 - **[TLA+ proof strategy](sshlib/src/test/resources/tla/PROOF_STRATEGY.md)** — obligations, assumptions and review checklist for protocol and concurrency changes
+- **[Bytecode verification and publication](sshlib/src/test/bytecode/README.md)** — Lean contracts, runtime evidence, trust boundaries and required JAR digests
+- **[Channel request refinement](sshlib/src/test/channel-refinement/README.md)** — setup, unbounded trace theorem, assumptions and Kotlin replay checks
 - **[CryptoVerif proof strategy](sshlib/src/test/cryptoverif/PROOF_STRATEGY.md)** — assumptions, profiles and checks for SSH key exchange, rekey and authenticated records
 - **[Integration testing](docs/agents/testing.md)** — test servers, compatibility quirks, test keys
 - **[README.md](README.md)** — user-facing project overview and API examples

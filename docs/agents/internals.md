@@ -48,20 +48,51 @@ For a client global request with `want_reply`, use `SshConnection.requestGlobalR
 The authenticated send transition registers a slot in `GlobalRequestStateMachine`
 and enqueues the packet under the same protocol owner. Host-key proofs and port
 forwarding share this FIFO. A cancelled caller leaves its slot in place.
+Registration alone cannot authorize a reply. The writer selects the next
+slot immediately before packet I/O. At its first observation by the owner,
+a reply claims the next selected slot, even if dispatch has to wait for
+rekey. Preserve `0 <= received <= selected <= pending.size` and decrement
+both counts when settling the head. A write receipt can arrive later.
 `ReceiveGlobalSuccess` preserves the reply payload, including an empty one.
 `ReceiveGlobalFailure` returns null. A reply with no outstanding slot is a
-protocol violation. The packet loop fails outstanding requests on teardown.
+protocol violation, as is a reply without an unclaimed selection. The packet loop fails outstanding requests on teardown.
 No-reply requests and inbound server requests do not allocate slots.
 
 ### Session channel requests
 
-An exec, shell or other session request with `want_reply` owns one slot
-keyed by the local channel number. The protocol owner removes that slot
-before completing the reply. Channel close and connection teardown fail
-any unanswered request. Cancelling the caller leaves the slot in place
-for the outstanding reply. Await the result directly. Submitting another
-cleanup command can block on local permits or lose a settled result when
-the last channel closes. See [CHAN-06](../../sshlib/src/test/resources/tla/PROOF_STRATEGY.md#channel-reply-ownership-and-exec).
+Each established session owns a `ChannelRequests` instance. Look up outgoing
+requests by remote recipient and incoming replies by local recipient.
+Pass the original session object to request admission. The owner checks
+that the entry for that peer number still belongs to this exact session
+and is open. The writer captures its request state when queueing a
+reply-bearing packet. Reusing the wire numbers creates a new instance.
+
+The protocol owner reserves one reply slot. The writer makes it eligible
+for a response immediately before writing the packet. Both transitions
+run on the same serial dispatcher. A no-reply send leaves the slot alone.
+A second reply-bearing request returns false while the slot is occupied.
+Success for exec, shell or subsystem permanently consumes that session’s
+program start, including when the requesting coroutine was cancelled.
+
+Before buffering a channel success or failure, pin the selected promise by
+local recipient. Reject a missing, unissued or already buffered owner.
+Check that same reference at drain time so that a new request cannot
+inherit an earlier reply. The first observation is the serialized packet
+handler entry. The instant bytes arrived at the socket is outside this rule.
+
+Retire the slot before completing the deferred. Local close prevents new
+sends. Peer close or disconnect fails any remaining slot. Cancellation of
+the caller leaves the slot in place. Await the result directly. Submitting
+another cleanup command can block on local permits or lose a settled result
+when the last channel closes.
+
+Run [the Lean refinement check](../../sshlib/src/test/channel-refinement/README.md)
+and [CHAN-06 and CHAN-07](../../sshlib/src/test/resources/tla/PROOF_STRATEGY.md#channel-reply-ownership-and-exec)
+when changing these transitions or their coroutine and writer adapters.
+
+When changing a protocol decision or a caller, check the
+[compiled method inventory and its assumptions](../../sshlib/src/test/bytecode/README.md).
+Keep transition ownership in the state machines and serialize the surrounding operations.
 
 ## Kaitai Struct Usage
 
@@ -180,6 +211,10 @@ races, deadlocks, or thread starvation.
   bookkeeping in `protocolExecutor.run`. Register a reply and schedule its packet in one operation.
 - SFTP serializes request framing with its write mutex, but releases its lifecycle lock before
   writing or waiting for SSH window credit. This lets response processing and disconnect proceed.
+  The write mutex guards a session-wide count of accepted requests. Send the low 32 bits of
+  serials 1 through 2^32, including zero for the last one. Never recycle IDs on a failure,
+  timeout or cancellation. Further requests return `SftpResult.ProtocolError` before framing.
+  Open a new SFTP session to reset this budget.
 - Each remote-forwarder registration owns its pending handler coroutines. Unregistering cancels
   them; cancellation after confirmation admission closes the channel rather than rejecting the open.
 

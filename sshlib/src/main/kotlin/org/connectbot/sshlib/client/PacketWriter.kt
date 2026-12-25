@@ -44,6 +44,7 @@ internal interface GlobalObserver {
     fun bind(payload: ByteArray, packet: Int)
     fun sending(packet: Int)
     fun cancelled(request: Deferred<*>)
+    fun received(request: Deferred<*>)
     fun replied(request: Deferred<*>)
     fun shutdown()
 }
@@ -97,14 +98,14 @@ internal class PacketWriter(
         try {
             for (ignored in wake) {
                 while (true) {
-                    val next = pending.firstOrNull { keyExchanges == 0 || allowedDuringKex(it.type) } ?: break
+                    val next = pending.firstOrNull { eligible(keyExchanges, it.type) } ?: break
                     pending.remove(next)
                     active.addLast(next)
                     var bytes = next.payload.size
-                    if (next.type == 94 && keyExchanges == 0) {
-                        while (active.size < 8) {
+                    if (canStartBatch(keyExchanges, next.type)) {
+                        while (true) {
                             val following = pending.firstOrNull() ?: break
-                            if (following.type != 94 || bytes + following.payload.size > 256 * 1024) break
+                            if (!canAppendBatch(active.size, following.type, bytes, following.payload.size)) break
                             pending.removeFirst()
                             active.addLast(following)
                             bytes += following.payload.size
@@ -155,13 +156,18 @@ internal class PacketWriter(
     }
 
     fun beginKex() {
+        check(keyExchanges < Int.MAX_VALUE)
         keyExchanges++
         if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Hold")
     }
 
-    fun completeKex() {
+    private fun releaseGate() {
         check(keyExchanges > 0)
         keyExchanges--
+    }
+
+    fun completeKex() {
+        releaseGate()
         if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.transition("Release")
         wake.trySend(Unit)
     }
@@ -173,7 +179,7 @@ internal class PacketWriter(
 
     private suspend fun submitPacket(type: Int, payload: ByteArray, beforeWrite: () -> Unit, afterWrite: () -> Unit, discard: () -> Unit, copyPayload: Boolean): Deferred<Unit> {
         val batch = currentCoroutineContext()[DeferredIo]
-        val permits = if (allowedDuringKex(type)) controlSlots else slots
+        val permits = if (eligible(1, type)) controlSlots else slots
         val receipt = if (batch != null) {
             if (currentCoroutineContext()[ContinuationInterceptor] === dispatcher) {
                 // Owner effects already run on the queue's dispatcher. Admission and enqueue
@@ -244,6 +250,12 @@ internal class PacketWriter(
             write.permits.release()
         }
     }
-
-    private fun allowedDuringKex(type: Int): Boolean = type in 1..4 || type in 7..49
 }
+
+// Ordinary traffic resumes only after every overlapping exchange has released
+// its gate. Testing with a held gate also identifies the reserved control class.
+private fun eligible(gates: Int, type: Int): Boolean = gates == 0 || type in 1..4 || type in 7..49
+
+private fun canStartBatch(gates: Int, type: Int): Boolean = gates == 0 && type == 94
+
+private fun canAppendBatch(count: Int, type: Int, bytes: Int, next: Int): Boolean = count < 8 && type == 94 && next <= 256 * 1024 - bytes
