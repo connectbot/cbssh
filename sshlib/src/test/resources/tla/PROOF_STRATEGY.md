@@ -17,6 +17,12 @@ There is no general refinement proof for the JVM implementation, no proof for
 arbitrary bounds and no end-to-end proof of SSH security. The library models
 a client. Peer behavior, transport outcomes and verification results are inputs.
 
+Channel requests also have a [Lean trace refinement proof](../../channel-refinement/README.md).
+It checks the compiled request methods under a scheduling contract for
+arbitrary finite and infinite event sequences. Keep that claim scoped to
+those methods and assumptions. The coverage percentages below measure the
+bounded TLA+ work separately.
+
 The [CryptoVerif proof strategy](../../cryptoverif/PROOF_STRATEGY.md)
 covers the computational assumptions behind selected inputs to these
 state machines. Its combined games connect the RFC 10042 exchange and
@@ -513,6 +519,62 @@ pending entry before completing its deferred. A cancelled waiter leaves
 the entry in place until a reply, channel close or connection teardown.
 The caller must never need another command permit to return a result.
 
+The complementary [channel request proof](../../channel-refinement/README.md)
+starts before admission. Each registry generation has a separate object.
+The [implementation step](../../channel-refinement/Implementation.lean)
+looks up the peer-assigned number and runs the compiled identity and
+open-state check. The reference looks up the generation directly.
+[Routing.lean](../../channel-refinement/Routing.lean) proves that live
+lookups agree and a retired handle cannot target the new owner of an ID.
+A cancelled caller can leave an obligation behind. A no-reply command
+must preserve it. Only the writer can advance a reservation to a request
+the peer may answer, and the caller still needs a successful write receipt.
+Peer success for any of exec, shell and subsystem permanently consumes the
+one program start on that generation. A refusal permits another attempt.
+
+Read [the public theorem](../../channel-refinement/Theorem.lean) alongside
+[the observable contract](../../channel-refinement/Observable.lean). A single
+abstract history must explain the caller results, packets, exits and protocol
+errors of each execution. The separate [public rules](../../channel-refinement/Observable.lean)
+also constrain the input and output trace without running the scheduler.
+Every wire prefix must be a prefix of authorized packets. Each send has a
+unique source. Boolean results must agree with the same channel assignment
+and authorization history. A local refusal excludes any send for its caller.
+An exception must be traced to that submission, a peer close on its own
+channel, a shared writer failure or disconnect. These requirements also
+hold for incomplete histories ending in a pending request or write.
+The queue [ownership invariant](../../channel-refinement/Ownership.lean)
+connects the shared writer FIFO to the reply slot for each live generation.
+Review [the reply history](../../channel-refinement/Replies.lean) and
+[program acceptance](../../channel-refinement/Starts.lean) when changing
+writer selection, teardown or recipient routing. The proof treats handoff
+to packet I/O as a send attempt. Transport delivery can still fail.
+The [cancellation theorem](../../channel-refinement/Cancellation.lean)
+excludes a send if cancellation wins while the command is submitted.
+The [shutdown theorem](../../channel-refinement/Shutdown.lean) forbids new
+queue entries, writer selections and peer decisions after disconnect.
+Cleanup and resumption of previously decided calls may still run.
+The [promise theorem](../../channel-refinement/Finality.lean) separately
+excludes two completions of the same reply promise, including after the
+caller leaves. Check the completion itself as well as the caller result.
+The runtime can silently ignore a second completion.
+The [delivery theorem](../../channel-refinement/Completion.lean) requires
+a still-waiting caller to return the exact peer decision on resumption
+after both the decision and the write receipt. Either can arrive first.
+Channel close, number reuse and disconnect may intervene. This theorem
+does not assume or guarantee that the caller will be scheduled.
+
+When changing these paths, run `:sshlib:checkChannelRefinement` in addition
+to `:sshlib:checkTla`. Review the [independent contract](../../channel-refinement/ChannelSpec.lean),
+[scheduling assumptions](../../channel-refinement/Protocol.lean), and
+[return rules](../../channel-refinement/Publication.lean) against the API
+and wire effects. The gate extracts the methods from the same library
+JAR that runs the replay and checks them against the compiler output.
+The Lean proof covers those request methods.
+Real dispatchers, packet processing, lifecycle callbacks and library
+primitives remain implementation correspondence obligations. Keep these
+independent checks for them.
+
 - [SshChannelReply](SshChannelReply.tla) separates the peer decision, stored
   result and caller continuation. `Safety` preserves the first outcome and
   permits at most one delivery. `Progress` assumes weak fairness only for
@@ -547,6 +609,19 @@ The caller must never need another command permit to return a result.
   The private Kotlin controls reintroduce a second submission
   and strand a waiter after channel close. Each must diverge at its
   declared step.
+- The [Lean replay controls](../../channel-refinement/adapters.py) separately
+  compare the shipping build and a clean private build. The private adapter
+  mutations must reach the predicted first divergence. A crash, missing
+  observation or unrelated failure must fail the job. The held-caller
+  matrix exercises every ordering of cancellation, caller release, write
+  release and shutdown with either verdict before shutdown or no reply.
+  The reuse case submits directly to the owner with a retired handle.
+  Retain observed reply promises after cancellation. Compare their
+  completion values and exception classes separately from caller results.
+  Include a transport failure after the peer sees a packet and before
+  the writer supplies its receipt, with another channel queued.
+  These controls and the [compiled method mutations](../../channel-refinement/controls.py)
+  have their own denominator outside the TLA+ register.
 
 #### Global reply ownership
 

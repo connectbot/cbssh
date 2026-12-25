@@ -49,6 +49,54 @@ jobs:
       - name: Check workflow syntax
         run: mise exec actionlint shellcheck -- actionlint
 
+  channel-refinement:
+    name: SSH channel request refinement
+    needs: vendored-sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      MISE_ENV: channel
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: zulu
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6.5.0
+        with:
+          dependency-graph: disabled
+          validate-wrappers: true
+      - name: Install Lean
+        uses: jdx/mise-action@v5.6.2
+        with:
+          install: true
+          install_args: github:leanprover/lean4
+          cache: false
+          env: false
+          add_shims_to_path: false
+          export_path: false
+      - name: Verify the compiled request methods and their histories
+        run: |
+          LEAN="$(mise where github:leanprover/lean4)/bin/lean"
+          export LEAN
+          ./gradlew --dependency-verification strict :sshlib:checkChannelRefinement -PjdkVersion=25
+          cat sshlib/build/channel-refinement/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve the checked instructions and judgments
+        if: ${{ !cancelled() && hashFiles('sshlib/build/channel-refinement/Compiled.lean') != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: channel-refinement
+          path: |
+            sshlib/build/channel-refinement/Compiled.lean
+            sshlib/build/channel-refinement/axioms.txt
+            sshlib/build/channel-refinement/summary.md
+            sshlib/build/channel-refinement/expected.tsv
+            sshlib/build/channel-refinement/observed.tsv
+          if-no-files-found: error
+          retention-days: 14
+
   cryptoverif:
     name: SSH computational proofs and Kotlin correspondence
     needs: vendored-sources
@@ -341,7 +389,7 @@ jobs:
 
   publication:
     name: Attested Maven publication
-    needs: [vendored-sources, workflow-tests, build, tla, cryptoverif]
+    needs: [vendored-sources, workflow-tests, build, tla, channel-refinement, cryptoverif]
     if: >-
       github.repository == 'connectbot/cbssh' && github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') ||

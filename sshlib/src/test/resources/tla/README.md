@@ -2,6 +2,8 @@
 
 Read the [proof strategy](PROOF_STRATEGY.md) for the requirements behind these
 checks, their assumptions, open obligations and the change review checklist.
+For changes to channel requests, run the separate
+[Lean check on compiled Kotlin methods](../../channel-refinement/README.md).
 For key exchange, key derivation, rekey or AEAD changes, also run
 `./gradlew :sshlib:checkCryptoVerif` using the
 [computational proof instructions](../../cryptoverif/PROOF_STRATEGY.md).

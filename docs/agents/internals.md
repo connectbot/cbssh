@@ -75,6 +75,10 @@ the caller leaves the slot in place. Await the result directly. Submitting
 another cleanup command can block on local permits or lose a settled result
 when the last channel closes.
 
+Run [the Lean refinement check](../../sshlib/src/test/channel-refinement/README.md)
+and [CHAN-06](../../sshlib/src/test/resources/tla/PROOF_STRATEGY.md#channel-reply-ownership-and-exec)
+when changing these transitions or their coroutine and writer adapters.
+
 ## Kaitai Struct Usage
 
 Generated classes are in package `org.connectbot.sshlib.protocol`.

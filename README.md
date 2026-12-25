@@ -330,6 +330,13 @@ Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 
 ## Formal verification
 
+[The channel request proof](sshlib/src/test/channel-refinement/README.md)
+checks the compiled Kotlin request methods against an independent SSH
+contract in Lean. It covers finite and infinite schedules under explicit
+assumptions about the protocol owner, coroutine runtime, channel registry
+and writer. A separate replay checks those assumptions on real Kotlin
+sessions with a test peer.
+
 [The TLA+ checks](sshlib/src/test/resources/tla/PROOF_STRATEGY.md) compare
 Kotlin transitions, coroutine schedules and observable effects with bounded
 SSH and SFTP models. [The CryptoVerif proofs](sshlib/src/test/cryptoverif/PROOF_STRATEGY.md)
