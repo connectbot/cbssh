@@ -4,6 +4,12 @@
 
 Changes for library users since `0.6.15`.
 
+### Fixed
+
+- Fixed forwarded agent requests failing at random when the server sent a
+  request in more than one packet. OpenSSH clients then reported
+  `agent refused operation` and could not log in with a forwarded key.
+
 ## [0.6.15][0.6.15]
 
 Changes for library users since `0.6.14`.

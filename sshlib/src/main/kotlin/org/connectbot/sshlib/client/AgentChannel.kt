@@ -49,12 +49,18 @@ internal class AgentChannel(
     private val requests = Channel<ByteArray>(Channel.UNLIMITED)
     private val requestWorker: Job = scope.launch {
         try {
+            val assembler = AgentMessageAssembler()
             for (data in requests) {
-                val response = handler.handleRequest(data)
-                connection.sendWindowAdjust(remoteChannelNumber, window.releaseLocal(data.size))
+                val messages = assembler.append(data)
+                // The rest of an incomplete message needs this credit, it can be larger than the window.
+                if (messages.isEmpty()) returnCredit(data.size)
+                messages.forEachIndexed { index, message ->
+                    val response = handler.handleRequest(message)
+                    if (index == 0) returnCredit(data.size)
 
-                logger.debug("Sending agent response (${response.size} bytes)")
-                sendData(response)
+                    logger.debug("Sending agent response (${response.size} bytes)")
+                    sendData(response)
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -128,6 +134,10 @@ internal class AgentChannel(
     }
 
     suspend fun receiveRequest(wantReply: Boolean, action: suspend (SshChannelAcceptedTransition) -> Unit): Boolean = lifecycle.receiveRequest(wantReply, action)
+
+    private suspend fun returnCredit(size: Int) {
+        connection.sendWindowAdjust(remoteChannelNumber, window.releaseLocal(size))
+    }
 
     private suspend fun sendData(data: ByteArray) {
         var offset = 0

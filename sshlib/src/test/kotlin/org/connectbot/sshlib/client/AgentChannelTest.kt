@@ -19,6 +19,7 @@ package org.connectbot.sshlib.client
 
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -41,7 +42,7 @@ class AgentChannelTest {
     @Test
     fun `handleData calls handler and sends response`() = runTest {
         val agentChannel = newChannel(this)
-        val request = byteArrayOf(1, 2, 3)
+        val request = buildAgentMessage(11, ByteArray(0))
         val response = byteArrayOf(4, 5, 6)
 
         coEvery { handler.handleRequest(request) } returns response
@@ -51,6 +52,63 @@ class AgentChannelTest {
 
         coVerify { handler.handleRequest(request) }
         coVerify { connection.sendChannelData(remoteChannel, response) }
+        agentChannel.onClose()
+    }
+
+    @Test
+    fun `request split over several packets is handled once and as a whole`() = runTest {
+        val agentChannel = newChannel(this)
+        val request = buildAgentMessage(13, ByteArray(20) { it.toByte() })
+        val response = byteArrayOf(4, 5, 6)
+        coEvery { handler.handleRequest(any()) } returns response
+
+        // The way OpenSSH writes it: the length first, then the rest.
+        agentChannel.handleData(request.copyOf(4))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { handler.handleRequest(any()) }
+        coVerify(exactly = 0) { connection.sendChannelData(any(), any()) }
+        coVerify(exactly = 1) { connection.sendWindowAdjust(remoteChannel, 4) }
+
+        agentChannel.handleData(request.copyOfRange(4, request.size))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { handler.handleRequest(request) }
+        coVerify(exactly = 1) { connection.sendChannelData(remoteChannel, response) }
+        coVerify(exactly = 1) { connection.sendWindowAdjust(remoteChannel, request.size - 4) }
+        agentChannel.onClose()
+    }
+
+    @Test
+    fun `requests in one packet are answered in order and return their credit once`() = runTest {
+        val agentChannel = newChannel(this)
+        val first = buildAgentMessage(11, ByteArray(0))
+        val second = buildAgentMessage(13, byteArrayOf(1))
+        coEvery { handler.handleRequest(first) } returns byteArrayOf(1)
+        coEvery { handler.handleRequest(second) } returns byteArrayOf(2)
+
+        agentChannel.handleData(first + second)
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            connection.sendWindowAdjust(remoteChannel, first.size + second.size)
+            connection.sendChannelData(remoteChannel, byteArrayOf(1))
+            connection.sendChannelData(remoteChannel, byteArrayOf(2))
+        }
+        coVerify(exactly = 1) { connection.sendWindowAdjust(any(), any()) }
+        agentChannel.onClose()
+    }
+
+    @Test
+    fun `request larger than the local window arrives completely`() = runTest {
+        val agentChannel = newChannel(this)
+        val request = buildAgentMessage(13, ByteArray(100 * 1024) { it.toByte() })
+        coEvery { handler.handleRequest(any()) } returns byteArrayOf(4)
+
+        for (packet in request.asList().chunked(32 * 1024)) {
+            agentChannel.handleData(packet.toByteArray())
+            advanceUntilIdle()
+        }
+
+        coVerify(exactly = 1) { handler.handleRequest(request) }
         agentChannel.onClose()
     }
 
@@ -66,7 +124,7 @@ class AgentChannelTest {
             0L,
         )
 
-        val request = byteArrayOf(1, 2, 3)
+        val request = buildAgentMessage(11, ByteArray(0))
         val response = byteArrayOf(4, 5, 6)
         coEvery { handler.handleRequest(request) } returns response
 
