@@ -171,6 +171,16 @@ val spotlessRatchetRef = providers.provider {
 spotless {
     ratchetFrom = spotlessRatchetRef
 
+    java {
+        ratchetFrom = "" // Check all project-owned Java, including unchanged probes.
+        target("*/src/**/*.java")
+        // The Bouncy Castle extraction is verified byte for byte in CI.
+        val crypto = "sshlib/src/main/java/org/connectbot/sshlib/crypto"
+        targetExclude("$crypto/Poly1305Core.java", "$crypto/Poly1305Pack.java", "$crypto/sntrup/**")
+        // 1.28 is the last release for JDK 17. JDK 25 requires at least 1.30.
+        googleJavaFormat(if (JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_21)) "1.30.0" else "1.28.0").aosp()
+    }
+
     kotlin {
         target("**/src/**/*.kt")
         ktlint("1.8.0")
@@ -205,5 +215,20 @@ spotless {
         target(listOf("**/*.md", "**/.gitignore", "**/.gitattributes", "**/.editorconfig"))
         trimTrailingWhitespace()
         endWithNewline()
+    }
+}
+
+// Start the Lean parser once for the whole tree. Ordinary builds do not need Lean.
+for (mode in listOf("Apply", "Check")) {
+    val leanFormat = tasks.register<Exec>("leanFormat$mode") {
+        group = if (mode == "Check") "verification" else "formatting"
+        description = "$mode Lean source formatting with the pinned Lean parser and pretty-printer"
+        val sources = fileTree(".") { include("*/src/**/*.lean", "spotless/*.lean") }
+        executable(providers.environmentVariable("LEAN").orElse("lean").get())
+        args("-DwarningAsError=true", "--run", "spotless/LeanFormat.lean", "--${mode.lowercase()}")
+        args(sources.files.map { relativePath(it) }.sorted())
+    }
+    if (providers.environmentVariable("LEAN").isPresent) {
+        tasks.named("spotless$mode") { dependsOn(leanFormat) }
     }
 }

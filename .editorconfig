@@ -1,3 +1,13 @@
+[*.java]
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+
+[*.lean]
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+
 [*.{kt,kts}]
 ij_kotlin_imports_layout = *,java.**,javax.**,kotlin.**,^
 ij_kotlin_allow_trailing_comma = true
