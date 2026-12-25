@@ -46,6 +46,17 @@ theorem session_guard (same active ready : Bool) :
       some ⟨{}, some (.bit (same && ready)), []⟩ := by
   cases same <;> cases ready <;> rfl
 
+/-- The guarded abort can be a no-op even when the query is wrong. -/
+theorem pending_exact (f : Fields) :
+    invoke compiled.inspect f [.self] =
+      some ⟨f, some (.bit f.pending.isSome), []⟩ := by
+  rcases f with ⟨_ | _, _, _, _⟩ <;> rfl
+
+theorem issued_owner (s : Spec) :
+    invoke compiled.issuedOwner s.image [.self] =
+      some ⟨s.image, some (reference .promise s.issuedOwner), []⟩ := by
+  rcases s with ⟨_ | ⟨_, _⟩ | ⟨_, _⟩, _⟩ <;> rfl
+
 theorem admission (s : Spec) (kind : Kind) (id : Option Nat) :
     execute compiled s.image (.offer kind id) = some (expected (s.step (.offer kind id))) := by
   rcases s with ⟨_ | ⟨_, _⟩ | ⟨_, _⟩, _ | _⟩ <;> cases kind <;> cases id <;> rfl

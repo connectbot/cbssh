@@ -55,6 +55,7 @@ inductive Op where
 structure Programs where
   init : List Op
   inspect : List Op
+  issuedOwner : List Op
   admit : List Op
   writing : List Op
   reply : List Op

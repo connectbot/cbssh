@@ -1,9 +1,7 @@
 """Extract the production methods, type-check every proof and audit its axioms."""
 
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from graphlib import TopologicalSorter
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
-import os
 from pathlib import Path
 import re
 import shutil
@@ -12,13 +10,22 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
-from adapters import FAULTS, check_adapters
+from adapters import FAULTS, check_adapters, compare, compile_adapters, detect, histories
+from jvm_extraction import SOURCE as BYTECODE, decode
+from lean_checks import check_modules, lean_runner
+from differential import check_probe, compare as compare_jvm
 from controls import CONTROLS, compile_controls, control_proofs
 
 SOURCE = Path(__file__).resolve().parent
 BUILD = Path("build/channel-refinement").resolve()
 KERNEL = Path("src/main/kotlin/org/connectbot/sshlib/client/ChannelRequests.kt")
-MODULES = ("ChannelSpec", "Jvm", "Compiled", "Refinement", "Scripts",
+JVM_MODULES = ("Bytecode", "Semantics", "RegistrySpec", "RegistryMethods", "RegistrySafety", "Registry",
+               "WriterSpec", "Writer", "KeysSpec", "KeyMethods", "Keys")
+ACTORS = (
+    "IndexBridge", "IndexEdits", "Pending", "ActorRegistration", "ActorScheduling", "ActorStep",
+    "TheoremActors", "Arrival", "BufferedHistory",
+)
+MODULES = JVM_MODULES + ACTORS + ("Kernel", "ChannelSpec", "Jvm", "Compiled", "Refinement", "Scripts",
            "Composition", "Protocol", "Histories", "Safety", "Returns", "Publication",
            "ChannelRules", "Causality", "Wire", "WireHistory", "Ledger", "Projection",
            "Ownership", "Queue", "Replies", "Starts", "Exits", "Cancellation", "Shutdown",
@@ -26,7 +33,7 @@ MODULES = ("ChannelSpec", "Jvm", "Compiled", "Refinement", "Scripts",
            "PacketHistory", "Decisions", "Failures",
            "Public", "Obligations", "Finality", "Retention", "Delivery", "Completion",
            "Theorem", "Controls")
-METHODS = ("constructor", "session_guard", "admission", "issuance", "response",
+METHODS = ("constructor", "session_guard", "pending_exact", "issued_owner", "admission", "issuance", "response",
            "teardown", "guarded_teardown", "incoming", "simulation")
 REQUIRED = METHODS + (
     "composition", "step_refines", "finite_refinement",
@@ -49,17 +56,30 @@ REQUIRED = METHODS + (
     "slot_boundary", "slot_targets", "reachable_slots", "settlement_once", "one_accepted_program",
     "retention_step", "committed_delivery", "recorded_receipt", "recorded_decision", "peer_delivery",
     "finite_history", "every_execution",
+    "Actors.number_injective", "Actors.lookup_map", "Actors.lookup_local", "Actors.lookup_peer",
+    "Actors.local_agrees", "Actors.resolves", "Actors.erase_absent", "Actors.absent_pair",
+    "Actors.admitted", "Actors.declined", "Actors.stale_unregister", "Actors.erase_entries",
+    "Actors.unregistered", "Actors.disconnected", "Actors.reserve_exact", "Actors.unwind",
+    "Actors.promoted", "Actors.promotion_matches_insert", "Actors.publish_link",
+    "Actors.publication_refines", "Actors.mark_close", "Actors.resume_index", "Actors.index_follows",
+    "Actors.owner_check", "Actors.writer_check", "Actors.chooses", "Actors.permitted", "Actors.key_step",
+    "Actors.script_matches", "Actors.choice_matches", "Actors.progress", "Actors.step_exact",
+    "Actors.starts_well", "Actors.well_at", "Actors.actors_total", "Actors.linked",
+    "Actors.every_actor_execution", "Actors.finite_actor_execution",
+    "Actors.recipient_exact", "Actors.issued_exact", "Actors.route_exact", "Actors.claim_once",
+    "Actors.dispatch_owner", "Actors.read_exact", "Actors.reader_well", "Actors.reader_total",
+    "Actors.buffered_execution", "Actors.buffered_prefix",
 )
 # Function extensionality and propositional rewriting in the outer proofs.
 ALLOWED = {"propext", "Quot.sound"}
 
 
-def replay(work, run_lean, java, compiler, runtime, main_classes, library):
+def replay(work, run_lean, java, private, runtime, main_classes, library):
     shutil.copyfile(SOURCE / "Scenarios.lean", work / "Scenarios.lean")
     expected = run_lean("--run", "Scenarios.lean", stdout=subprocess.PIPE).stdout.splitlines()
     (BUILD / "expected.tsv").write_text("\n".join(expected) + "\n")
     rows = [line.split("\t") for line in expected]
-    return check_adapters(work, BUILD, java, compiler, runtime, main_classes, library, rows)
+    return check_adapters(work, BUILD, java, private, runtime, main_classes, library, rows)
 
 
 def audit(output, names):
@@ -99,40 +119,50 @@ def check_jar(main_classes, library):
     return inputs
 
 
-def check_modules(work, run_lean, modules=MODULES):
-    """Check two independent branches at a time. Only import checked artifacts."""
-    graph = TopologicalSorter()
-    for module in modules:
-        source = (work / (module + ".lean")).read_text()
-        dependencies = set(re.findall(r"^import\s+(.+)$", source, re.MULTILINE))
-        if not dependencies.issubset(modules):
-            raise ValueError(f"Unexpected import in {module}: {dependencies - set(modules)}")
-        graph.add(module, *sorted(dependencies))
-    graph.prepare()
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        pending = {}
-        while graph.is_active():
-            for module in graph.get_ready():
-                print(f"Checking {module}.lean", flush=True)
-                task = workers.submit(run_lean, "-o", module + ".olean", module + ".lean")
-                pending[task] = module
-            done, _ = wait(pending, return_when=FIRST_COMPLETED)
-            for task in done:
-                task.result()
-                graph.done(pending.pop(task))
+def audit_adapter_controls(groups, rows):
+    for fault in FAULTS:
+        expected = groups[fault.history]
+        count = len(expected)
+        case, rows = rows[:count], rows[count:]
+        if any(not row or row[0] != fault.name for row in case):
+            raise ValueError(f"Incorrect adapter control: {fault.name}")
+        detect(fault, expected, [row[1:] for row in case])
+    if rows:
+        raise ValueError("Unexpected adapter observations")
+
+
+def audit_reports(directory, digest):
+    """Recheck public evidence without executing code from a downloaded bundle."""
+    build = Path(directory)
+    summary = (build / "summary.md").read_text()
+    program = hashlib.sha256((build / "Compiled.lean").read_bytes()).hexdigest()
+    if (f"Library JAR SHA-256 `{digest}`" not in summary or
+            f"Extracted program SHA-256 `{program}`" not in summary):
+        raise ValueError("Wrong channel proof archive or program")
+    names = (*REQUIRED, *(f"detects_{c.name}" for c in CONTROLS))
+    audit((build / "axioms.txt").read_text(), names)
+    jvm = (build / "jvm.tsv").read_text()
+    compare_jvm((build / "interpreter.tsv").read_text(), jvm)
+    compare_jvm((build / "wrong-interpreter.tsv").read_text(), jvm, corrupted=True)
+
+    def read_rows(name):
+        return [line.split("\t") for line in (build / (name + ".tsv")).read_text().splitlines()]
+
+    expected = read_rows("expected")
+    groups = histories(expected)
+    compare(expected, read_rows("observed"))
+    compare(expected, read_rows("clean"))
+    audit_adapter_controls(groups, read_rows("adapter-controls"))
 
 
 def check(java, compiler, runtime, main_classes, library):
     BUILD.mkdir(parents=True, exist_ok=True)
-    for file in ("summary.md", "Compiled.lean", "axioms.txt", "expected.tsv", "observed.tsv", "observed.log", "replay.log"):
+    for file in ("summary.md", "Compiled.lean", "Kernel.lean", "axioms.txt", "expected.tsv", "observed.tsv",
+                 "interpreter.tsv", "jvm.tsv", "wrong-interpreter.tsv", "clean.tsv", "adapter-controls.tsv",
+                 "observed.log", "replay.log"):
         (BUILD / file).unlink(missing_ok=True)
-    lean = shutil.which(os.environ.get("LEAN", "lean"))
-    if not lean:
-        raise SystemExit("Set LEAN to the Lean executable. See src/test/channel-refinement/README.md")
-    version = subprocess.check_output([lean, "--short-version"], text=True).strip()
-    print(f"Checking compiled channel requests with Lean {version}", flush=True)
     # Isolate imports so old .olean files cannot stand in for source proofs.
-    with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+    with tempfile.TemporaryDirectory(dir=BUILD) as folder, ThreadPoolExecutor(max_workers=1) as pool:
         work = Path(folder)
         packaged = work / "sshlib.jar"
         shutil.copyfile(library, packaged)
@@ -142,38 +172,44 @@ def check(java, compiler, runtime, main_classes, library):
             target = inputs / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        subprocess.run([Path(java).with_name("javac"), "-d", work, SOURCE / "Extract.java"], check=True)
+        subprocess.run([Path(java).with_name("javac"), "-proc:none", "-d", work,
+                        SOURCE / "Extract.java", BYTECODE / "Decode.java"], check=True, timeout=60)
+        # Exactly the same VM.Compiled programs as the bytecode jobs. Keep
+        # the generated file separate so the aggregate can compare it.
+        decode(java, work, runtime, packaged, "Compiled")
+        (work / "Compiled.lean").rename(work / "Kernel.lean")
+        shutil.copyfile(work / "Kernel.lean", BUILD / "Kernel.lean")
 
         def extract(classes, *control):
             return subprocess.check_output(
                 [java, "-cp", work, "Extract", classes, *control], text=True, timeout=30)
 
         instructions = extract(inputs)
-        code = "import Jvm\nnamespace SSH.Jvm\ndef compiled : Programs where\n"
+        code = "import Jvm\nimport Kernel\nnamespace SSH.Jvm\ndef compiled : Programs where\n"
         code += instructions + "end SSH.Jvm\n"
         (work / "Compiled.lean").write_text(code)
         (BUILD / "Compiled.lean").write_text(code)
         classes = compile_controls(work, java, compiler, runtime, KERNEL.read_text())
         (work / "Controls.lean").write_text("".join(control_proofs(extract, classes)))
 
-        def run_lean(*args, **kwargs):
-            return subprocess.run(
-                [lean, "--trust=0", "-DwarningAsError=true", "-j", "2", *args],
-                env={**os.environ, "LEAN_PATH": folder}, cwd=work, check=True, text=True,
-                timeout=120, **kwargs)
-
+        run_lean, version = lean_runner(work)
         for module in MODULES:
             filename = module + ".lean"
-            if module not in {"Compiled", "Controls"}:
-                shutil.copyfile(SOURCE / filename, work / filename)
-        check_modules(work, run_lean)
+            if module not in {"Compiled", "Kernel", "Controls"}:
+                directory = BYTECODE if module in JVM_MODULES else SOURCE
+                shutil.copyfile(directory / filename, work / filename)
+        # The compiler emits isolated Kotlin copies while Lean checks the
+        # immutable extracted code. No private classes enter the clean JVM.
+        adapters = pool.submit(compile_adapters, work, java, compiler, runtime, main_classes)
+        check_modules(work, run_lean, MODULES)
         names = (*REQUIRED, *(f"detects_{c.name}" for c in CONTROLS))
-        script = "import Theorem\nimport Controls\n"
+        script = "import BufferedHistory\nimport Controls\n"
         script += "".join(f"#print axioms SSH.{n}\n" for n in names)
         result = run_lean("--stdin", input=script, stdout=subprocess.PIPE)
         (BUILD / "axioms.txt").write_text(result.stdout)
         audit(result.stdout, names)
-        scenarios, steps = replay(work, run_lean, java, compiler, runtime, main_classes, packaged)
+        cases = check_probe(work, BUILD, run_lean, java, runtime, main_classes, packaged)
+        scenarios, steps = replay(work, run_lean, java, adapters.result(), runtime, main_classes, packaged)
         check_jar(main_classes, library)
         if hashlib.sha256(Path(library).read_bytes()).hexdigest() != jar_digest:
             raise ValueError("Library JAR changed during verification")
@@ -183,18 +219,25 @@ def check(java, compiler, runtime, main_classes, library):
         f"### Channel requests · Lean {version}\n\n"
         f"Checked {len(REQUIRED)} judgments over the extracted JVM methods and the scheduling contract. "
         "The trace theorems cover every finite and infinite schedule under that contract. "
-        "The coroutine runtime, registry, packet codec and transport remain assumptions.\n\n"
+        "This includes registry publication, buffered replies, cancellation checkpoints, writer eligibility and key changes. "
+        "The scheduling contract, runtime, map primitives, packet codec and transport remain assumptions.\n\n"
         f"Proved a normal, divergent result for each of {len(CONTROLS)} Kotlin mutations. "
-        "The bytecode simulation uses no axioms. The outer proofs allow only Lean's "
+        "The channel kernel simulation uses no axioms. The outer proofs allow only Lean's "
         "propositional extensionality and quotient soundness.\n\n"
+        f"The interpreter and JVM matched on {cases} method inputs, including callback snapshots. "
+        "The interpreter control reversed exactly the two same-session results.\n\n"
         f"The library JAR and a clean private build matched {scenarios} histories and {steps} observations each. "
         f"Detected all {len(FAULTS)} adapter mutations at their expected observations.\n\n"
         f"Library JAR SHA-256 `{jar_digest}`\n\n"
         f"Extracted program SHA-256 `{digest}`\n"
     )
     (BUILD / "summary.md").write_text(summary)
+    audit_reports(BUILD, jar_digest)
     print(summary)
 
 
 if __name__ == "__main__":
-    check(*sys.argv[1:])
+    if sys.argv[1] == "--audit":
+        audit_reports(*sys.argv[2:])
+    else:
+        check(*sys.argv[1:])

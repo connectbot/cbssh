@@ -27,6 +27,7 @@ final class Extract {
     static final Map<String, String> METHODS = Map.of(
         "<init>()V", "init",
         "hasPending()Z", "inspect",
+        "issuedOwner()" + PROMISE, "issuedOwner",
         "admit(Ljava/lang/String;" + PROMISE + ")Z", "admit",
         "writing()V", "writing",
         "reply(Z)" + PROMISE, "reply",
