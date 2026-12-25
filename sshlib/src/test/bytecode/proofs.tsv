@@ -1,0 +1,20 @@
+# Slice	Module	Definitional judgments	Other audited judgments
+Shared	Bytecode	-	-
+Shared	Semantics	simulate sameHistories	narrow widen cmp_le cmp_gt cmp_lt
+Shared	Samples	-	-
+Shared	Probe	-	-
+Flow	FlowSpec	-	preserves conservation
+Flow	Flow	consumeLocal releaseLocal adjustRemote consumeRemote sendChunkSize boundRemotePacketSize	exactStep histories
+Sftp	SftpSpec	-	distinct preserves
+Sftp	Sftp	exhausted allocate getId	requestKind signed exactStep histories noReuse counted exactBudget finalId refuses
+Global	GlobalSpec	cancelRetains	preserves queueStep queueTrace
+Global	Global	getHasCapacity getHasReply writing receiveReply settle	exactStep histories onlyHead fifo
+Registry	RegistrySpec	-	erased updated
+Registry	RegistryMethods	insertLocked bindLocked promoteLocked ownsChannel removeLocked detachLocked	-
+Registry	RegistrySafety	-	ownerValid bindValid removeValid preserves
+Registry	Registry	-	open_iff absent_iff insertExact bindExact promoteExact removeExact exactStep histories stalePromotion
+Writer	WriterSpec	-	preserves
+Writer	Writer	eligible canStartBatch canAppendBatch beginKex releaseGate selectable checkCaller	exactStep histories noOrdinaryDuringKex
+Keys	KeysSpec	-	sendDepth preserves overlap
+Keys	KeyMethods	aeadInstall pairInstall aeadDestroy pairDestroy enableAead enablePair resetSequence installKeys	-
+Keys	Keys	-	pendingExact enabledExact beginExact releaseExact exactStep histories stillGated
