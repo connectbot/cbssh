@@ -668,6 +668,13 @@ class FakeSshServer(
         val c2sIv = keys.initialIvClientToServer.copyOf(cipherEntry.ivLength)
         val s2cIv = keys.initialIvServerToClient.copyOf(cipherEntry.ivLength)
 
+        if (cipherEntry.isAead) {
+            val receive = (cipherEntry.create(c2sKey, c2sIv, false) as EncryptionInstance.Aead).aead
+            val send = (cipherEntry.create(s2cKey, s2cIv, true) as EncryptionInstance.Aead).aead
+            io.enableAead(send, receive)
+            return
+        }
+
         // Server RECEIVES with C2S key (client encrypts, server decrypts with decrypt=false)
         val receiveCipher = (cipherEntry.create(c2sKey, c2sIv, false) as EncryptionInstance.Cipher).cipher
         // Server SENDS with S2C key (server encrypts, client decrypts)

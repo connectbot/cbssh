@@ -175,6 +175,7 @@ internal fun History.globalTasks(ops: List<String>) = runChoices { scheduler ->
     val callers = listOf("A", "B").mapIndexed { index, name ->
         val request = slots[index]
         effect("register$name" + machine.register(request, byteArrayOf(index.toByte())))
+        check(machine.writing(request))
         async(scheduler + CoroutineName(name), start = CoroutineStart.UNDISPATCHED) {
             try {
                 value(request.await())
@@ -184,8 +185,8 @@ internal fun History.globalTasks(ops: List<String>) = runChoices { scheduler ->
         }
     }
     launch(scheduler + CoroutineName("Finish")) {
-        effect("success" + machine.success(byteArrayOf(42)))
-        effect("failure" + machine.failure())
+        effect("success" + (machine.receiveReply() && machine.success(byteArrayOf(42))))
+        effect("failure" + (machine.receiveReply() && machine.failure()))
     }
     launch(scheduler + CoroutineName("Close")) { effect("disconnect" + machine.disconnect(stop)) }
     launch(scheduler + CoroutineName("Cancel")) { callers.first().cancel() }

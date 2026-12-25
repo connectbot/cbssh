@@ -49,6 +49,7 @@ import org.connectbot.sshlib.transport.SshProtocolTraceSink
 import org.connectbot.sshlib.transport.Transport
 import org.connectbot.sshlib.transport.TransportException
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.ByteBuffer
 import kotlin.test.Test
@@ -352,6 +353,31 @@ class ConnectionBackpressureTest {
     }
 
     @Test
+    fun `failed outbound NEWKEYS while the next rekey starts fails queued channel data`() = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            val session = openSession(connection, server)
+            val data = mutableListOf<String>()
+            server.observeChannel = { if (it.startsWith("bytes")) data += it }
+            val gate = transport.pauseNextWrite(afterDelivery = true, skip = 2)
+            server.initiateRekey()
+            gate.entered.await()
+            server.rekeyCount.first { it == 1 }
+            val write = backgroundScope.async { runCatching { session.write(byteArrayOf(7)) } }
+            runCurrent()
+            server.initiateRekey()
+            runCurrent()
+            assertFalse(write.isCompleted)
+            gate.release.completeExceptionally(TransportException("NEWKEYS write failed after delivery"))
+            withTimeout(5_000) {
+                transport.closed.await()
+                assertTrue(write.await().isFailure)
+            }
+            assertEquals(1, server.rekeyCount.value)
+            assertTrue(data.isEmpty())
+        }
+    }
+
+    @Test
     fun `shutdown bypasses local commands waiting for rekey`() = runTest {
         fixture(ignoreTransportErrors = true) { connection, server, transport ->
             val gate = transport.pauseNextWrite(afterDelivery = false)
@@ -489,6 +515,74 @@ class ConnectionBackpressureTest {
         }
     }
 
+    @ParameterizedTest(name = "{displayName} [{index}]")
+    @ValueSource(booleans = [true, false])
+    fun `rekey cannot make a premature channel reply eligible`(success: Boolean) = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            connection.disconnectTimeoutMs = 100
+            val session = openSession(connection, server)
+            val gate = transport.pauseNextWrite(afterDelivery = false)
+            val resize = backgroundScope.async { runCatching { session.resizeTerminal(120, 30, 0, 0) } }
+            gate.entered.await()
+            val call = backgroundScope.async { runCatching { session.requestShell() } }
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            runCurrent()
+            server.initiateRekey()
+            runCurrent()
+            assertTrue(connection.isRekeying)
+            if (success) server.sendChannelSuccess(session.localChannelNumber) else server.sendChannelFailure(session.localChannelNumber)
+            runCurrent()
+            gate.release.complete(Unit)
+            withTimeout(5_000) {
+                assertTrue(call.await().isFailure, "Premature reply reached the channel caller")
+                assertTrue(disconnected.await()?.message.orEmpty().contains("no issued request"))
+                resize.await()
+                transport.closed.await()
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{displayName} [{index}]")
+    @ValueSource(booleans = [true, false])
+    fun `rekey preserves the selected channel reply until buffered dispatch`(success: Boolean) = runTest {
+        fixture { connection, server, transport ->
+            val session = openSession(connection, server)
+            val call = backgroundScope.async { session.requestShell() }
+            server.awaitChannelRequest()
+            val gate = transport.pauseNextWrite(afterDelivery = false)
+            server.initiateRekey()
+            gate.entered.await()
+            if (success) server.sendChannelSuccess(session.localChannelNumber) else server.sendChannelFailure(session.localChannelNumber)
+            runCurrent()
+            assertFalse(call.isCompleted)
+            gate.release.complete(Unit)
+            assertEquals(success, withTimeout(5_000) { call.await() })
+        }
+    }
+
+    @Test
+    fun `two buffered channel replies cannot claim one issued request`() = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            connection.disconnectTimeoutMs = 100
+            val session = openSession(connection, server)
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            val call = backgroundScope.async { runCatching { session.requestShell() } }
+            server.awaitChannelRequest()
+            val gate = transport.pauseNextWrite(afterDelivery = false)
+            server.initiateRekey()
+            gate.entered.await()
+            server.sendChannelSuccess(session.localChannelNumber)
+            runCurrent()
+            assertFalse(call.isCompleted)
+            server.sendChannelFailure(session.localChannelNumber)
+            withTimeout(5_000) {
+                assertTrue(disconnected.await()?.message.orEmpty().contains("Duplicate buffered channel reply"))
+                assertTrue(call.await().isFailure)
+                transport.closed.await()
+            }
+        }
+    }
+
     @Test
     fun `a reply during a write is remembered before the receipt reaches the caller`() = runTest {
         fixture { connection, server, transport ->
@@ -565,6 +659,74 @@ class ConnectionBackpressureTest {
             withTimeout(1_000) {
                 transport.closed.await()
                 assertTrue(assertNotNull(disconnected.await()).message.orEmpty().contains("no pending global request"))
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{displayName} [{index}]")
+    @CsvSource("true,false", "false,false", "true,true", "false,true")
+    fun `a global response cannot claim a slot before writer selection`(success: Boolean, rekey: Boolean) = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            connection.disconnectTimeoutMs = 100
+            val session = openSession(connection, server)
+            val gate = transport.pauseNextWrite(afterDelivery = false)
+            val resize = backgroundScope.async { runCatching { session.resizeTerminal(120, 30, 0, 0) } }
+            gate.entered.await()
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            val forward = backgroundScope.async { runCatching { connection.sendTcpipForwardRequest("localhost", 2222) } }
+            runCurrent()
+            if (rekey) {
+                server.initiateRekey()
+                runCurrent()
+            }
+            assertNull(server.pollGlobalRequest())
+            if (success) server.sendRequestSuccess() else server.sendRequestFailure()
+            runCurrent()
+            // Releasing the older write must never legitimize a premature reply.
+            gate.release.complete(Unit)
+            withTimeout(5_000) {
+                assertTrue(forward.await().isFailure, "Premature reply reached the global request caller")
+                assertTrue(disconnected.await()?.message.orEmpty().contains("no pending global request"))
+                resize.await()
+                transport.closed.await()
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{displayName} [{index}]")
+    @ValueSource(booleans = [true, false])
+    fun `global replies are eligible during a write before its receipt`(success: Boolean) = runTest {
+        fixture { connection, server, transport ->
+            val gate = transport.pauseNextWrite(afterDelivery = true)
+            val forward = backgroundScope.async { connection.sendTcpipForwardRequest("localhost", 2222) }
+            gate.entered.await()
+            server.awaitGlobalRequest()
+            if (success) server.sendRequestSuccess() else server.sendRequestFailure()
+            runCurrent()
+            assertFalse(forward.isCompleted)
+            gate.release.complete(Unit)
+            assertEquals(if (success) 2222 else null, withTimeout(5_000) { forward.await() })
+        }
+    }
+
+    @Test
+    fun `two buffered global replies cannot claim one selected slot`() = runTest {
+        fixture(ignoreTransportErrors = true) { connection, server, transport ->
+            connection.disconnectTimeoutMs = 100
+            val disconnected = backgroundScope.async { connection.disconnectedFlow.first() }
+            val forward = backgroundScope.async { runCatching { connection.sendTcpipForwardRequest("localhost", 2222) } }
+            server.awaitGlobalRequest()
+            val gate = transport.pauseNextWrite(afterDelivery = false)
+            server.initiateRekey()
+            gate.entered.await()
+            server.sendRequestSuccess()
+            runCurrent()
+            assertFalse(forward.isCompleted)
+            server.sendRequestFailure()
+            withTimeout(5_000) {
+                assertTrue(disconnected.await()?.message.orEmpty().contains("no pending global request"))
+                assertTrue(forward.await().isFailure)
+                transport.closed.await()
             }
         }
     }

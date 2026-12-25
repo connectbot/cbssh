@@ -386,7 +386,11 @@ class SshConnection(
         override fun receiveChannelFailure(recipientChannel: Int) = this@SshConnection.receiveChannelFailure(recipientChannel)
         override suspend fun sendGlobalRequest(payload: ByteArray, reply: CompletableDeferred<ByteArray?>) {
             check(globalRequests.register(reply, payload)) { "Cannot register global request" }
-            writePacket(SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(), payload)
+            outboundPacketController.writePacket(
+                SshEnums.MessageType.SSH_MSG_GLOBAL_REQUEST.id().toInt(),
+                payload,
+                beforeWrite = { check(globalRequests.writing(reply)) { "Out of order global request" } },
+            )
         }
         override suspend fun completeGlobalRequestSuccess(payload: ByteArray) {
             if (!globalRequests.success(payload)) {
@@ -2690,12 +2694,14 @@ class SshConnection(
 
     // Packet processing
 
+    private class BufferedPacket(val packet: PacketIO.ReceivedPacket, val reply: CompletableDeferred<Boolean>?)
+
     /**
      * Read and dispatch the next packet through the state machine.
      * This is the central packet processing loop that converts packets to events.
      */
     private inner class InboundPacketController {
-        private val packetsReceivedDuringRekey = ArrayDeque<PacketIO.ReceivedPacket>()
+        private val packetsReceivedDuringRekey = ArrayDeque<BufferedPacket>()
         val hasBufferedPackets: Boolean get() = packetsReceivedDuringRekey.isNotEmpty()
 
         private fun requireAccepted(accepted: Boolean, messageType: Any) {
@@ -2915,6 +2921,20 @@ class SshConnection(
             }
         }
 
+        // A request queued behind NEWKEYS cannot acquire a reply that
+        // arrived before the writer selected it. Retain the actual promise
+        // across buffering, even if a channel number is later reused.
+        private fun channelReplyOwner(packet: UnencryptedPacket.UnencryptedPayload): CompletableDeferred<Boolean>? {
+            val recipient = when (packet.messageType()) {
+                SshEnums.MessageType.SSH_MSG_CHANNEL_SUCCESS -> parseBody(packet, ::SshMsgChannelSuccess).recipientChannel()
+                SshEnums.MessageType.SSH_MSG_CHANNEL_FAILURE -> parseBody(packet, ::SshMsgChannelFailure).recipientChannel()
+                else -> return null
+            }
+            val entry = channelRegistry.findByLocalRecipient(recipient.toInt()) as? SshChannelRegistry.Entry.Established.Session
+            return entry?.requests?.issuedOwner()
+                ?: throw ProtocolViolationException("Buffered channel reply with no issued request for channel $recipient")
+        }
+
         suspend fun processNextPacket() {
             // Only this dispatcher adds/removes buffered packets, through completed owner calls.
             // An empty deque cannot produce a packet; avoid a mailbox round trip in that case.
@@ -2925,7 +2945,7 @@ class SshConnection(
                     if (stateMachine.isKexInProgress()) null else packetsReceivedDuringRekey.firstOrNull()
                 }
             }
-            val receivedPacket = queuedPacket ?: packetIO.readPacketWithSequence()
+            val receivedPacket = queuedPacket?.packet ?: packetIO.readPacketWithSequence()
             val packet = receivedPacket.payload
             val packetSequenceNumber = receivedPacket.sequenceNumber
             val messageNumber = receivedPacket.messageNumber
@@ -2940,15 +2960,33 @@ class SshConnection(
                     }
                 }
 
+                // Eligibility belongs to arrival. A write selected during the
+                // delay must never make a premature global reply valid.
+                if (queuedPacket == null &&
+                    (msgType == SshEnums.MessageType.SSH_MSG_REQUEST_SUCCESS || msgType == SshEnums.MessageType.SSH_MSG_REQUEST_FAILURE) &&
+                    !globalRequests.receiveReply()
+                ) {
+                    throw ProtocolViolationException("Received $msgType with no pending global request selected for a reply")
+                }
+
                 if (isRekeying && stateMachine.isKexInProgress() && messageNumber >= SSH_MSG_USERAUTH_REQUEST_ID) {
+                    // A new exchange can delay draining the front again.
+                    if (queuedPacket != null) return@run
                     if (packetsReceivedDuringRekey.size >= MAX_REKEY_IN_FLIGHT_PACKETS) {
                         throw ProtocolViolationException("Too many higher-layer packets received during key exchange")
                     }
-                    packetsReceivedDuringRekey.addLast(receivedPacket)
+                    val reply = channelReplyOwner(packet)
+                    if (reply != null && packetsReceivedDuringRekey.any { it.reply === reply }) {
+                        throw ProtocolViolationException("Duplicate buffered channel reply")
+                    }
+                    packetsReceivedDuringRekey.addLast(BufferedPacket(receivedPacket, reply))
                     protocolTrace?.record("Buffered", receivedPacket.traceId, messageNumber)
                     return@run
                 }
 
+                if (queuedPacket?.reply != null && queuedPacket.reply !== channelReplyOwner(packet)) {
+                    throw ProtocolViolationException("Buffered channel reply no longer belongs to the issued request")
+                }
                 protocolTrace?.record("Dispatch", receivedPacket.traceId, messageNumber)
                 when (msgType) {
                     SshEnums.MessageType.SSH_MSG_KEXINIT -> {

@@ -39,6 +39,9 @@ internal class ChannelRequests {
 
     fun hasPending(): Boolean = pending != null
 
+    /** Only this identity can survive a delay between arrival and dispatch. */
+    fun issuedOwner(): CompletableDeferred<Boolean>? = if (issued) pending else null
+
     fun admit(type: String, reply: CompletableDeferred<Boolean>?): Boolean {
         val program = type == "exec" || type == "shell" || type == "subsystem"
         if (program && (started || reply == null)) return false
