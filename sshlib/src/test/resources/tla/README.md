@@ -20,6 +20,14 @@ export TLA2TOOLS_JAR="$(mise where github:tlaplus/tlaplus)/tla2tools.jar"
 
 Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 
+Upstream has rebuilt `tla2tools.jar` under the same release tag. When the
+checksum changes without a version change, run
+`mise install --force github:tlaplus/tlaplus` to refresh an existing
+installation. CI installs into a clean tool directory. Review the
+[release asset](https://github.com/tlaplus/tlaplus/releases), its published
+SHA-256 and the source revision in the JAR manifest before changing
+[the pin](../../../../../mise.toml).
+
 | Gradle task in :sshlib | Checks |
 |---|---|
 | checkTla, formalVerificationCoverage | PR suite and L4+ report for all registered requirements and controls |
@@ -39,9 +47,9 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 | checkTlaSystem | Compose requests and writer, replay independent witnesses and check forwarding ownership and sustained load |
 | checkTlaProgress | Small writer and request models, success witnesses and stalled controls |
 | checkTlaTraces | Check packet, channel and receipt events from the regular test classes |
-| checkTlaCounterexamples | Generate six disabled global-request inputs with TLC and replay them in Kotlin |
+| checkTlaCounterexamples | Generate eight disabled global-request inputs with TLC and replay them in Kotlin |
 | checkTlaImplementation | Compare observed Kotlin states to the request and writer models, including seven seeded Kotlin faults |
-| checkTlaExtended | Separate PR and scheduled job with two channels unreduced, larger queues, expanded comparisons, duplex flow control and overlapping rekeys |
+| checkTlaExtended | Separate job on pushes, PRs and scheduled runs with two channels unreduced, larger queues, expanded comparisons, duplex flow control and overlapping rekeys |
 
 Run ./gradlew :sshlib:generateTla after changing runtime transition declarations.
 Unit tests compare the generated modules to the declarations. Keep the reference
@@ -237,7 +245,9 @@ counterexample or a tool error fails the check.
 
 The scenarios cover unsolicited and extra replies, an extra reply after
 cancellation and two completions, a late reply, submission after shutdown
-and repeated shutdown. The two-ID bound limits generation only.
+and repeated shutdown. Two more traces try to claim a reply before
+writer selection or claim a second reply before the first is dispatched.
+The two-ID bound limits generation only.
 GlobalRequestReplay runs the ordinary GlobalRequestStateMachine, checks
 acceptance and each deferred after every step, then probes for state changes
 after rejection. The success payload identifies the step that supplied it.
