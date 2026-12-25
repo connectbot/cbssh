@@ -41,6 +41,10 @@ import java.io.File
 /** Called by isolated test copies of the client. The test dispatcher runs one trial at a time. */
 object CryptoVerifInputs {
     private var pending: MutableMap<String, ByteArray>? = null
+    internal var priorHash: ByteArray? = null
+
+    // A private mutation substitutes the first rekey hash for the session ID.
+    fun previousHash(): ByteArray = checkNotNull(priorHash).copyOf()
 
     fun record(name: String, bytes: ByteArray) {
         val active = pending ?: return
@@ -60,7 +64,7 @@ object CryptoVerifInputs {
 }
 
 private val accepted = setOf("Accept", "AcceptRight", "PeerFirst", "PeerFirstRight")
-private val traced = accepted + setOf("BadSignature", "BadRekeySignature", "ChangedHost")
+private val traced = accepted + setOf("BadSignature", "BadRekeySignature", "ChangedHost", "BadSecondRekeySignature", "ChangedSecondHost")
 
 private class Decision(
     private val observations: Observations,
@@ -232,16 +236,19 @@ private class ExchangeTrial(
         }
     }
 
-    private fun beforeDecision(pin: ByteArray, previous: CryptoVerifEpoch?): CryptoVerifEpoch = with(observations) {
-        val next = CryptoVerifEpoch(profile, checkNotNull(exchange), this, previous)
-        val prior = if (previous == null) 0 else 1
+    private fun beforeDecision(
+        pin: ByteArray,
+        history: List<CryptoVerifEpoch>,
+    ): CryptoVerifEpoch = with(observations) {
+        val next = CryptoVerifEpoch(profile, checkNotNull(exchange), this, history.lastOrNull())
+        val prior = history.size
         next.checkTranscript()
         expect("trust", decision.offered != null)
         expect("held", decision.installed(prior) && installed == prior)
         next.verifyInputs(connection, pin, checkNotNull(decision.offered))
         next.verifyDerivation()
         selectFault(records = true)
-        next.verifyRecords(previous)
+        next.verifyRecords(history)
         selectFault()
         protection = next
         next
@@ -278,7 +285,7 @@ private class ExchangeTrial(
         }
     }
 
-    private suspend fun TestScope.exchangeBoth() {
+    private suspend fun TestScope.exchangeAndTransfer() {
         selectFault()
         val pin = server.serverHostKeyBlob
         val handshake = backgroundScope.async { connection.connect() }
@@ -302,7 +309,7 @@ private class ExchangeTrial(
             refused(0)
             return
         }
-        val initial = beforeDecision(pin, null)
+        val initial = beforeDecision(pin, emptyList())
         decision.release.complete(scenario != "RejectHost")
         val initialKeys = CryptoVerifInputs.during(capture) { runCurrent() }
         if (scenario == "RejectHost") {
@@ -321,57 +328,73 @@ private class ExchangeTrial(
         val session = open(this)
         transfer(session, initial)
 
-        observations.epoch = "rekey"
+        val history = mutableListOf(initial)
+        for (epoch in listOf("rekey", "rekey2")) {
+            observations.epoch = epoch
+            val next = rekey(pin, history) ?: return
+            transfer(session, next)
+            history.add(next)
+        }
+        check(scenario in accepted)
+    }
+
+    private suspend fun TestScope.rekey(pin: ByteArray, history: List<CryptoVerifEpoch>): CryptoVerifEpoch? {
+        val prior = history.size
+        val previous = history.last()
+        val rotate = scenario == if (prior == 1) "ChangedHost" else "ChangedSecondHost"
+        val badSignature = scenario == if (prior == 1) "BadRekeySignature" else "BadSecondRekeySignature"
+        val decline = scenario == if (prior == 1) "RejectRekey" else "RejectSecondRekey"
+        if (fault == "rekey2.previous-session-id" && prior == 2) CryptoVerifInputs.priorHash = previous.hash
         selectFault()
         exchange = null
         decision.offered = null
         decision.release = CompletableDeferred()
-        if (scenario == "ChangedHost") server.rotateHostKey()
-        server.signOtherExchangeHash = scenario == "BadRekeySignature"
+        beforeReply = null
+        afterNewKeys = null
+        if (rotate) server.rotateHostKey()
+        server.signOtherExchangeHash = badSignature
         combined = null
         server.initiateRekey()
         val nextInputs = CryptoVerifInputs.during(capture) { runCurrent() }
-        if (scenario == "ChangedHost" || scenario == "BadRekeySignature") {
+        if (rotate || badSignature) {
             val reply = checkNotNull(exchange)
-            val offered = CryptoVerifEpoch(profile, reply, observations, initial)
+            val offered = CryptoVerifEpoch(profile, reply, observations, previous)
             observations.expect(
                 "binding",
-                offered.signatureValid() == (scenario == "ChangedHost") &&
-                    (scenario != "BadRekeySignature" || offered.signatureValid(otherHash = true)) &&
-                    pin.contentEquals(reply.hostKey) == (scenario == "BadRekeySignature"),
+                offered.signatureValid() == rotate && (!badSignature || offered.signatureValid(otherHash = true)) &&
+                    pin.contentEquals(reply.hostKey) == badSignature,
             )
-            refused(1)
-            return
+            refused(prior)
+            return null
         }
 
-        val next = beforeDecision(pin, initial)
-        observations.expect("fresh", !initial.hash.contentEquals(next.hash))
+        val next = beforeDecision(pin, history)
+        observations.expect("fresh", history.none { it.hash.contentEquals(next.hash) })
         // The peer has already sent NEWKEYS. The next and last old-key packet
         // in the other direction must be the client's NEWKEYS.
-        val oldSent = initial.fromClient.count
-        val oldReceived = initial.toClient.count
-        decision.release.complete(scenario != "RejectRekey")
+        val oldSent = previous.fromClient.count
+        val oldReceived = previous.toClient.count
+        decision.release.complete(!decline)
         val nextKeys = CryptoVerifInputs.during(capture) { runCurrent() }
-        if (scenario == "RejectRekey") {
+        if (decline) {
             observations.expect("rejected", connection.protocolExecutor.isClosed)
-            observations.expect("noInstall", installed == 1 && decision.installed(1))
-            return
+            observations.expect("noInstall", installed == prior && decision.installed(prior))
+            return null
         }
-        check(scenario in accepted)
         // The server sent exactly its signed reply and NEWKEYS under the old key.
         observations.expect(
             "serverSwitch",
-            checkNotNull(beforeReply) + 2 == oldReceived && afterNewKeys == oldReceived && decision.inbound == 2,
+            checkNotNull(beforeReply) + 2 == oldReceived && afterNewKeys == oldReceived && decision.inbound == prior + 1,
         )
         observations.expect(
             "switch",
-            initial.fromClient.count == oldSent + 1 && initial.toClient.count == oldReceived &&
-                server.rekeyCount.value == 1 && next.fromClient.count == 0L && next.toClient.count == 0L,
+            previous.fromClient.count == oldSent + 1 && previous.toClient.count == oldReceived &&
+                server.rekeyCount.value == prior && next.fromClient.count == 0L && next.toClient.count == 0L,
         )
         counters(next)
-        active(next, 2)
+        active(next, prior + 1)
         if (capture) next.checkObservedBytes(nextInputs, nextKeys, checkNotNull(combined))
-        transfer(session, next)
+        return next
     }
 
     fun run() = runTest {
@@ -391,8 +414,10 @@ private class ExchangeTrial(
         )
         connection.protocolTrace = decision
         try {
-            withTimeout(5000) { this@runTest.exchangeBoth() }
+            withTimeout(5000) { this@runTest.exchangeAndTransfer() }
         } finally {
+            CryptoVerifInputs.priorHash = null
+            combined?.fill(0)
             connection.close()
             serverSide.close()
         }
