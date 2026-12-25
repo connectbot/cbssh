@@ -6,7 +6,7 @@ data class [DestinationConstraint](index.md)(val fromHostname: [String](https://
 
 One hop entry in a destination constraint for a key in the agent.
 
-Describes a single permitted (from → to) hop in a forwarding chain. When fromHostname and fromKeyspecs are empty this is an origin-direct constraint (key may be used directly from the machine running the agent).
+Describes a single permitted (from → to) hop in a forwarding chain. When [fromHostname](-destination-constraint.md) and [fromKeyspecs](-destination-constraint.md) are empty this is an origin-direct constraint (key may be used directly from the machine running the agent).
 
 #### Parameters
 

@@ -3,13 +3,13 @@
   "versions": {
     "main": {
       "published": {
-        "commit": "0713d03438cbdd6a85d7ce8215d89cae51557630",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "commit": "41057a01655da7d690f0a2103d50550ca9323b32",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
-        "commit": "0713d03438cbdd6a85d7ce8215d89cae51557630",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "commit": "41057a01655da7d690f0a2103d50550ca9323b32",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -17,12 +17,12 @@
     "v0.6.16": {
       "published": {
         "commit": "aeb886b11efdb5b93735ace93338e88152abc12d",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "aeb886b11efdb5b93735ace93338e88152abc12d",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -30,12 +30,12 @@
     "v0.6.15": {
       "published": {
         "commit": "39be8019eb87db04e8ddff8bb482c7d13ba1529f",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "39be8019eb87db04e8ddff8bb482c7d13ba1529f",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -43,12 +43,12 @@
     "v0.6.14": {
       "published": {
         "commit": "bb3362801745de59e6f78cb2b8d6bb03fbbf3a6f",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "bb3362801745de59e6f78cb2b8d6bb03fbbf3a6f",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -56,12 +56,12 @@
     "v0.6.13": {
       "published": {
         "commit": "ab6c23965ce5a2b5e0972aa1fb593f8f49b4dd96",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "ab6c23965ce5a2b5e0972aa1fb593f8f49b4dd96",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -69,12 +69,12 @@
     "v0.6.12": {
       "published": {
         "commit": "11ba1c45cea303f66d4c1f82c76f6ac6f18f6bf5",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "11ba1c45cea303f66d4c1f82c76f6ac6f18f6bf5",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -82,12 +82,12 @@
     "v0.6.11": {
       "published": {
         "commit": "bc54ed7bc7f5ff01b62ecfce1885b994bab11de9",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "bc54ed7bc7f5ff01b62ecfce1885b994bab11de9",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -95,12 +95,12 @@
     "v0.6.10": {
       "published": {
         "commit": "8ec973bcb420ac763e4f3992175c21844dd066e7",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "8ec973bcb420ac763e4f3992175c21844dd066e7",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -108,12 +108,12 @@
     "v0.6.9": {
       "published": {
         "commit": "16ee6084d4a6d86652b4d5abad11f8bd044c4b0b",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "16ee6084d4a6d86652b4d5abad11f8bd044c4b0b",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -121,12 +121,12 @@
     "v0.6.8": {
       "published": {
         "commit": "113cccb32b53b422de452bcbbae8f4b5930e3cbb",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "113cccb32b53b422de452bcbbae8f4b5930e3cbb",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -134,12 +134,12 @@
     "v0.6.7": {
       "published": {
         "commit": "f00e9cc4cf0776a3cf291f3019de7e357f3e6f18",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "f00e9cc4cf0776a3cf291f3019de7e357f3e6f18",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -147,12 +147,12 @@
     "v0.6.6": {
       "published": {
         "commit": "463896138e66543ae6660a8b0ec11defe3583bdf",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "463896138e66543ae6660a8b0ec11defe3583bdf",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -160,12 +160,12 @@
     "v0.6.5": {
       "published": {
         "commit": "c712393483a4608733fb176d65e95f7d6968cee9",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "c712393483a4608733fb176d65e95f7d6968cee9",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -173,12 +173,12 @@
     "v0.6.4": {
       "published": {
         "commit": "1a84dc6db2167827defc56f3cadad31f87564acc",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "1a84dc6db2167827defc56f3cadad31f87564acc",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -186,12 +186,12 @@
     "v0.6.3": {
       "published": {
         "commit": "ab40ef9933f09aade796a3db8e594a9eb404e82e",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "ab40ef9933f09aade796a3db8e594a9eb404e82e",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -199,12 +199,12 @@
     "v0.6.2": {
       "published": {
         "commit": "1a1c6547814ae75f96469598e374bfc5c32f11e1",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "1a1c6547814ae75f96469598e374bfc5c32f11e1",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -212,12 +212,12 @@
     "v0.6.1": {
       "published": {
         "commit": "ce6cbdf9d3c16c6a240a85f7dfb83248b76ebe4e",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "ce6cbdf9d3c16c6a240a85f7dfb83248b76ebe4e",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -225,12 +225,12 @@
     "v0.6.0": {
       "published": {
         "commit": "aa02c31c6fcfddbe7012639cbb2d5b9c8a4839c6",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "aa02c31c6fcfddbe7012639cbb2d5b9c8a4839c6",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -238,12 +238,12 @@
     "v0.5.1": {
       "published": {
         "commit": "51ce1b5d308e8f4f3593c43fae95db492fcaac31",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "51ce1b5d308e8f4f3593c43fae95db492fcaac31",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
@@ -251,12 +251,12 @@
     "v0.5.0": {
       "published": {
         "commit": "e84332aa870611f9f230d1908811fe4c71addc30",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1
       },
       "attempt": {
         "commit": "e84332aa870611f9f230d1908811fe4c71addc30",
-        "config": "4d392896e711413979ce93e405ec6259f88997647068ade9d577d2153078e7a7",
+        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
         "policy": 1,
         "status": "success"
       }
