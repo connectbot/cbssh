@@ -8,10 +8,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bindings import bindings, matches_once, process, read_model, tokens, verify_bindings, verify_control_terms
+from bindings import bindings, checked_links, matches_once, process, read_model, required_links, tokens, verify_control_terms, verify_observations
 from game import Game
 from proofs import CONTROLS, archive, check_verdict, inventory, verify_run
-from report import REQUIRED, audit_witnesses
+from report import REQUIRED, audit_witnesses, check_witness_inventory, compare_shards, proof_inventory
 from replay import Divergence, Epoch, compare_exchange, omissions, required_trace, stops, verify_traces
 from review import BOUNDS, BOUNDS_HEADER, HEADER, bound_rows, check_review, inputs_digest, review_row
 from witnesses import BYTE_CHECKS, CHANGES, SCENARIOS, compare, expected, profiles
@@ -219,9 +219,11 @@ class BindingTest(unittest.TestCase):
                          {"hybrid": 19, "schedule": 19, "records": 6, "cutover": 16, "traffic": 6})
         checks = expected("Accept", capture=True)
         normal = expected("Accept")
-        extra = {f"{epoch}.{key}" for epoch in ("initial", "rekey") for key in BYTE_CHECKS.split()}
+        extra = {f"{epoch}.{key}" for epoch in ("initial", "rekey", "rekey2") for key in BYTE_CHECKS.split()}
         self.assertEqual(set(checks) - set(normal), extra)
-        self.assertEqual(len(extra) * len(profiles()), 108)
+        self.assertEqual(len(extra) * len(profiles()), 162)
+        for row in rows:
+            self.assertEqual("rekey2" in row.epochs, "rekey" in row.epochs and row.group != "cutover")
         used = {f"{epoch}.{name}" for row in rows for epoch in row.epochs for name in row.observations}
         self.assertLessEqual(used, set(checks))
         self.assertLessEqual(extra, used)
@@ -239,13 +241,16 @@ class BindingTest(unittest.TestCase):
         body = process(model, "hybrid")
         self.assertNotIn(tokens(row.term), body)
         self.assertIn(tokens(changed), body)
-        cases = [{"name": f"{epoch}-odh", "goals": "hybrid"} for epoch in row.epochs]
+        # Both rekey observations refer to one parameterized game.
+        cases = [{"name": f"{epoch}-odh", "goals": "hybrid"} for epoch in ("initial","rekey")]
         with patch("bindings.bindings", return_value=[row]), patch("bindings.read_model", return_value=body):
             with self.assertRaisesRegex(ValueError, "client-transcript"):
-                verify_bindings(cases, {})
+                checked_links(cases)
         with patch("bindings.bindings", return_value=[row]), patch("bindings.read_model", return_value=tokens(row.term)):
+            links = checked_links(cases)
+            self.assertEqual([item["models"] for item in links], [["initial-odh"], ["rekey-odh"], ["rekey-odh"]])
             with self.assertRaisesRegex(ValueError, "initial.transcriptBytes"):
-                verify_bindings(cases, {"captures": {suite + "/Accept": [] for suite in profiles()}})
+                verify_observations(links, {"captures": {suite + "/Accept": [] for suite in profiles()}})
 
     def test_agreeing_but_incorrect_transcripts_must_change_both_bindings(self):
         spec = CONTROLS["swapped-kexinit"]
@@ -289,6 +294,7 @@ class WitnessTest(unittest.TestCase):
 
         self.assertEqual(sample("keys", "initial"), sample("traffic", "initial"))
         self.assertNotEqual(sample("keys", "initial"), sample("traffic", "rekey"))
+        self.assertNotEqual(sample("keys", "rekey"), sample("traffic", "rekey2"))
 
     def test_saved_summaries_require_the_actual_jvm_inputs_and_observations(self):
         profile, params = next(iter(profiles().items()))
@@ -319,9 +325,59 @@ class WitnessTest(unittest.TestCase):
                         audit_witnesses(build, evidence)
                 path.write_text(valid)
 
+    def test_join_checks_the_ordered_kotlin_inventory_and_current_inputs(self):
+        observations = {
+            "inputs_sha256": "source",
+            "trials": {f"{p}/{s}": expected(s) for p in profiles() for s in SCENARIOS},
+            "captures": {f"{p}/{s}": expected(s, capture=True) for p in profiles() for s in ("Accept", "AcceptRight", "PeerFirst", "PeerFirstRight")},
+            "controls": {m.name: ["Divergence=" + m.divergence] for m in CHANGES},
+        }
+        with patch("report.inputs_digest", return_value="source"):
+            check_witness_inventory(observations)
+            for key in ("trials", "captures", "controls"):
+                values = observations[key].copy()
+                name = next(iter(values))
+                for invalid in (values | {name: ["incorrect"]}, values | {"unexpected": []},
+                                {k: v for k, v in values.items() if k != name}):
+                    with self.subTest(key=key), self.assertRaises(ValueError):
+                        check_witness_inventory(observations | {key: invalid})
+            with self.assertRaisesRegex(ValueError, "Stale"):
+                check_witness_inventory(observations | {"inputs_sha256": "old"})
+
+    def test_join_does_not_trust_process_links_or_control_counts(self):
+        cases = [{"name": name, "goals": group, "model_sha256": name} for name, group in REQUIRED.items()]
+        links = required_links(cases)
+        controls = {n: c for n, c in CONTROLS.items() if not c.parent.startswith("upstream-")}
+        changed = {n: sorted(c.changed_terms) for n, c in controls.items()}
+        terms = dict(links=links, controls=changed)
+        verdicts = dict(proofs=cases, controls=[], replay={})
+        with (patch("report.proof_inventory", return_value=controls),
+              patch("report.check_witness_inventory"), patch("report.verify_observations") as observe,
+              patch("report.verify_traces") as traces):
+            compare_shards(verdicts, terms, {})
+            traces.assert_called_once()
+            observe.assert_called_once_with(links, {})
+            forged = dict(links[0], models=["different-model"])
+            for bad in (terms | {"links": links[:-1]}, terms | {"links": [forged, *links[1:]]},
+                        terms | {"controls": {key: ["wrong"] for key in changed}}):
+                with self.assertRaisesRegex(ValueError, "binding evidence"):
+                    compare_shards(verdicts, bad, {})
+
+    def test_join_rejects_changed_result_even_if_the_query_label_survives(self):
+        import proofs
+        case = dict(name="records", goals="records", library="default", unproved=[],
+                    proved=sorted(inventory()["records"]), results=["altered probability"])
+        verdicts = dict(version=proofs.VERSION, sha512=proofs.SHA512, source=proofs.URL,
+                        inputs_sha256="source", proofs=[case])
+        with (patch("report.inputs_digest", return_value="source"),
+              patch("report.REQUIRED", {"records":"records"})):
+            with self.assertRaisesRegex(ValueError, "Unreviewed result or bound"):
+                proof_inventory(verdicts)
+
     def test_every_milestone_must_appear_once_in_order_in_each_trace(self):
         accept = ("Accept", "AcceptRight", "PeerFirst", "PeerFirstRight")
-        scenarios = (*accept, "BadSignature", "BadRekeySignature", "ChangedHost")
+        scenarios = (*accept, "BadSignature", "BadRekeySignature", "ChangedHost",
+                     "BadSecondRekeySignature", "ChangedSecondHost")
         models = {name: name for name in REQUIRED if not name.startswith("upstream-")}
 
         def traces(variants, trials):
@@ -347,22 +403,25 @@ class WitnessTest(unittest.TestCase):
             last = checks.pop()
             rejected(f"missing {key} test")
             checks.append(last)
-        self.assertEqual([len(group) for group in sets], [21, 63, 36])
+        self.assertEqual([len(group) for group in sets], [27, 81, 36])
         for scenario in scenarios:
             path = required_trace(scenario)
             if scenario in accept:
-                self.assertEqual(len(path), 36)
+                self.assertEqual(len(path), 54)
                 self.assertIn("initial.ReceiveNewKeysD", path)
                 self.assertIn("rekey.InstalledS", path)
                 direction = "D" if scenario.startswith("PeerFirst") else "C"
                 self.assertEqual(path[10], f"initial.Sent.{direction}.0")
                 choice = "right" if scenario.endswith("Right") else "left"
                 self.assertIn(f"rekey.Delivered.D.1.{choice}.13", path)
+                self.assertIn("rekey2.InstalledC", path)
+                self.assertIn(f"rekey2.Delivered.D.1.{choice}.14", path)
             else:
-                self.assertEqual(len(path), 3 if scenario == "BadSignature" else 21)
-                cause = "pin" if scenario == "ChangedHost" else "signature"
-                self.assertTrue(path[-1].endswith(".Rejected." + cause))
-                self.assertNotIn("rekey.InstalledC", path)
+                epoch = "initial" if scenario == "BadSignature" else "rekey2" if "Second" in scenario else "rekey"
+                self.assertEqual(len(path), {"initial": 3, "rekey": 21, "rekey2": 39}[epoch])
+                cause = "pin" if scenario.startswith("Changed") else "signature"
+                self.assertEqual(path[-1], f"{epoch}.Rejected.{cause}")
+                self.assertNotIn(f"{epoch}.InstalledC", path)
             matching = [row for group in sets for key, row in group.items() if key.endswith("/" + scenario)]
             for i, event in enumerate(path):
                 missing = path[:i] + path[i + 1:]
@@ -388,17 +447,17 @@ class WitnessTest(unittest.TestCase):
         ciphers = ("aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com")
         suites = profiles()
         self.assertEqual(Counter((row[0], row[4]) for row in suites.values()), Counter(product(kex, ciphers)))
-        self.assertEqual(len(set(SCENARIOS)), 12)
+        self.assertEqual(len(set(SCENARIOS)), 15)
         for scenario in SCENARIOS:
             checks = expected(scenario)
             self.assertEqual(len(set(checks)), len(checks))
-        self.assertEqual(sum(len(expected(s)) for s in SCENARIOS) * len(suites), 4779)
+        self.assertEqual(sum(len(expected(s)) for s in SCENARIOS) * len(suites), 8883)
 
     def test_each_profile_must_detect_both_directions_in_each_epoch(self):
         required = []
         for profile, params in profiles().items():
             cipher = "chacha" if params[4].startswith("chacha") else "gcm"
-            for epoch in ("initial", "rekey"):
+            for epoch in ("initial", "rekey", "rekey2"):
                 checks = {
                     "transcript": "transcript", "host-identity": "pin",
                     **{f"label-{label}": label for label in "ABCDEF"},
@@ -406,12 +465,14 @@ class WitnessTest(unittest.TestCase):
                     "reset-send": "sendSequence", "reset-receive": "receiveSequence",
                     f"record-{cipher}-send": "encrypt", f"record-{cipher}-receive": "decrypt",
                 }
-                if epoch == "rekey":
+                if epoch != "initial":
                     checks["session-id"] = "sessionId"
+                if epoch == "rekey2":
+                    checks["previous-session-id"] = "sessionId"
                 for site, check in checks.items():
                     required.append((profile, f"{epoch}.{site}", f"{epoch}.{check}"))
         self.assertEqual(Counter((m.profile, m.fault, m.divergence) for m in CHANGES), Counter(required))
-        self.assertEqual(len({m.name for m in CHANGES}), 261)
+        self.assertEqual(len({m.name for m in CHANGES}), 405)
         for control in CHANGES:
             self.assertIn(control.divergence, expected("Accept"))
 
