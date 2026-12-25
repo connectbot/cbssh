@@ -139,6 +139,12 @@ internal enum class SftpPendingRequest(val tlaName: String) {
  */
 internal open class SftpRequest {
     var kind: SftpPendingRequest? = null
+
+    /** STATUS has no specific expected kind but still requires a live slot. */
+    fun accepts(expected: SftpPendingRequest?): Boolean {
+        val pending = kind ?: return false
+        return expected == null || pending == expected
+    }
 }
 
 internal data class SftpTransitionMeta(
@@ -524,10 +530,7 @@ internal class SftpStateMachine {
         if (admits != null) {
             guard = { (argument as SftpRequest).kind == null }
         } else if (consumes) {
-            guard = {
-                val pending = (argument as SftpRequest).kind
-                pending != null && (expectsPending == null || pending == expectsPending)
-            }
+            guard = { (argument as SftpRequest).accepts(expectsPending) }
         }
     }
 }
