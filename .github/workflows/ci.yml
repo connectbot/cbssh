@@ -90,6 +90,7 @@ jobs:
           LEAN="$(mise where github:leanprover/lean4)/bin/lean"
           export LEAN
           ./gradlew --dependency-verification strict --continue \
+            :leanFormatCheck \
             ":sshlib:verify$FIRST_SHARD" ":sshlib:verify$SECOND_SHARD" \
             :sshlib:verifyOwnership :sshlib:verifyTransport \
             -PjdkVersion=25 "-Porg.gradle.java.installations.paths=$PROBE_JDK"
