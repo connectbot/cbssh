@@ -2,6 +2,8 @@
 
 Read the [proof strategy](PROOF_STRATEGY.md) for the requirements behind these
 checks, their assumptions, open obligations and the change review checklist.
+For the independent Lean contracts, tools and publication requirements,
+read the [compiled library guide](../../bytecode/README.md).
 For changes to channel requests, run the separate
 [Lean check on compiled Kotlin methods](../../channel-refinement/README.md).
 For key exchange, key derivation, rekey or AEAD changes, also run
@@ -22,7 +24,9 @@ Gradle also accepts `-Ptla2toolsJar=/absolute/path/to/tla2tools.jar`.
 |---|---|
 | checkTla, formalVerificationCoverage | PR suite and L4+ report for all registered requirements and controls |
 | checkSshStateMachineHostilePeerTla | CI group for the hostile-peer search |
-| checkTlaModels | CI group for the remaining baseline models, comparisons, contracts, progress and mutations |
+| checkTlaModels | Local aggregate of the protocol and progress groups |
+| checkTlaProtocol | CI group for the remaining baseline models, comparisons and contracts |
+| checkTlaProgressAndMutations | CI group for progress and mutation checks |
 | checkTlaKotlin | CI group for replay, trace recording, implementation checks, Kotlin tests and coverage gate tests |
 | checkTlaCorrespondence | CI group for the bounded command menus, schedule exploration, exact Kotlin effects and private mutation replays |
 | checkTlaContracts | Admission decisions, exec reply ownership, service races and concurrent SFTP settlement |
@@ -62,13 +66,21 @@ prerequisite can prevent report generation. The CI job supplies the PR
 base or previous push and publishes the report when available. Without
 `FORMAL_BASE` the local run checks current evidence only.
 
-CI runs the four groups in isolated workspaces. Each uploads its own
-`tla/evidence` files. The Kotlin group also supplies the JUnit XML for both
-test tasks. The required **TLA+ model checks** job combines those artifacts
-from this workflow run and runs the same Python checker as the local
-aggregate. A failed group or a missing manifest fails the gate. Locally
-use `:sshlib:checkTla` in one invocation because separate invocations
-clear earlier evidence. The extended job runs independently.
+CI runs six TLA+ jobs in isolated workspaces, including the extended
+job. Each uploads a `formal-shard-*` artifact. The Kotlin group supplies
+JUnit XML for [all declared suites](kotlin-suites.tsv). The register
+requires 37 fully qualified test classes and at least 617 executed cases.
+Keep its case counts current when adding coverage. All named witnesses
+and adverse cases in the requirements register must have passed individually.
+The required
+**TLA+ model checks** job combines the artifacts, verifies the complete
+run and applies the same coverage checker used locally. It also checks
+the [verification receipts and JAR hashes](../../bytecode/README.md#what-publication-requires)
+from the Lean and CryptoVerif jobs. A failed job or missing evidence
+fails the gate. Locally use `:sshlib:checkTla` in one invocation for the
+baseline because separate invocations clear earlier evidence. Run
+`:sshlib:checkTlaExtended` for the larger bounds and
+`:sshlib:checkFormalVerification` for the full publication check.
 
 Use one tab-separated row per stable ID in [requirements.tsv](requirements.tsv).
 After the source and obligation, list model properties (`Profile/case.Property`
@@ -177,11 +189,19 @@ boundary, RFC 4252 password authentication, session data and reply order.
 It distinguishes attempting a write, transport return, activation and
 receipt. An attempted write does not establish delivery to the peer.
 
+The [epoch contract](KeyEpochs.tla) checks directional NEWKEYS switches
+across the initial exchange and two rekeys. [Buffered replies](SshBufferedReplies.tla)
+checks promise identity across delayed dispatch and channel reuse.
+[SFTP identifiers](SftpIdentifiers.tla) checks non-reuse through exhaustion
+in a scaled ID space. See the [proof strategy](PROOF_STRATEGY.md#obligations-by-protocol-boundary)
+for the associated real connection schedules and bytecode proofs.
+
 SshWriter covers one post-authentication rekey, two reserved control messages,
 two ordinary packets (three in the extended job), batches of at most two, and cancellation
 of one caller. SshRequests covers two global requests (three in the extended job) and one
 reply-bearing request on each of two channels. Cancelled callers retain their
-reply slots. These are finite worklists with no replenishment. Exhaustion of
+reply slots. A global reply claims a writer-selected slot before rekey
+buffering and consumes it once at dispatch. These are finite worklists with no replenishment. Exhaustion of
 the real control queue is exercised by a recorded test. The progress models
 assume weak fairness of enabled admission completion, worker and peer actions.
 The worker includes eventual transport return. There is no claim about a
@@ -313,7 +333,7 @@ shutdown after the worker drains failures. The fixture controls one gate
 directly and uses two ordinary packets with distinct buffers. Nested gates,
 control-slot admission and larger batches are outside this comparison.
 [SshRequestsRefinement](SshRequestsRefinement.tla) observes registration,
-attempted transmission, caller cancellation, reply dispatch and shutdown.
+writer selection, arrival, caller cancellation, reply dispatch and shutdown.
 The fixture binds packet IDs explicitly, without assuming adjacent events.
 The expected success or failure comes from the dispatched message type.
 The recorder reads the completed deferred independently. It never exports

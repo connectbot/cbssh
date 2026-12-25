@@ -26,6 +26,27 @@ discoverable through GitHub's attestation API. Workflow artifacts retain the
 attested files for 30 days. Snapshots do not create GitHub Releases; Sonatype may
 expire snapshot files according to its retention policy.
 
+## Match a library JAR to the formal checks
+
+For builds using the [verification gate](../sshlib/src/test/bytecode/README.md#what-publication-requires),
+the **TLA+ model checks** job records the verified `protocol` and `sshlib`
+JAR SHA-256 digests in its summary. The `formal-coverage` CI artifact
+includes `formal/aggregate/verified.json` with the revision, source inputs,
+run ID, version, hashes and individual report digests. Use the publishing
+push run for the version under review. A PR run can have a different
+revision and different JARs. The workflow requires the aggregate for
+Maven publication. Whether a pull request can merge also depends on the
+repository's branch rules.
+
+The shared builder rebuilds the artifacts and checks both binary hashes
+before attestation and again before signing. A mismatch blocks publication.
+Compare the binary JAR you received with its digest in `inputs.jars` and
+verify the provenance below. The CI record documents which JARs passed
+the selected checks. It has a separate retention period and is not a
+signed statement of theorems. The WebAuthn extension, sources, metadata,
+documentation and downstream transformations are outside the formal
+digest comparison.
+
 ## Verify a downloaded release
 
 Use a GitHub CLI version supporting `gh attestation verify` and the policy flags
@@ -144,10 +165,10 @@ SLSA level on third-party components.
   It checks out its helpers using GitHub's platform-reported `job.workflow_sha`,
   separately from the source commit. Consumers should approve both revisions
   as part of their source and builder policy. External actions are commit-pinned.
-- Publication follows successful source verification, workflow checks and the
-  Java 17/21/25 test matrix. Only upstream CI push runs on permitted branches or
-  matching annotated release tags may publish. No caller-supplied build commands,
-  revisions or artifact selectors are accepted.
+- Publication follows successful source verification, workflow checks, the
+  Java 17/21/25 test matrix and the formal verification gate. Only upstream CI
+  push runs on permitted branches or matching annotated release tags may publish.
+  No caller-supplied build commands, revisions or artifact selectors are accepted.
 - The publication build runs on a fresh GitHub-hosted runner with no secrets or
   OIDC permission. Gradle caches are not restored or uploaded, and build caching
   is disabled. Network dependency downloads remain permitted and use strict

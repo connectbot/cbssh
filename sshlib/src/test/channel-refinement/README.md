@@ -1,6 +1,14 @@
 # SSH channel request refinement
 
-Start with [`every_execution`](Theorem.lean) and its conclusion,
+For the broadest statement, read [`buffered_execution`](BufferedHistory.lean).
+It covers the reader, channel requests, registry changes, cancellation
+checks, packet eligibility and key changes. It combines the [actor
+execution theorem](TheoremActors.lean) with a separate rule for the
+identity of a reply held during rekey. The public SSH history covers
+channel behavior. Reader decisions and key effects have their own
+specifications.
+
+For the core request theorem, read [`every_execution`](Theorem.lean) and its conclusion,
 [`permittedHistory`](Observable.lean). For every schedule, one execution of
 the [abstract SSH contract](ChannelSpec.lean) must match the whole public
 history of CBSSH’s compiled request methods. The proof uses the
@@ -34,7 +42,7 @@ those assumptions.
 
 ## Reproduce the check
 
-From the repository root on Linux x86-64, use JDK 25, Python 3.10 or later
+From the repository root on Linux x86-64, use Gradle on JDK 17, a JDK 25 toolchain, Python 3.10 or later
 and [mise](https://mise.jdx.dev/dev-tools/backends/github.html). Lean is
 pinned by version and SHA-256 in [mise.channel.toml](../../../../mise.channel.toml).
 The optional profile keeps the Lean download out of ordinary builds.
@@ -177,6 +185,60 @@ cannot make another generation’s request eligible for a reply.
     violations. These declarative rules are additional checks on the shared
     scheduling contract. The full reference history still applies.
 
+## From scheduler opportunities to public histories
+
+The core proof takes a sequence of channel events as input. The next
+layer checks several production decisions that determine those events.
+It uses the shared [bytecode interpreter and contracts](../bytecode/README.md).
+The aggregate requires `Kernel.lean` in this job to match `Compiled.lean`
+from the three bytecode jobs byte for byte.
+
+1. [IndexBridge](IndexBridge.lean), [IndexEdits](IndexEdits.lean),
+   [Pending](Pending.lean) and [ActorRegistration](ActorRegistration.lean)
+   relate the two lookup tables to the abstract set of live channels.
+   They execute the reviewed registration, binding, promotion and removal
+   operations. The owner passed to admission and the target of a reply
+   must agree with that generation.
+2. [ActorScheduling](ActorScheduling.lean) uses the compiled readiness
+   and cancellation checks for owner selection and the writer guard for
+   packet types 98, 99 and 100. A blocked opportunity leaves an idle
+   event. The environment supplies readiness and the final activity
+   observation. The projection takes an invocation with no result yet
+   as active at this checkpoint. An intervening cancellation is modeled
+   by its ordering relative to the checkpoint. This does not prove how
+   a JVM samples a racing Job state.
+3. [ActorStep](ActorStep.lean) composes these operations with the
+   compiled channel requests and key changes. A permitted key callback
+   executes the directional installation and gate logic. An inapplicable
+   key opportunity stutters. The independent reference uses the channel
+   state, gate depth and key contract. [TheoremActors](TheoremActors.lean)
+   shows agreement for every finite list and infinite input stream.
+   The reference projection depends on inputs and reference state alone.
+4. [Arrival](Arrival.lean) distinguishes immediate delivery, buffering
+   and draining. A buffered reply needs a live session and the result
+   of its compiled `issuedOwner` method. Keep the local recipient, exact
+   promise identity and success bit. Reject a duplicate claim. On drain
+   check that the same issued owner still exists. A late selection or
+   reuse of the number cannot authorize an earlier packet. An immediate
+   reply cannot bypass this queue. A violation stops the reader, while
+   writer, caller and shutdown steps can still run.
+5. [BufferedHistory](BufferedHistory.lean) states `reader_total` for
+   every infinite sequence, `buffered_prefix` for every finite prefix
+   and `buffered_execution` for every such execution from the initial
+   state. A prefix can end while a packet, write receipt or resumption is
+   outstanding. The reader observation distinguishes a rejected packet
+   from a channel event. Shutdown after a reader error is a separate
+   driver obligation.
+
+The proofs use explicit models of calls and scheduling. The actual
+reader must classify new and queued packets, serialize the first owner
+observation before deferral, enforce the buffer limit and process
+packets in order. The abstract backlog projects out unrelated packets.
+The model does not treat socket arrival time as an atomic protocol
+observation. [CHAN-07 and the real connection schedules](../resources/tla/PROOF_STRATEGY.md#channel-reply-ownership-and-exec)
+exercise this boundary. [KEX-11](../resources/tla/KeyEpochs.tla)
+checks overlapping rekeys separately, including transport failures.
+
 ## Assumptions and integration evidence
 
 The scheduling contract is shared by the concrete and abstract executions.
@@ -187,7 +249,7 @@ proof obligation for reviewers. The following rows identify the boundary.
 | --- | --- |
 | Serialized calls | [ProtocolExecutor](../../main/kotlin/org/connectbot/sshlib/client/ProtocolExecutor.kt) checks caller activity before executing on its own job. Its protocol owner and [PacketWriter](../../main/kotlin/org/connectbot/sshlib/client/PacketWriter.kt) use the same single-parallelism dispatcher. A synchronous request transition has no suspension point. |
 | Session identity | [SshChannelRegistry](../../main/kotlin/org/connectbot/sshlib/client/SshChannelRegistry.kt) must implement the modeled registration, removal and lookup operations. The two references passed to the compiled guard denote the original caller and the current entry. `isOpen` must reflect lifecycle and local close. Callbacks capture the original object. Replies carry no request ID. After reuse the peer must respect SSH ordering. |
-| Wire effects | [SshConnection](../../main/kotlin/org/connectbot/sshlib/client/SshConnection.kt) maps the request type, payload, recipient, reply bit and decoded fields faithfully. The packet writer preserves request order. Writer selection precedes transport I/O. Receipt means the write completed. Framing, encryption, byte delivery, other packet classes and rekey gates are outside the extracted methods. |
+| Wire effects | [SshConnection](../../main/kotlin/org/connectbot/sshlib/client/SshConnection.kt) maps the request type, payload, recipient, reply bit and decoded fields faithfully. The packet writer preserves request order. Writer selection precedes transport I/O. Receipt means the write completed. The gate and directional handoff are checked separately. Actual NEWKEYS timing, framing, encryption, byte delivery and other packet classes remain driver obligations. |
 | Caller effects | [SessionChannel](../../main/kotlin/org/connectbot/sshlib/client/SessionChannel.kt) uses a fresh independent deferred per response. Awaiting a promise does not transfer ownership. Cancellation and resumption have the ordinary Kotlin job semantics. Deferred completion is first-wins. Completion callbacks return normally. The API waits for write receipts before using a reply. |
 | Teardown | The registry unpublishes all entries before disconnect cleanup. Retirements and continuations can interleave. A blocked final protocol-error write observes the configured disconnect deadline. A zero deadline permits an indefinite wait. |
 | Toolchain | Trust the JDK bytecode decoder, the reviewed mapping into the restricted JVM semantics, and the Lean kernel. The theorem concerns the extracted class files. JIT, Android bytecode conversion, memory exhaustion, reflection and arbitrary external mutation of private state are outside this claim. |
@@ -230,8 +292,16 @@ the promise when cancellation has already ended the caller.
 as errors and audits the named judgments with `#print axioms`. The
 constructor, compiled method proofs and mutation witnesses require no axioms. Other
 proofs may use propositional extensionality and quotient soundness.
-Inspect `axioms.txt`, `Compiled.lean`, `expected.tsv` and `observed.tsv`
+Inspect `axioms.txt`, `Compiled.lean`, `Kernel.lean`, `expected.tsv` and `observed.tsv`
 under `sshlib/build/channel-refinement`.
+
+[differential.py](differential.py) compares the instruction interpreter
+with actual JVM calls on the packaged classes. Review `interpreter.tsv`
+and `jvm.tsv`. The 611 comparisons include callback-time snapshots as
+well as final state. Reversing the interpreter's session identity test
+must change exactly the two designated results. These tests can expose
+translation mistakes even when a proof about the translated code succeeds.
+They do not prove the translator or the JVM.
 
 [controls.py](controls.py) compiles isolated Kotlin variants. Each witness
 must give a normal interpreter result and a Lean proof that the result
@@ -255,6 +325,10 @@ A fault must finish
 the history and first differ at the named step with the expected incorrect
 wire, caller, slot, promise or disconnect observation. A crash or unrelated
 difference fails verification. The private classes are deleted on exit.
+The publication job checks the saved `observed.tsv` and `clean.tsv` against
+`expected.tsv`. It checks the full histories in `adapter-controls.tsv`,
+including the steps after the first divergence. It repeats the direct
+probe comparison and the two required differences in `wrong-interpreter.tsv`.
 [test_verifier.py](test_verifier.py) checks that the gate rejects incomplete
 histories, missing judgments, untrusted axioms, wrong mutation outcomes and
 substituted JAR contents.
