@@ -1,5 +1,6 @@
 """Regression checks for the Kotlin adapters outside the extracted JVM methods."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import difflib
 from itertools import groupby, permutations, product
@@ -109,9 +110,9 @@ FAULTS = (
           "val (value, receipts) = command.result.await()\n            if (@fault) closed?.let { throw it }",
           "race-success-release-stop-resume-cancel", "resume", RESULTS, "failed-TransportException"),
     Fault("reverse-writes", "PacketWriter",
-          "pending.firstOrNull { keyExchanges == 0 || allowedDuringKex(it.type) }",
+          "pending.firstOrNull { eligible(keyExchanges, it.type) }",
           "(if (@fault) pending.lastOrNull() else "
-          "pending.firstOrNull { keyExchanges == 0 || allowedDuringKex(it.type) })",
+          "pending.firstOrNull { eligible(keyExchanges, it.type) })",
           "crossed", "release", WIRE, "reply/0/99,reply/1/100,pty-req/1/1/tty1/80x24/0x0/00"),
     Fault("ignore-cancellation", "ProtocolExecutor", "caller?.ensureActive()",
           "if (!@fault) caller?.ensureActive()",
@@ -169,7 +170,7 @@ def sources():
 
 def execute(work, java, runtime, rows, target, fault=""):
     # No expected answer or snapshot is included in the input to the JVM.
-    inputs = work / "inputs.tsv"
+    inputs = work / (target.stem + ".inputs.tsv")
     inputs.write_text("".join("\t".join(row[:3]) + "\n" for row in rows))
     target.unlink(missing_ok=True)
     log = target.with_suffix(".log")
@@ -196,6 +197,8 @@ def compare(expected, actual):
 
 
 def detect(fault, expected, actual):
+    if len(expected) != len(actual) or any(len(a) != 8 or a[:3] != b[:3] for a, b in zip(actual, expected)):
+        raise ValueError(f"Missing, extra or reordered steps for {fault.name}")
     for row, result in zip(expected, actual, strict=True):
         if row != result:
             if (row[1] == fault.step and row[fault.column] != result[fault.column]
@@ -207,27 +210,37 @@ def detect(fault, expected, actual):
 
 def packaged_runtime(runtime, main_classes, library):
     entries = runtime.split(os.pathsep)
-    if entries.count(str(main_classes)) != 1:
-        raise ValueError("Expected the Gradle Kotlin main classes exactly once on the replay classpath")
-    entries.remove(str(main_classes))
-    return os.pathsep.join([str(library), *entries])
+    if str(main_classes) in entries or not entries[0].endswith(".jar") or entries.count(entries[0]) != 1:
+        raise ValueError("Replay requires the packaged library first and no loose main classes")
+    if Path(entries[0]).read_bytes() != Path(library).read_bytes():
+        raise ValueError("Replay library differs from the archive decoded for Lean")
+    return os.pathsep.join([str(library), *entries[1:]])
 
 
-def check_adapters(work, build, java, compiler, runtime, main_classes, library, rows):
+def compile_adapters(work, java, compiler, runtime, main_classes):
+    return compile_sources(work / "adapters", java, compiler, runtime, main_classes, sources())
+
+
+def check_adapters(work, build, java, private, runtime, main_classes, library, rows):
     groups = histories(rows)
     production = packaged_runtime(runtime, main_classes, library)
     compare(rows, execute(work, java, production, rows, build / "observed.tsv"))
-    # The Kotlin compiler needs Gradle's original friend directory for internal
-    # declarations. Only the intentional private replacements precede the JAR.
-    private = compile_sources(work / "adapters", java, compiler, runtime, main_classes, sources())
+    # Only the intentional private replacements precede the JAR.
     classes, _, rest = private.partition(os.pathsep)
     if not classes or rest != runtime:
         raise ValueError("Unexpected private adapter classpath")
     shadow = classes + os.pathsep + production
-    compare(rows, execute(work, java, shadow, rows, work / "clean.tsv"))
-    for fault in FAULTS:
+    compare(rows, execute(work, java, shadow, rows, build / "clean.tsv"))
+
+    def check_fault(fault):
         expected = groups[fault.history]
         actual = execute(work, java, shadow, expected, work / f"{fault.name}.tsv", fault.name)
         detect(fault, expected, actual)
         print(f"Detected {fault.name} at {fault.history}/{fault.step}", flush=True)
+        return [(fault.name, *row) for row in actual]
+
+    # Each control gets fresh, disjoint observations, input files and a JVM.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        cases = list(pool.map(check_fault, FAULTS))
+    (build / "adapter-controls.tsv").write_text("".join("\t".join(row) + "\n" for case in cases for row in case))
     return len(groups), len(rows)

@@ -12,8 +12,9 @@ import Routing
 namespace SSH
 open Jvm
 
-def lookupTarget (e : Env) (ch : Nat) : Option (Option Link) := do
-  let some l := e.byPeerNumber ch | return none
+def lookupTarget (e : Env) (ch : Nat) (lookup : Nat → Option Link := e.byPeerNumber) :
+    Option (Option Link) := do
+  let some l := lookup ch | return none
   if !l.session then return none
   let result ← currentSession compiled (ch == l.generation)
     (!e.closeRequested ch) (!e.closeRequested l.generation)
@@ -37,10 +38,11 @@ theorem live_target (e : Env) (ok : e.consistent) (ch : Nat) (l : Link)
   cases kind : l.session <;> cases closed : e.closeRequested ch <;>
     simp [lookupTarget, registered, kind, gen, closed, session_guard]
 
-def routedDispatch (e : Env) (id : Nat) (error : Option Nat) : Option (Script Tick) := do
+def routedDispatch (e : Env) (id : Nat) (error : Option Nat)
+    (lookup : Nat → Option Link := e.byPeerNumber) : Option (Script Tick) := do
   let some q := e.calls id | return .done (e, [])
   if q.phase != .selected || e.disconnected.isSome then return .done (e, [])
-  let some l ← lookupTarget e q.channel |
+  let some l ← lookupTarget e q.channel lookup |
     return .done (e.updateCall id (fun c => {c with phase := .refused}), [])
   -- The reply slot belongs to the registry entry. The packet address is
   -- taken from the API object, independently of the registry.

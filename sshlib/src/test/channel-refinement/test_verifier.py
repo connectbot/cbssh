@@ -7,15 +7,16 @@ import unittest
 from zipfile import ZipFile
 
 from adapters import FAULTS, detect, histories, packaged_runtime, required_inputs
+from differential import compare, inputs
 from controls import CONTROLS
-from verify import MODULES, REQUIRED, audit, check_jar, check_modules
+from verify import ACTORS, JVM_MODULES, MODULES, REQUIRED, audit, audit_adapter_controls, check_jar, check_modules
 
 
 class EvidenceGate(unittest.TestCase):
     def test_proof_dependencies_and_failures(self):
         checked = []
         source = Path(__file__).resolve().parent
-        self.assertEqual(set(MODULES) - {"Compiled", "Controls"},
+        self.assertEqual(set(MODULES) - set(JVM_MODULES) - {"Compiled", "Kernel", "Controls"},
                          {p.stem for p in source.glob("*.lean")} - {"Scenarios"})
         with TemporaryDirectory() as folder:
             work = Path(folder)
@@ -36,6 +37,21 @@ class EvidenceGate(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected import"):
                 check_modules(work, fail, modules)
 
+    def test_actor_theorems_are_audited(self):
+        import re
+
+        source = Path(__file__).resolve().parent
+        declared = set()
+        for module in ACTORS:
+            body = (source / f"{module}.lean").read_text()
+            self.assertNotRegex(body, r"\b(sorry|axiom|native_decide|unsafe)\b")
+            declared.update("Actors." + th for th in re.findall(r"^theorem (\w+)", body, re.M))
+        self.assertEqual(declared, {n for n in REQUIRED if n.startswith("Actors.")})
+        for name in ("buffered_execution", "buffered_prefix", "claim_once", "dispatch_owner", "reader_total",
+                     "every_actor_execution", "finite_actor_execution", "actors_total",
+                     "step_exact", "resolves", "promotion_matches_insert", "key_step", "writer_check"):
+            self.assertIn("Actors." + name, declared)
+
     def test_axiom_boundary(self):
         strict = "'SSH.simulation' does not depend on any axioms"
         outer = "'SSH.every_execution' depends on axioms: [propext, Quot.sound]"
@@ -51,14 +67,14 @@ class EvidenceGate(unittest.TestCase):
 
     def test_reviewed_obligations_and_controls(self):
         cases = (
-            (REQUIRED, "simulation finite_refinement infinite_refinement all_schedules every_execution "
+            (REQUIRED, "pending_exact issued_owner simulation finite_refinement infinite_refinement all_schedules every_execution "
                        "reply_ownership successful_trace one_accepted_program at_most_once exit_once allowed_result "
                        "cancelled_before_selection shutdown_silent public_history authorized_packet "
                        "no_repeated_grant fifo_prefix public_result failure_history public_exit "
                        "session_guard dispatch_refines finite_execution every_schedule routed_execution "
                        "slot_boundary slot_targets reachable_slots settlement_once finite_history "
                        "retention_step committed_delivery recorded_receipt recorded_decision peer_delivery"),
-            ([c.name for c in CONTROLS], "overwrite silent_steals repeat_start miss_subsystem forgot_write "
+            ([c.name for c in CONTROLS], "always_pending held_before_write lost_owner overwrite silent_steals repeat_start miss_subsystem forgot_write "
                                         "early_reply flip_reply complete_first consume_refusal drop_abort "
                                         "ignore_queued_close close_as_refusal unsolicited lost_exit wrong_channel_type "
                                         "reuse_session ignore_closed"),
@@ -101,6 +117,21 @@ class EvidenceGate(unittest.TestCase):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 detect(fault, expected, changed)
 
+    def test_aggregate_requires_all_steps_even_after_divergence(self):
+        rows = [[name, op, arg, "", "", "", "-", ""]
+                for name, operations in required_inputs().items() for op, arg in operations]
+        groups = histories(rows)
+        observed = []
+        for fault in FAULTS:
+            result = [row.copy() for row in groups[fault.history]]
+            next(row for row in result if row[1] == fault.step)[fault.column] = fault.observed
+            observed.extend([[fault.name, *row] for row in result])
+        audit_adapter_controls(groups, observed)
+        for bad in (observed[:-1], observed[1:], observed[::-1], [*observed, observed[-1]],
+                    [["unrelated", *observed[0][1:]], *observed[1:]]):
+            with self.assertRaises(ValueError):
+                audit_adapter_controls(groups, bad)
+
     def test_cancelled_caller_cannot_hide_a_wrong_promise_failure(self):
         fault = next(f for f in FAULTS if f.name == "wrong-promise-failure")
         peer = ["cancelClose", "remote", "0", "", "cancelled", "free/idle/unknown", "-"]
@@ -111,12 +142,33 @@ class EvidenceGate(unittest.TestCase):
                 detect(fault, expected, [peer + [actual]])
 
     def test_replay_loads_the_library_jar_before_the_test_classes(self):
-        runtime = os.pathsep.join(["tests", "main", "dependencies"])
-        new = packaged_runtime(runtime, "main", "library.jar")
-        self.assertEqual(new.split(os.pathsep), ["library.jar", "tests", "dependencies"])
-        for invalid in ("tests", runtime + os.pathsep + "main"):
+        with TemporaryDirectory() as tmp:
+            jar = Path(tmp) / "library.jar"
+            jar.write_bytes(b"checked")
+            runtime = os.pathsep.join([str(jar), "tests", "dependencies"])
+            self.assertEqual(packaged_runtime(runtime, "main", jar), runtime)
+            for invalid in ("tests", runtime + os.pathsep + "main", runtime + os.pathsep + str(jar)):
+                with self.assertRaises(ValueError):
+                    packaged_runtime(invalid, "main", jar)
+            other = jar.with_name("stale.jar")
+            other.write_bytes(b"other")
             with self.assertRaises(ValueError):
-                packaged_runtime(invalid, "main", "library.jar")
+                packaged_runtime(runtime, "main", other)
+
+    def test_direct_jvm_probe_requires_every_input_and_callback(self):
+        rows = [f"{name}\tfields\tbitfalse\t" + ("callback" if index < 28 else "")
+                for index, name in enumerate(inputs())]
+        full = "\n".join(rows)
+        self.assertEqual(compare(full, full), 611)
+        for bad in (rows[:-1], rows[::-1], [rows[0], *rows[0:-1]], [*rows, rows[-1]]):
+            with self.assertRaisesRegex(ValueError, "input"):
+                compare("\n".join(bad), "\n".join(bad))
+        with self.assertRaisesRegex(ValueError, "callback"):
+            compare(full.replace("callback", ""), full)
+        with self.assertRaisesRegex(ValueError, "disagreement"):
+            compare(full.replace("fields", "reordered", 1), full)
+        with self.assertRaisesRegex(ValueError, "disagreement"):
+            compare(full, full, corrupted=True)
 
     def test_packaged_classes_are_the_proof_inputs(self):
         with TemporaryDirectory() as folder:

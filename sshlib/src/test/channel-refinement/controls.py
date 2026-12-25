@@ -25,11 +25,28 @@ class GuardControl:
     edits: tuple[tuple[str, str], ...]
 
 
+@dataclass(frozen=True)
+class OwnerControl:
+    name: str
+    pre: str
+    edits: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class InspectControl:
+    name: str
+    edits: tuple[tuple[str, str], ...]
+
+
 IDLE = "{}"
 STARTED = "⟨.free, some 7⟩"
 QUEUED = "⟨.reserved ⟨7, .exec⟩, none⟩"
 SENT = "⟨.owed ⟨7, .exec⟩, none⟩"
 CONTROLS = (
+    InspectControl("always_pending",
+                   (("fun hasPending(): Boolean = pending != null", "fun hasPending(): Boolean = true"),)),
+    OwnerControl("held_before_write", QUEUED, (("if (issued) pending else null", "pending"),)),
+    OwnerControl("lost_owner", SENT, (("if (issued) pending else null", "null"),)),
     GuardControl("reuse_session", "false false true",
                  (("registered === caller && registered.isOpen", "registered.isOpen"),)),
     GuardControl("ignore_closed", "true false false",
@@ -101,12 +118,23 @@ set_option maxHeartbeats 4000000
 def detected (p : Programs) (s : Spec) (action : Command) : Prop :=
   ∃ r, execute p s.image action = some r ∧ r ≠ expected (s.step action)
 
+def inspectDetected (p : Programs) : Prop :=
+  ∃ r, invoke p.inspect {} [.self] = some r ∧ r ≠ ⟨{}, some (.bit false), []⟩
+
+def ownerDetected (p : Programs) (s : Spec) : Prop :=
+  ∃ r, invoke p.issuedOwner s.image [.self] = some r ∧
+    r ≠ ⟨s.image, some (reference .promise s.issuedOwner), []⟩
+
 def guardDetected (p : Programs) (same active ready : Bool) : Prop :=
   ∃ r, currentSession p same active ready = some r ∧
     r ≠ ⟨{}, some (.bit (same && ready)), []⟩
 """
     for index, control in enumerate(CONTROLS):
-        if isinstance(control, GuardControl):
+        if isinstance(control, InspectControl):
+            obligation = f"inspectDetected bad_{control.name}"
+        elif isinstance(control, OwnerControl):
+            obligation = f"ownerDetected bad_{control.name} {control.pre}"
+        elif isinstance(control, GuardControl):
             obligation = f"guardDetected bad_{control.name} {control.arguments}"
         else:
             obligation = f"detected bad_{control.name} {control.pre} ({control.command})"

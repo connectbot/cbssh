@@ -42,6 +42,12 @@ structure Spec where
   winner : Option Nat := none
   deriving Repr
 
+/-- The identity that a reply may claim at arrival or at buffered dispatch. -/
+def Spec.issuedOwner (s : Spec) : Option Nat :=
+  match s.queue with
+  | .owed t => some t.id
+  | _ => none
+
 inductive Command where
   | offer (kind : Kind) (promise : Option Nat)
   | write
