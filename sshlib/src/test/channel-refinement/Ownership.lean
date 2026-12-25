@@ -43,10 +43,10 @@ theorem later (h : Coherent a past) (future : Observation → Prop)
   exact ⟨r, want, kind, keep _ wrote⟩
 
 theorem opened (h : Coherent a past) (n peer : Nat) (session : Bool) :
-    Coherent {a with
+    Coherent { a with
       next := a.next + 1
       bank := put a.bank a.next {}
-      live := {generation := a.next, localId := n, peer, session} :: a.live} past := by
+      live := { generation := a.next, localId := n, peer, session } :: a.live } past := by
   constructor
   · exact fun ch later => h.fresh ch (Nat.le_of_succ_le later)
   · intro l live
@@ -71,8 +71,8 @@ theorem opened (h : Coherent a past) (n peer : Nat) (session : Bool) :
       exact h.issued l old t owed
 
 theorem closing (h : Coherent a past) (ch : Nat) :
-    Coherent {a with live := a.live.map fun l =>
-      if l.generation == ch then {l with sentClose := true} else l} past := by
+    Coherent { a with live := a.live.map fun l =>
+      if l.generation == ch then { l with sentClose := true } else l } past := by
   refine ⟨h.fresh, ?_, ?_, ?_, ?_⟩
   · intro l mem
     obtain ⟨x, old, rfl⟩ := List.mem_map.mp mem
@@ -90,9 +90,9 @@ theorem closing (h : Coherent a past) (ch : Nat) :
     split <;> exact h.issued x old t
 
 theorem closed (h : Coherent a past) (l : Link) (mem : l ∈ a.live) (s : Spec) :
-    Coherent {a with
+    Coherent { a with
       live := a.live.filter (·.localId != l.localId)
-      bank := put a.bank l.generation s} past := by
+      bank := put a.bank l.generation s } past := by
   have left (r : Link) (live : r ∈ a.live.filter (·.localId != l.localId)) :
       r ∈ a.live ∧ r.generation ≠ l.generation := by
     obtain ⟨old, different⟩ := List.mem_filter.mp live

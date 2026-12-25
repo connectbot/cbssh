@@ -35,7 +35,7 @@ inductive Registration (e : Env) : Event → Registry → Prop
       Registration e ev ⟨e.next, ls, [], e.peerNumber⟩
   | created (n peer session) (fresh : available e n peer) :
       Registration e (.open n peer session)
-        ⟨e.next+1, ⟨e.next, n, peer, session⟩ :: e.live.map Link.binding, [], put e.peerNumber e.next peer⟩
+        ⟨e.next + 1, ⟨e.next, n, peer, session⟩ :: e.live.map Link.binding, [], put e.peerNumber e.next peer⟩
   | call (id ch req valid) (known : ch < e.next) : Registration e (.invoke id ch req valid)
       ⟨e.next, e.live.map Link.binding, [ch], e.peerNumber⟩
 
@@ -55,7 +55,7 @@ theorem previous_binding (ls : List Link) (f : Link → Bool) :
   exact List.mem_map.mpr ⟨l, (List.mem_filter.mp mem).1, eq⟩
 
 theorem closed_bindings (ls : List Link) (ch : Nat) :
-    (ls.map fun l => if l.generation == ch then {l with sentClose := true} else l).map
+    (ls.map fun l => if l.generation == ch then { l with sentClose := true } else l).map
       Link.binding = ls.map Link.binding := by
   rw [List.map_map, List.map_inj_left]
   intro l _
@@ -96,13 +96,13 @@ def assignment (ev : Event) (n next : Nat) : Option Binding :=
   | _ => none
 
 def openings (events : Nat → Event) (i : Nat) : Option Binding :=
-  assignment (events i) (stateAt events i).env.next (stateAt events (i+1)).env.next
+  assignment (events i) (stateAt events i).env.next (stateAt events (i + 1)).env.next
 
 theorem opening_source (events : Nat → Event) (i : Nat) (b : Binding)
     (created : openings events i = some b) :
     events i = .open b.localId b.peer b.session ∧
       (stateAt events i).env.next = b.generation ∧
-      b.generation < (stateAt events (i+1)).env.next := by
+      b.generation < (stateAt events (i + 1)).env.next := by
   unfold openings assignment at created
   split at created
   · split at created
@@ -126,7 +126,7 @@ theorem allocation_order (events : Nat → Event) : allocated events (openings e
   intro i j a b earlier first second
   rw [← (opening_source events j b second).2.1]
   exact Nat.lt_of_lt_of_le (opening_source events i a first).2.2
-    (generations_increase events (i+1) j earlier)
+    (generations_increase events (i + 1) j earlier)
 
 theorem Registration.introduced {e : Env} {ev : Event} {r : Registry}
     (step : Registration e ev r) (b : Binding) (found : b ∈ r.live) :

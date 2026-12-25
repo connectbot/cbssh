@@ -56,7 +56,7 @@ def resolve (s : Index) (e : Env) (ch : Nat) : Option Link := do
 theorem local_agrees (e : Env) (ok : e.consistent) (l : Link) (mem : l ∈ e.live) :
     (index e).owners.lookup (number l.localId) = some l.generation ∧
     (index e).peers.lookup (number l.peer) = some (number l.localId) := by
-  have owner := ok l.binding (List.mem_map.mpr ⟨l,mem,rfl⟩)
+  have owner := ok l.binding (List.mem_map.mpr ⟨l, mem, rfl⟩)
   have addr := wire_addresses e ok l mem
   have bound : e.peerNumber l.generation = l.peer := owner.2.1
   unfold Env.byPeerNumber at addr
@@ -81,9 +81,9 @@ theorem resolves (e : Env) (ok : e.consistent) (ch : Nat) :
       apply find_same
       intro other member
       have eq : l.peer = e.peerNumber ch := by simpa using List.find?_some found
-      have owner := ok l.binding (List.mem_map.mpr ⟨l,mem,rfl⟩)
+      have owner := ok l.binding (List.mem_map.mpr ⟨l, mem, rfl⟩)
       have bound : e.peerNumber other.generation = other.peer :=
-        (ok other.binding (List.mem_map.mpr ⟨other,member,rfl⟩)).2.1
+        (ok other.binding (List.mem_map.mpr ⟨other, member, rfl⟩)).2.1
       apply Bool.eq_iff_iff.mpr
       simp only [beq_iff_eq]
       constructor
@@ -92,7 +92,7 @@ theorem resolves (e : Env) (ok : e.consistent) (ch : Nat) :
         exact owner.2.1
       · intro h
         exact congrArg Binding.generation
-          (owner.2.2 other.binding (List.mem_map.mpr ⟨other,member,rfl⟩) (.inl (h.trans eq.symm)))
+          (owner.2.2 other.binding (List.mem_map.mpr ⟨other, member, rfl⟩) (.inl (h.trans eq.symm)))
     simp only [Option.map, bind, Option.bind, (local_agrees e ok l mem).1, same, found]
 
 theorem erase_absent {α : Type} (m : List (Int × α)) (k : Int)

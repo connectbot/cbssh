@@ -14,7 +14,7 @@ structure Index where
   owners : List (Int × Nat)
   peers : List (Int × Int)
 
-def empty : Index := ⟨false,[],[]⟩
+def empty : Index := ⟨false, [], []⟩
 
 def live (s : Index) (e : Entry) := s.owners.lookup e.number = some e.id
 def linked (s : Index) (e : Entry) := ∀ r, s.peers.lookup r = some e.number ↔ e.peer = some r
@@ -41,15 +41,15 @@ def allowed (s : Index) : Input → Prop
   | .order xs => xs.Perm s.owners ∧ (∀ n, xs.lookup n = s.owners.lookup n)
   | _ => True
 
-def localPut (e : Entry) := Effect.call .putLocal [.i e.number,.obj e.id]
-def peerPut (localId remote : Int) := Effect.call .putPeer [.i remote,.i localId]
+def localPut (e : Entry) := Effect.call .putLocal [.i e.number, .obj e.id]
+def peerPut (localId remote : Int) := Effect.call .putPeer [.i remote, .i localId]
 def deny := boolResult false
 
 def insert (s : Index) (e : Entry) : Outcome :=
   if s.closed = false ∧ s.owners.lookup e.number = none then
     match e.peer with
     | none => boolResult true [localPut e]
-    | some r => if s.peers.lookup r = none then boolResult true [localPut e,peerPut e.number r] else deny
+    | some r => if s.peers.lookup r = none then boolResult true [localPut e, peerPut e.number r] else deny
   else deny
 
 def bind (s : Index) (e : Entry) (r : Int) : Outcome :=
@@ -69,9 +69,9 @@ def remove (s : Index) (e : Entry) : Outcome :=
     match e.peer with
     | none => finished [first]
     | some r =>
-      let log := [first,Effect.call .removePeer [.i r]]
-      if s.peers.lookup r = some e.number then finished log else ⟨.raises .state,log⟩
-  else ⟨.raises .state,[first]⟩
+      let log := [first, Effect.call .removePeer [.i r]]
+      if s.peers.lookup r = some e.number then finished log else ⟨.raises .state, log⟩
+  else ⟨.raises .state, [first]⟩
 
 def detach (s : Index) : Outcome :=
   let values := Word.snapshot (s.owners.map Prod.snd)
@@ -88,21 +88,21 @@ def spec (s : Index) : Input → Outcome
   | .order _ => finished
 
 def erase {α : Type} (m : List (Int × α)) (k : Int) := m.filter (·.1 != k)
-def put {α : Type} (m : List (Int × α)) (k : Int) (v : α) := (k,v) :: erase m k
+def put {α : Type} (m : List (Int × α)) (k : Int) (v : α) := (k, v) :: erase m k
 
 def write (s : Index) : Effect → Index
-  | .put .disconnected (.i 1) => {s with closed := true}
-  | .call .putLocal [.i l,.obj id] => {s with owners := put s.owners l id}
-  | .call .putPeer [.i r,.i l] => {s with peers := put s.peers r l}
-  | .call .removeLocal [.i l] => {s with owners := erase s.owners l}
-  | .call .removePeer [.i r] => {s with peers := erase s.peers r}
-  | .call .clearLocals [] => {s with owners := []}
-  | .call .clearPeers [] => {s with peers := []}
+  | .put .disconnected (.i 1) => { s with closed := true }
+  | .call .putLocal [.i l, .obj id] => { s with owners := put s.owners l id }
+  | .call .putPeer [.i r, .i l] => { s with peers := put s.peers r l }
+  | .call .removeLocal [.i l] => { s with owners := erase s.owners l }
+  | .call .removePeer [.i r] => { s with peers := erase s.peers r }
+  | .call .clearLocals [] => { s with owners := [] }
+  | .call .clearPeers [] => { s with peers := [] }
   | _ => s
 
 def advance (s : Index) (i : Input) (o : Outcome) : Index :=
   match i with
-  | .order xs => {s with owners := xs}
+  | .order xs => { s with owners := xs }
   | _ => o.effects.foldl write s
 
 theorem erased {α : Type} (xs : List (Int × α)) (k x : Int) :
@@ -110,9 +110,9 @@ theorem erased {α : Type} (xs : List (Int × α)) (k x : Int) :
   induction xs with
   | nil => simp [erase]
   | cons head rest ih =>
-    rcases head with ⟨y,b⟩
+    rcases head with ⟨y, b⟩
     unfold erase at *
-    rw [List.filter_cons,List.lookup_cons]
+    rw [List.filter_cons, List.lookup_cons]
     by_cases eq : y = k
     · subst y
       by_cases h : x = k
@@ -120,7 +120,7 @@ theorem erased {α : Type} (xs : List (Int × α)) (k x : Int) :
         simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, ih]
       · simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, ih,
           beq_eq_false_iff_ne.mpr h, h]
-    · rw [if_pos (bne_iff_ne.mpr eq),List.lookup_cons]
+    · rw [if_pos (bne_iff_ne.mpr eq), List.lookup_cons]
       by_cases h : x = y
       · subst x
         simp only [beq_self_eq_true, if_neg eq]
@@ -135,6 +135,6 @@ theorem updated {α : Type} (xs : List (Int × α)) (k : Int) (a : α) (x : Int)
   · subst x
     simp
   · rw [beq_eq_false_iff_ne.mpr h]
-    simp only [erased,if_neg h]
+    simp only [erased, if_neg h]
 
 end VM.Registry

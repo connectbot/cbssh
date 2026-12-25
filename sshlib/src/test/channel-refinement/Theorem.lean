@@ -17,7 +17,7 @@ namespace SSH
     See every_schedule for totality and finite_execution for finite prefixes. -/
 theorem every_execution (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i+1), seen i)) :
+    (runs : ∀ i, routedStep (actual i) (events i) = some (actual (i + 1), seen i)) :
     permittedHistory events (fun i => visible (seen i)) := by
   have core := routed_execution events actual seen start runs
   have linked := infinite_refinement events actual seen start core
@@ -32,7 +32,7 @@ def padded (xs : List α) (rest : α) (i : Nat) := xs[i]?.getD rest
 
 theorem prefix_matches (events : List Event) (w : Abstract) (states : Nat → Abstract)
     (out : Nat → List Observation) (start : states 0 = w)
-    (steps : ∀ i, abstractStep (states i) (padded events .idle i) = (states (i+1), out i)) :
+    (steps : ∀ i, abstractStep (states i) (padded events .idle i) = (states (i + 1), out i)) :
     (abstractRun w events).2.length = events.length ∧
     ∀ i, padded (abstractRun w events).2 [] i = out i := by
   induction events generalizing w states out with
@@ -44,8 +44,8 @@ theorem prefix_matches (events : List Event) (w : Abstract) (states : Nat → Ab
       have first := steps 0
       rw [start] at first
       change abstractStep w ev = (states 1, out 0) at first
-      have tail := ih (abstractStep w ev).1 (fun i => states (i+1)) (fun i => out (i+1))
-        (congrArg Prod.fst first.symm) (fun i => steps (i+1))
+      have tail := ih (abstractStep w ev).1 (fun i => states (i + 1)) (fun i => out (i + 1))
+        (congrArg Prod.fst first.symm) (fun i => steps (i + 1))
       refine ⟨congrArg Nat.succ tail.1, ?_⟩
       intro i
       cases i with

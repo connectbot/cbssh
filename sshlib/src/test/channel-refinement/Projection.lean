@@ -9,7 +9,7 @@ namespace SSH
 set_option maxHeartbeats 1600000
 
 theorem restore (b : Bank Spec) (ch : Nat) (s : Spec) (empty : (b ch).queue = .free) :
-    put (put b ch s) ch {b ch with queue := .free} = b := by
+    put (put b ch s) ch { b ch with queue := .free } = b := by
   funext i
   by_cases h : i = ch
   · subst i
@@ -19,7 +19,7 @@ theorem restore (b : Bank Spec) (ch : Nat) (s : Spec) (empty : (b ch).queue = .f
 theorem offer_cases (s : Spec) (r : Request) (id : Nat) :
     let offer := s.step (.offer (kindOf r.name) (if r.want then some id else none))
     offer = (s, .refuse) ∨ ((r.want = true → s.queue = .free) ∧
-      offer = ((if r.want then {s with queue := .reserved ⟨id, kindOf r.name⟩} else s), .enqueue)) := by
+      offer = ((if r.want then { s with queue := .reserved ⟨id, kindOf r.name⟩ } else s), .enqueue)) := by
   cases r.want <;> cases h : s.queue <;> cases hw : s.winner <;> simp [Spec.step, h, hw] <;>
     split <;> simp
 
@@ -83,7 +83,7 @@ theorem active_writer (w : Abstract) :
 
 theorem answer_sent (a : Ledger) (obs : List Observation) (peer : Nat) (b : Bool)
     (live : ¬a.failure.isSome = true) :
-    Change a obs {a with queue := a.queue ++ [.answer peer b]} := by
+    Change a obs { a with queue := a.queue ++ [.answer peer b] } := by
   simpa [Ledger.push, live] using Change.answer (a := a) (seen := obs) peer b
 
 theorem active_incoming (w : Abstract) (n : Nat) (want : Bool) (report : Option Nat) :
@@ -122,9 +122,9 @@ theorem dispatch_projection (w : Abstract) (id : Nat) (err : Option Nat) :
 
 theorem remove_link (a : Ledger) (obs : List Observation) (l : Link) (n c : Nat)
     (found : a.live.find? (·.localId == n) = some l) :
-    Change a obs {a with
+    Change a obs { a with
       live := a.live.filter (·.localId != n)
-      bank := put a.bank l.generation ((a.bank l.generation).step (.abort c true)).1} := by
+      bank := put a.bank l.generation ((a.bank l.generation).step (.abort c true)).1 } := by
   have number : l.localId = n := by simpa using List.find?_some found
   subst n
   exact .remoteClose l c (List.mem_of_find?_eq_some found)

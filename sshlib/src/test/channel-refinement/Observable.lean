@@ -63,7 +63,7 @@ def traffic (out : List Visible) := out.filter fun x => match x with
 
 def through (xs : Nat → List α) : Nat → List α
   | 0 => []
-  | i+1 => through xs i ++ xs i
+  | i + 1 => through xs i ++ xs i
 
 /-- Give every output a distinct earlier authorization in FIFO order.
     A pending or failed transport may leave a suffix unsent. There is one
@@ -133,7 +133,7 @@ def referenceHistory (events : Nat → Event) (observed : Nat → List Visible) 
   ∃ (sessions : Nat → Bank Spec) (env : Nat → Env),
     sessions 0 = (fun _ => {}) ∧ env 0 = {} ∧
     ∀ i, let step := referenceRun (sessions i) (schedule (env i) (events i))
-         step.1 = sessions (i+1) ∧ step.2.1 = env (i+1) ∧ visible step.2.2 = observed i
+         step.1 = sessions (i + 1) ∧ step.2.1 = env (i + 1) ∧ visible step.2.2 = observed i
 
 /-- A single abstract execution must explain the entire trace. The same
     observations must also satisfy the independent public history rules. -/

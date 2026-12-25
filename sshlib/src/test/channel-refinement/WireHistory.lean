@@ -45,7 +45,7 @@ end WireStep
 
 def WireTrace (events : Nat → Event) (seen : Nat → List Observation) : Prop :=
   ∀ i, WireStep (stateAt events i) (events i)
-    (port ((stateAt events (i+1)).env, seen i))
+    (port ((stateAt events (i + 1)).env, seen i))
 
 theorem queued_before (events : Nat → Event) (seen : Nat → List Observation)
     (trace : WireTrace events seen) (p : Packet) (i : Nat)
@@ -76,7 +76,7 @@ theorem selected_before (events : Nat → Event) (seen : Nat → List Observatio
     SUCCESS must also precede the API result. It may precede the receipt. -/
 theorem successful_trace (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (id i : Nat) (success : .result id (.returned true) ∈ seen i) :
     ∃ ch peer req queued written receipt,
       queued < written ∧ written < receipt ∧ receipt < i ∧

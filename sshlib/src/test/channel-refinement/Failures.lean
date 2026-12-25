@@ -54,7 +54,7 @@ theorem resume_failures (p : Causes) (e : Env) (id : Nat) (old : sourcedFailures
   repeat' first | exact old | split
 
 theorem refusal_failures (p : Causes) (e : Env) (id : Nat) (old : sourcedFailures p e) :
-    sourcedFailures p (e.updateCall id (fun q => {q with phase := .refused})) := by
+    sourcedFailures p (e.updateCall id (fun q => { q with phase := .refused })) := by
   refine ⟨old.1, old.2.1, ?_⟩
   apply sourced_change _ _ old.2.2
   exact fun _ _ h => ⟨(fun _ e => nomatch e), h.2⟩
@@ -76,7 +76,7 @@ theorem offer_failures (p : Causes) (w : Abstract) (id : Nat) (q : Invocation)
         apply sourced_change _ _ old.2.2 <;>
         exact fun _ _ h => ⟨(fun _ e => nomatch e), h.2⟩
   | some c =>
-      have failed : sourcedFailures p (w.env.updateCall id (fun r => {r with phase := .failed c})) := by
+      have failed : sourcedFailures p (w.env.updateCall id (fun r => { r with phase := .failed c })) := by
         refine ⟨old.1, old.2.1, ?_⟩
         apply sourced_change _ _ old.2.2
         exact fun r _ h => ⟨fun _ eq => (Phase.failed.inj eq) ▸ env r.channel, h.2⟩
@@ -172,7 +172,7 @@ theorem failure_history (events : Nat → Event) (i : Nat) :
   | zero => exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), fun _ _ h => nomatch h⟩
   | succ i ih =>
       have later {id ch c} (source : earlierFailure events i id ch c) :
-          earlierFailure events (i+1) id ch c := by
+          earlierFailure events (i + 1) id ch c := by
         obtain ⟨j, before, env⟩ := source
         exact ⟨j, Nat.lt_succ_of_lt before, env⟩
       refine failures_step _ (stateAt events i) (events i) ?_ (slot_targets events i) ?_

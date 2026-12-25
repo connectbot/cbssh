@@ -33,7 +33,7 @@ theorem only_phase (e : Env) (i : Nat) (q : Option Invocation)
   · simpa [phases, put, eq] using same_phase e id
 
 theorem decide_same_phase (old : Calls) (i : Nat) (out : Outcome) :
-    phases (put old i ((old i).map fun q => {q with decision := some out})) = phases old := by
+    phases (put old i ((old i).map fun q => { q with decision := some out })) = phases old := by
   funext j
   by_cases eq : j = i
   · subst j
@@ -113,7 +113,7 @@ theorem WireStep.after_selection {w : Abstract} {ev : Event} {v : Port}
 
 theorem cancelled_before_selection (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (i id : Nat) (cancel : events i = .cancel id)
     (waiting : phases (actual i).env.calls id = some .submitted) :
     ∀ j ch peer r, .writing (.request ch peer id r) ∉ seen j := by
@@ -125,7 +125,7 @@ theorem cancelled_before_selection (events : Nat → Event) (actual : Nat → Co
     exact step
   rw [(linked i).1] at waiting
   change phases (stateAt events i).env.calls id = _ at waiting
-  have done : (stateAt events (i+1)).env.results id ≠ none := by
+  have done : (stateAt events (i + 1)).env.results id ≠ none := by
     obtain ⟨q, called, _⟩ := Option.map_eq_some_iff.mp waiting
     cases last : (stateAt events i).env.results id <;>
       simp [stateAt, abstractStep, cancel, schedule, Env.finish, referenceRun, called, last, put]
@@ -134,11 +134,11 @@ theorem cancelled_before_selection (events : Nat → Event) (actual : Nat → Co
   obtain ⟨k, _, earlier⟩ := queued_before events seen trace _ j queued
   have selected := (trace k).after_selection ch peer id r (List.mem_filter.mpr ⟨earlier, rfl⟩)
   rcases Nat.lt_or_ge i k with before | after
-  · have still : phases (stateAt events (i+1)).env.calls id = some .submitted := by
+  · have still : phases (stateAt events (i + 1)).env.calls id = some .submitted := by
       rw [stateAt, cancel]
       simp only [abstractStep, schedule, referenceRun, Env.finish]
       split <;> exact waiting
-    rw [(stays_submitted events id (i+1) k before still done).1] at selected
+    rw [(stays_submitted events id (i + 1) k before still done).1] at selected
     contradiction
   · exact no_earlier_selection events id k i after (by simp [waiting]) selected
 

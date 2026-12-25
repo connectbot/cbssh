@@ -93,7 +93,7 @@ theorem no_repeated_grant (events : Nat → Event) (seen : Nat → List Observat
   have step := wire_boundary (stateAt events j) (events j)
   rw [outputs] at step
   have selected := step.after_selection d b id s (granted second)
-  have admitted : phases (stateAt events (i+1)).env.calls id = some .admitted := by
+  have admitted : phases (stateAt events (i + 1)).env.calls id = some .admitted := by
     have dispatch : events i = .dispatch id none :=
       (authorized_packet events seen outputs i _ first).1.1
     have packet := (List.mem_filter.mp (granted first)).1
@@ -102,7 +102,7 @@ theorem no_repeated_grant (events : Nat → Event) (seen : Nat → List Observat
     exact queued_admitted _ _ _ _ _ packet
   have still : phases (stateAt events j).env.calls id = some .admitted := by
     clear second step selected
-    change i+1 ≤ j at before
+    change i + 1 ≤ j at before
     induction before with
     | refl => exact admitted
     | @step k _ ih =>

@@ -20,7 +20,7 @@ theorem reachable_ownership (events : Nat → Event) (seen : Nat → List Observ
   | succ i ih =>
       have step := ledger_boundary (stateAt events i) (events i) live
       have before := ih step.1
-      have extended := before.later (Previously seen (i+1)) (by
+      have extended := before.later (Previously seen (i + 1)) (by
         rintro _ ⟨j, lt, found⟩
         exact ⟨j, Nat.lt_succ_of_lt lt, found⟩)
       apply extended.preserved _ _ step.2
@@ -35,7 +35,7 @@ theorem WireStep.fromQueue {w : Abstract} {ev : Event} {v : Port}
     previously sent on this generation, to its remote channel number. -/
 theorem reply_ownership (events : Nat → Event) (actual : Nat → Concrete)
     (seen : Nat → List Observation) (start : actual 0 = image initial)
-    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i+1), seen i))
+    (runs : ∀ i, concreteStep (actual i) (events i) = some (actual (i + 1), seen i))
     (id i : Nat) (ok : Bool) (reply : .settled id (.returned ok) ∈ seen i) :
     ∃ l r queued sent, events i = .reply l.localId ok ∧
       (stateAt events i).env.byLocal l.localId = some l ∧
