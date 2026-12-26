@@ -34,8 +34,10 @@ sudo apt-get install ocaml m4 patch
 cat sshlib/build/cryptoverif/coverage.md
 ```
 
-For an offline verifier build, set `CRYPTOVERIF_ARCHIVE` to the path of the
-original `cryptoverif2.13.tar.gz`. Both paths require the same SHA-512 digest.
+The verifier downloads the original release from opam’s archive cache using
+the pinned SHA-512 digest as the cache key. For an offline build, set
+`CRYPTOVERIF_ARCHIVE` to the path of `cryptoverif2.13.tar.gz`. Both paths
+verify the downloaded or local bytes against that digest before extraction.
 Gradle dependencies and the selected JDK must also be available locally.
 There is no preinstalled verifier fallback. Ordinary `build` and `test` do
 not fetch or run CryptoVerif.
