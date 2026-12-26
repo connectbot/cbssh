@@ -1,20 +1,50 @@
 # Changelog
 
-## [Unreleased][Unreleased]
+## [0.6.17][0.6.17]
+
+Changes for library users since `0.6.16`.
+
+### Added
+
+- Added support for OpenSSH ES384 security keys (`SkAlgorithm.ECDSA_P384`).
+
+### Fixed
+
+- Closed the connection when the SSH handshake times out and released
+  callers waiting for pending requests during shutdown.
+- Rejected overlapping authentication attempts and ignored duplicate or
+  cancelled keyboard-interactive responses.
+- Prevented delayed cleanup from closing a new channel that reused the
+  same channel ID.
+- Rejected SSH global and channel replies that arrive before the writer
+  selects the request, including during key exchange.
+- Preserved channel request replies across cancellation and shutdown so
+  callers still receive the result when a command exits immediately.
+- Rejected channel window adjustments and debits outside the available range.
+- Matched SFTP replies to the expected response type and request ID.
+  To prevent delayed replies from reaching a later caller, each session
+  uses each ID only once. After 2^32 requests, including ID zero, further
+  requests return `SftpResult.ProtocolError`. Open a new SFTP session to
+  continue.
+
+## [0.6.16][0.6.16]
 
 Changes for library users since `0.6.15`.
 
 ### Fixed
 
-- Reject SSH global and channel replies that arrive before the writer
-  selects the request. A rekey can no longer turn an early reply into a
-  successful or failed request.
-- Preserve channel request ownership and settled program-start results
-  across cancellation, channel closure and shutdown.
-- Reject channel window adjustments and debits outside the available range.
-- Prevent delayed SFTP responses from reaching a later caller. Each SFTP
-  session can issue 2^32 requests, including wire ID zero. Further requests
-  return `SftpResult.ProtocolError`. Open a new SFTP session to continue.
+- Restored password fallback when the server rejects keyboard-interactive
+  authentication before sending a challenge and still offers password
+  authentication (connectbot/connectbot#2793).
+- Preserved the server's list of available authentication methods after
+  a failed attempt and avoided duplicate prompts after a challenge.
+- Fixed SOCKS5 forwarding to report success only after the SSH server
+  opens the destination connection.
+- Limited how long incomplete tunnels can hold resources and released
+  forwarding channels and sockets on cancellation, disconnect or I/O
+  failure.
+- Closed sockets that connected after another address had already won
+  the connection race.
 
 ## [0.6.15][0.6.15]
 
@@ -439,7 +469,8 @@ Changes for library users since `0.2.1`.
 - Limited zlib decompression output per packet to reduce decompression-bomb
   denial-of-service risk.
 
-[Unreleased]: https://github.com/connectbot/cbssh/compare/v0.6.15...main
+[0.6.17]: https://github.com/connectbot/cbssh/compare/v0.6.16...v0.6.17
+[0.6.16]: https://github.com/connectbot/cbssh/compare/v0.6.15...v0.6.16
 [0.6.15]: https://github.com/connectbot/cbssh/compare/v0.6.14...v0.6.15
 [0.6.14]: https://github.com/connectbot/cbssh/compare/v0.6.13...v0.6.14
 [0.6.13]: https://github.com/connectbot/cbssh/compare/v0.6.12...v0.6.13
