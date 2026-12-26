@@ -17,6 +17,7 @@ See OpenSSH's `PROTOCOL.u2f` and `draft-miller-ssh-agent` for the on-wire format
 |---|---|
 | [ED25519](-e-d25519/index.md) | [jvm]<br>[ED25519](-e-d25519/index.md)<br>Ed25519 hardware-backed key (`sk-ssh-ed25519@openssh.com`). |
 | [ECDSA_P256](-e-c-d-s-a_-p256/index.md) | [jvm]<br>[ECDSA_P256](-e-c-d-s-a_-p256/index.md)<br>ECDSA P-256 hardware-backed key (`sk-ecdsa-sha2-nistp256@openssh.com`). |
+| [ECDSA_P384](-e-c-d-s-a_-p384/index.md) | [jvm]<br>[ECDSA_P384](-e-c-d-s-a_-p384/index.md)<br>ECDSA P-384 hardware-backed key. |
 
 ## Types
 

@@ -18,7 +18,7 @@ jvm
 | | |
 |---|---|
 | algorithm | SK algorithm. |
-| rawSignature | For [SkAlgorithm.ED25519](../-sk-algorithm/-e-d25519/index.md): the raw 64-byte Ed25519 signature from the authenticator. For [SkAlgorithm.ECDSA_P256](../-sk-algorithm/-e-c-d-s-a_-p256/index.md): the DER-encoded `SEQUENCE { INTEGER r, INTEGER s }` signature from CTAP2. |
+| rawSignature | For [SkAlgorithm.ED25519](../-sk-algorithm/-e-d25519/index.md): the raw 64-byte Ed25519 signature from the authenticator. For ECDSA: the DER-encoded `SEQUENCE { INTEGER r, INTEGER s }` signature from CTAP2. |
 | flags | Authenticator flags byte (see [FLAG_USER_PRESENCE](-f-l-a-g_-u-s-e-r_-p-r-e-s-e-n-c-e.md), [FLAG_USER_VERIFICATION](-f-l-a-g_-u-s-e-r_-v-e-r-i-f-i-c-a-t-i-o-n.md)). |
 | counter | Authenticator signature counter (big-endian uint32 on the wire). |
 

@@ -14,7 +14,7 @@ jvm
 | | |
 |---|---|
 | algorithm | SK algorithm. |
-| rawKey | For [SkAlgorithm.ED25519](../-sk-algorithm/-e-d25519/index.md) the 32-byte raw Ed25519 public key. For [SkAlgorithm.ECDSA_P256](../-sk-algorithm/-e-c-d-s-a_-p256/index.md) the 65-byte uncompressed SEC1 point (`0x04 || X(32) || Y(32)`). |
+| rawKey | For [SkAlgorithm.ED25519](../-sk-algorithm/-e-d25519/index.md) the 32-byte raw Ed25519 public key. For ECDSA the uncompressed SEC1 point (65 bytes for P-256 or 97 bytes for P-384). |
 | application | Relying-party identifier (e.g. `"ssh:"`). |
 
 #### Throws
