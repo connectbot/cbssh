@@ -3073,7 +3073,7 @@ class SshConnection(
                     SshEnums.MessageType.SSH_MSG_CHANNEL_REQUEST,
                     SshEnums.MessageType.SSH_MSG_CHANNEL_SUCCESS,
                     SshEnums.MessageType.SSH_MSG_CHANNEL_FAILURE,
-                    -> processChannelPacket(receivedPacket.traceId, checkNotNull(msgType), packet)
+                    -> processChannelPacket(receivedPacket.traceId, msgType, packet)
 
                     SshEnums.MessageType.SSH_MSG_USERAUTH_SUCCESS -> {
                         val ch = authResultChannel

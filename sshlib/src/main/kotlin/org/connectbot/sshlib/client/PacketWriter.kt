@@ -180,31 +180,32 @@ internal class PacketWriter(
     private suspend fun submitPacket(type: Int, payload: ByteArray, beforeWrite: () -> Unit, afterWrite: () -> Unit, discard: () -> Unit, copyPayload: Boolean): Deferred<Unit> {
         val batch = currentCoroutineContext()[DeferredIo]
         val permits = if (eligible(1, type)) controlSlots else slots
-        val receipt = if (batch != null) {
-            if (currentCoroutineContext()[ContinuationInterceptor] === dispatcher) {
-                // Owner effects already run on the queue's dispatcher. Admission and enqueue
-                // do not suspend, so cancellation cannot split them and no context is needed.
-                if (!permits.tryAcquire()) failAdmission(discard)
-                if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
-                enqueue(type, payload, beforeWrite, afterWrite, permits, discard, copyPayload)
-            } else {
-                withContext(dispatcher + NonCancellable) {
-                    if (!permits.tryAcquire()) failAdmission(discard)
-                    if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
-                    enqueue(type, payload, beforeWrite, afterWrite, permits, discard, copyPayload)
-                }
-            }
-        } else {
+        if (batch == null) {
             permits.acquire()
             if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
             // Acquiring the permit is admission. Cancellation after admission cannot retract
             // a packet whose peer may already have seen it.
-            withContext(dispatcher + NonCancellable) {
+            val receipt = withContext(dispatcher + NonCancellable) {
                 enqueue(type, payload, beforeWrite, afterWrite, permits, discard, copyPayload)
             }
+            receipt.await()
+            return receipt
         }
-        if (batch != null) batch.add(receipt) else receipt.await()
+
+        // The protocol owner must never wait for queue capacity or transport I/O.
+        val receipt = onWriterDispatcher {
+            if (!permits.tryAcquire()) failAdmission(discard)
+            if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
+            enqueue(type, payload, beforeWrite, afterWrite, permits, discard, copyPayload)
+        }
+        batch.add(receipt)
         return receipt
+    }
+
+    private suspend inline fun onWriterDispatcher(crossinline admit: suspend () -> Deferred<Unit>): Deferred<Unit> {
+        // On the writer dispatcher, successful admission and enqueue cannot be split by cancellation.
+        if (currentCoroutineContext()[ContinuationInterceptor] === dispatcher) return admit()
+        return withContext(dispatcher + NonCancellable) { admit() }
     }
 
     private suspend fun failAdmission(discard: () -> Unit): Nothing = withContext(NonCancellable) {
