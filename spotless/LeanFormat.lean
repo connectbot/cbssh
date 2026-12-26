@@ -10,7 +10,7 @@ import Lean
 
 open Lean
 
--- Lean 4.22 sometimes joins "let(" or "]do" and separates string interpolation.
+-- Lean sometimes joins "let(" or "]do" and separates string interpolation.
 private def spacing (left right : String) (separated : Bool) : String :=
   if left.isEmpty || left == "(" || left == "s!" || (left == "{" && right == "}") ||
       (right.startsWith "}" && right != "}") then ""
@@ -27,7 +27,7 @@ private def formatFile (env : Environment) (name source : String) : IO String :=
   let (layout, _) ← printModule.toIO ctx { env }
   let mut printed := layout.pretty.toSubstring
   let mut output := ""
-  let mut pos : String.Pos := 0
+  let mut pos : String.Pos.Raw := 0
   let mut previous := ""
   for token in tree.raw.topDown (firstChoiceOnly := true) do
     unless token.isAtom || token.isIdent do continue
@@ -37,7 +37,7 @@ private def formatFile (env : Environment) (name source : String) : IO String :=
     let next := printed.trimLeft
     let some rest := next.dropPrefix? part
       | throw (IO.userError s!"{name}: pretty-printer disagrees at {word}")
-    let gap := source.extract pos part.startPos
+    let gap := String.Pos.Raw.extract source pos part.startPos
     -- Leave the indentation after the last newline in a whitespace gap.
     let separator :=
       if gap.all (· == ' ') then spacing previous word (next.startPos != printed.startPos)
@@ -49,7 +49,7 @@ private def formatFile (env : Environment) (name source : String) : IO String :=
     printed := rest
   unless printed.trim.isEmpty do
     throw (IO.userError s!"{name}: unexpected tokens from pretty-printer")
-  let result := (output ++ source.extract pos source.endPos).trimRight ++ "\n"
+  let result := (output ++ String.Pos.Raw.extract source pos source.rawEndPos).trimRight ++ "\n"
   if result != source then
     unless tree == (← Parser.testParseModule env name result) do
       throw (IO.userError s!"{name}: formatting changed the syntax tree")

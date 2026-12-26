@@ -11,6 +11,11 @@ import Composition
 
 namespace SSH
 
+-- Prove reflexivity directly from equality. Going through the ordering
+-- instances for channel numbers introduces classical choice in Lean 4.26.
+scoped instance : ReflBEq Nat := LawfulBEq.toReflBEq
+scoped instance : ReflBEq Int := LawfulBEq.toReflBEq
+
 structure World (α : Type) where
   bank : Bank α
   env : Env
