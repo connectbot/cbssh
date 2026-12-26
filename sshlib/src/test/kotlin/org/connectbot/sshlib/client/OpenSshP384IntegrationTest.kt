@@ -32,6 +32,7 @@ import org.connectbot.sshlib.SshClientConfig
 import org.connectbot.sshlib.SshKeys
 import org.connectbot.sshlib.SshSigning
 import org.connectbot.sshlib.crypto.MldsaAlgorithm
+import org.connectbot.sshlib.crypto.P384_POINT_SIZE
 import org.connectbot.sshlib.crypto.SignatureVerifier
 import org.connectbot.sshlib.crypto.withMldsaTestProvider
 import org.connectbot.sshlib.sk.SkAlgorithm
@@ -115,7 +116,7 @@ internal class OpenSshP384IntegrationTest {
     @Test
     fun `OpenSSH accepts an ES384 security key assertion`() = withMldsaTestProvider {
         val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
-        val point = pair.public.encoded.takeLast(97).toByteArray()
+        val point = pair.public.encoded.takeLast(P384_POINT_SIZE).toByteArray()
         val algorithm = SkAlgorithm.ECDSA_P384
         val identity = SkAuthHelpers.buildAuthPublicKey(algorithm, point, "ssh:test")
         assertEquals(algorithm, SkPublicKeyDecoder.decode(identity.publicKeyBlob).algorithm)

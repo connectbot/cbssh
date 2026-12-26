@@ -19,6 +19,8 @@ package org.connectbot.sshlib.sk
 
 import io.kaitai.struct.ByteBufferKaitaiStream
 import org.connectbot.sshlib.SshException
+import org.connectbot.sshlib.crypto.P256_POINT_SIZE
+import org.connectbot.sshlib.crypto.P384_POINT_SIZE
 import org.connectbot.sshlib.protocol.SkEcdsaP256PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEcdsaP384PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEd25519PublicKeyBlob
@@ -74,9 +76,9 @@ public object SkPublicKeyDecoder {
                 SkPublicKey(SkAlgorithm.ED25519, rawKey, application)
             }
 
-            is SkEcdsaP256PublicKeyBlob -> decodeEc(algorithm, keyBlob.publicKey().data(), keyBlob.application().data(), 65)
+            is SkEcdsaP256PublicKeyBlob -> decodeEc(algorithm, keyBlob.publicKey().data(), keyBlob.application().data(), P256_POINT_SIZE)
 
-            is SkEcdsaP384PublicKeyBlob -> decodeEc(algorithm, keyBlob.publicKey().data(), keyBlob.application().data(), 97)
+            is SkEcdsaP384PublicKeyBlob -> decodeEc(algorithm, keyBlob.publicKey().data(), keyBlob.application().data(), P384_POINT_SIZE)
 
             else -> throw SshException("Unexpected key blob type for $algoName")
         }

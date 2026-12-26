@@ -19,6 +19,9 @@ package org.connectbot.sshlib
 
 import io.kaitai.struct.ByteBufferKaitaiStream
 import org.connectbot.sshlib.crypto.Base64Compat
+import org.connectbot.sshlib.crypto.P256_POINT_SIZE
+import org.connectbot.sshlib.crypto.P384_POINT_SIZE
+import org.connectbot.sshlib.crypto.P521_POINT_SIZE
 import org.connectbot.sshlib.crypto.certificateKeyTypes
 import org.connectbot.sshlib.crypto.encodeSshString
 import org.connectbot.sshlib.protocol.AsciiString
@@ -136,17 +139,17 @@ class SshCertificate private constructor(
                 is EcdsaPublicKeyBlob -> {
                     val curve = type.removePrefix("ecdsa-sha2-")
                     val size = when (curve) {
-                        "nistp256" -> 65
-                        "nistp384" -> 97
-                        "nistp521" -> 133
+                        "nistp256" -> P256_POINT_SIZE
+                        "nistp384" -> P384_POINT_SIZE
+                        "nistp521" -> P521_POINT_SIZE
                         else -> 0
                     }
                     blob.curveIdentifier().value() == curve && blob.q().data().size == size && blob.q().data().firstOrNull() == 4.toByte()
                 }
 
-                is SkEcdsaP256PublicKeyBlob -> blob.curveName().contentEquals("nistp256".toByteArray(Charsets.US_ASCII)) && blob.publicKey().data().size == 65 && blob.publicKey().data().firstOrNull() == 4.toByte()
+                is SkEcdsaP256PublicKeyBlob -> blob.curveName().contentEquals("nistp256".toByteArray(Charsets.US_ASCII)) && blob.publicKey().data().size == P256_POINT_SIZE && blob.publicKey().data().firstOrNull() == 4.toByte()
 
-                is SkEcdsaP384PublicKeyBlob -> blob.curveName().contentEquals("nistp384".toByteArray(Charsets.US_ASCII)) && blob.publicKey().data().size == 97 && blob.publicKey().data().firstOrNull() == 4.toByte()
+                is SkEcdsaP384PublicKeyBlob -> blob.curveName().contentEquals("nistp384".toByteArray(Charsets.US_ASCII)) && blob.publicKey().data().size == P384_POINT_SIZE && blob.publicKey().data().firstOrNull() == 4.toByte()
 
                 is SshRsaPublicKeyBlob -> listOf(blob.e().body(), blob.n().body()).all {
                     it.isNotEmpty() && it[0] >= 0 && it.any { b -> b != 0.toByte() } &&

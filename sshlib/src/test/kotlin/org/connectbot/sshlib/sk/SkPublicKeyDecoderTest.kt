@@ -18,6 +18,8 @@
 package org.connectbot.sshlib.sk
 
 import org.connectbot.sshlib.SshException
+import org.connectbot.sshlib.crypto.P256_POINT_SIZE
+import org.connectbot.sshlib.crypto.P384_POINT_SIZE
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -28,13 +30,13 @@ class SkPublicKeyDecoderTest {
     @Test
     fun `P384 requires its own curve name and point width`() {
         val algorithm = SkAlgorithm.ECDSA_P384
-        val point = ByteArray(97).also { it[0] = 4 }
+        val point = ByteArray(P384_POINT_SIZE).also { it[0] = 4 }
         val blob = SkPublicKeyEncoder.encode(algorithm, point, "ssh:")
         assertEquals(SkPublicKey(algorithm, point, "ssh:"), SkPublicKeyDecoder.decode(blob))
         val wrongCurve = sshString(algorithm.sshName.toByteArray()) + sshString("nistp256".toByteArray()) +
             sshString(point) + sshString("ssh:".toByteArray())
         assertFailsWith<SshException> { SkPublicKeyDecoder.decode(wrongCurve) }
-        assertFailsWith<SshException> { SkPublicKeyEncoder.encode(algorithm, point.copyOf(65), "ssh:") }
+        assertFailsWith<SshException> { SkPublicKeyEncoder.encode(algorithm, point.copyOf(P256_POINT_SIZE), "ssh:") }
         assertFailsWith<SshException> { SkPublicKeyEncoder.encode(SkAlgorithm.ECDSA_P256, point, "ssh:") }
     }
 
@@ -52,9 +54,9 @@ class SkPublicKeyDecoderTest {
 
     @Test
     fun `round-trips ECDSA-P256 SK public key`() {
-        val ecPoint = ByteArray(65).also {
+        val ecPoint = ByteArray(P256_POINT_SIZE).also {
             it[0] = 0x04
-            for (i in 1..64) it[i] = i.toByte()
+            for (i in 1 until it.size) it[i] = i.toByte()
         }
         val original = SkPublicKey(
             algorithm = SkAlgorithm.ECDSA_P256,
@@ -90,7 +92,7 @@ class SkPublicKeyDecoderTest {
 
     @Test
     fun `rejects ECDSA blob with wrong curve identifier`() {
-        val ecPoint = ByteArray(65).also { it[0] = 0x04 }
+        val ecPoint = ByteArray(P256_POINT_SIZE).also { it[0] = 0x04 }
         val blob = sshString("sk-ecdsa-sha2-nistp256@openssh.com".toByteArray()) +
             sshString("nistp384".toByteArray()) +
             sshString(ecPoint) +
@@ -114,14 +116,14 @@ class SkPublicKeyDecoderTest {
     fun `rejects ECDSA blob with wrong point size`() {
         val blob = sshString("sk-ecdsa-sha2-nistp256@openssh.com".toByteArray()) +
             sshString("nistp256".toByteArray()) +
-            sshString(ByteArray(64)) + // should be 65
+            sshString(ByteArray(P256_POINT_SIZE - 1)) +
             sshString("ssh:".toByteArray())
         assertFailsWith<SshException> { SkPublicKeyDecoder.decode(blob) }
     }
 
     @Test
     fun `rejects ECDSA blob with wrong point prefix`() {
-        val ecPoint = ByteArray(65).also { it[0] = 0x03 } // should be 0x04
+        val ecPoint = ByteArray(P256_POINT_SIZE).also { it[0] = 0x03 } // should be 0x04
         val blob = sshString("sk-ecdsa-sha2-nistp256@openssh.com".toByteArray()) +
             sshString("nistp256".toByteArray()) +
             sshString(ecPoint) +
@@ -134,7 +136,7 @@ class SkPublicKeyDecoderTest {
         val key = SkPublicKey(SkAlgorithm.ED25519, ByteArray(32), "ssh:")
         assert(key.toString().contains("ED25519"))
         assertEquals(key.hashCode(), SkPublicKey(SkAlgorithm.ED25519, ByteArray(32), "ssh:").hashCode())
-        assert(key != SkPublicKey(SkAlgorithm.ECDSA_P256, ByteArray(65), "ssh:"))
+        assert(key != SkPublicKey(SkAlgorithm.ECDSA_P256, ByteArray(P256_POINT_SIZE), "ssh:"))
     }
 
     private fun sshString(bytes: ByteArray): ByteArray {

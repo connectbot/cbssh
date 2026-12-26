@@ -18,6 +18,8 @@
 package org.connectbot.sshlib.sk
 
 import org.connectbot.sshlib.SshException
+import org.connectbot.sshlib.crypto.P256_POINT_SIZE
+import org.connectbot.sshlib.crypto.P384_POINT_SIZE
 import org.connectbot.sshlib.crypto.encodeSshString
 
 /**
@@ -59,8 +61,8 @@ public object SkPublicKeyEncoder {
      */
     public fun encode(algorithm: SkAlgorithm, rawKey: ByteArray, application: String): ByteArray = when (algorithm) {
         SkAlgorithm.ED25519 -> encodeEd25519(rawKey, application)
-        SkAlgorithm.ECDSA_P256 -> encodeEc(algorithm, rawKey, application, "nistp256", 65)
-        SkAlgorithm.ECDSA_P384 -> encodeEc(algorithm, rawKey, application, "nistp384", 97)
+        SkAlgorithm.ECDSA_P256 -> encodeEc(algorithm, rawKey, application, "nistp256", P256_POINT_SIZE)
+        SkAlgorithm.ECDSA_P384 -> encodeEc(algorithm, rawKey, application, "nistp384", P384_POINT_SIZE)
     }
 
     private fun encodeEd25519(rawKey: ByteArray, application: String): ByteArray {
