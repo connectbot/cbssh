@@ -697,6 +697,8 @@ tasks.register("checkBytecodeRefinement") {
 // local aggregate use the exact same archive, source and report checks as CI.
 val evidenceScript = "src/test/python/formal_evidence.py"
 val prepareFormalInputs = tasks.register<Exec>("prepareFormalInputs") {
+    group = "verification"
+    description = "Record the source revision and packaged JAR digests for formal verification"
     dependsOn(verifiedArchives)
     doFirst {
         commandLine("python3", "-B", evidenceScript, "prepare", verifiedArchives.asPath)
@@ -706,6 +708,8 @@ val prepareFormalInputs = tasks.register<Exec>("prepareFormalInputs") {
 // Only groups that execute Kotlin need the test compiler and replay dependencies.
 // Check for shadowing both before and after the JVM processes run.
 val prepareFormalReplay = tasks.register<Exec>("prepareFormalReplay") {
+    group = "verification"
+    description = "Check that the replay classpath uses the verified JARs without shadowing their classes"
     dependsOn(prepareFormalInputs, replayClasspath)
     doFirst {
         commandLine("python3", "-B", evidenceScript, "classpath", replayClasspath.asPath)
