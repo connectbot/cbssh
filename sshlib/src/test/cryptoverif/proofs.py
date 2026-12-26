@@ -20,9 +20,9 @@ SOURCE = Path(__file__).resolve().parent
 BUILD = SOURCE.parents[2] / "build" / "cryptoverif"
 VERSION = "2.13"
 # https://opam.ocaml.org/packages/cryptoverif/cryptoverif.2.13/
-URL = f"https://cryptoverif.inria.fr/cryptoverif{VERSION}.tar.gz"
 SHA512 = ("f05b70ff9ab72daf6d58fd598b89fcbf8415cf1adfd0c93be8f98c18364d7da1"
           "c968be0a42cba7e0b17081f0bf73dd0b1c291ebc6df4306e93008a4a57e5ac61")
+URL = f"https://opam.ocaml.org/cache/sha512/{SHA512[:2]}/{SHA512}"
 
 
 def archive():

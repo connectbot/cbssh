@@ -2,6 +2,7 @@
 from collections import Counter
 from itertools import product
 import hashlib
+from io import BytesIO
 from pathlib import Path
 import re
 import tempfile
@@ -120,6 +121,15 @@ class VerdictTest(unittest.TestCase):
             file.write_bytes(b"different version")
             with patch.dict("os.environ", CRYPTOVERIF_ARCHIVE=str(file)), self.assertRaises(ValueError):
                 archive()
+
+    def test_download_checks_bytes_even_when_the_cache_key_is_the_digest(self):
+        from proofs import SHA512
+
+        with (patch.dict("os.environ", CRYPTOVERIF_ARCHIVE=""),
+              patch("urllib.request.urlopen", return_value=BytesIO(b"different version")) as fetch):
+            with self.assertRaisesRegex(ValueError, "reviewed opam digest"):
+                archive()
+        fetch.assert_called_once_with(f"https://opam.ocaml.org/cache/sha512/{SHA512[:2]}/{SHA512}", timeout=60)
 
     def test_match_whole_conclusion_independently_of_bound(self):
         output = "Proof of secrecy failed:\n" + self.proved + "RESULT time_1 = t\n" + self.done
