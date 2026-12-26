@@ -27,6 +27,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.connectbot.sshlib.SftpResult
 import org.connectbot.sshlib.SshSession
+import org.connectbot.sshlib.client.ChunkedByteReader
 import org.connectbot.sshlib.client.SessionChannel
 import org.connectbot.sshlib.client.toByteArray
 import org.connectbot.sshlib.protocol.SftpFrameHeader
@@ -168,7 +169,9 @@ internal class SftpPacketIO(private val session: SshSession) : SftpPacketTranspo
         return write.receipt
     }
 
-    private var buffered = ByteBuffer.allocate(0).asReadOnlyBuffer()
+    private val reader = ChunkedByteReader {
+        if (session is SessionChannel) session.readBuffer() else session.read()?.let { ByteBuffer.wrap(it) }
+    }
 
     /**
      * Read a complete SFTP packet. Blocks (suspends) until enough data arrives.
@@ -226,34 +229,7 @@ internal class SftpPacketIO(private val session: SshSession) : SftpPacketTranspo
      * and translate to [SftpResult.IoError]. Kept private so the throw
      * doesn't leak past the API surface.
      */
-    private suspend fun nextChunk(): ByteBuffer {
-        while (!buffered.hasRemaining()) {
-            buffered = (if (session is SessionChannel) session.readBuffer() else session.read()?.let { ByteBuffer.wrap(it) })
-                ?: throw ChannelClosedException("SSH channel closed before complete SFTP packet")
-        }
-        return buffered
-    }
-
-    private suspend fun readExact(count: Int): ByteBuffer {
-        val chunk = nextChunk()
-        if (chunk.remaining() >= count) {
-            val view = chunk.slice().asReadOnlyBuffer()
-            view.limit(count)
-            chunk.position(chunk.position() + count)
-            return view.slice()
-        }
-        val result = ByteBuffer.allocate(count)
-        while (result.hasRemaining()) {
-            val input = nextChunk()
-            val part = input.duplicate()
-            val size = minOf(input.remaining(), result.remaining())
-            part.limit(part.position() + size)
-            result.put(part)
-            input.position(input.position() + size)
-        }
-        result.flip()
-        return result.asReadOnlyBuffer()
-    }
+    private suspend fun readExact(count: Int): ByteBuffer = reader.readExact(count) ?: throw ChannelClosedException("SSH channel closed before complete SFTP packet")
 }
 
 /**
