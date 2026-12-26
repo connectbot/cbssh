@@ -27,7 +27,7 @@ consumeRemote	direct	client/ForwardingChannel$sendData$2$1.invokeSuspend(Ljava/l
 consumeRemote	direct	client/SessionChannel$writeDirect$2$1.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 detachLocked	direct	client/SshChannelRegistry.disconnectAll(Ljava/lang/Throwable;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 eligible	bridge	client/PacketWriter$worker$1.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
-eligible	bridge	client/PacketWriter.submitPacket(I[BLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+eligible	bridge	client/PacketWriter.submitPacket(I[BLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ZLkotlinx/coroutines/CompletableDeferred;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 eligible	direct	client/PacketWriterKt.access$eligible(II)Z
 enableReceiveAead	direct	client/PendingAeadProtection.installInbound(Lorg/connectbot/sshlib/transport/PacketIO;)V
 enableReceiveAead	direct	transport/PacketIO.enableAead(Lorg/connectbot/sshlib/crypto/PacketAead;Lorg/connectbot/sshlib/crypto/PacketAead;)V

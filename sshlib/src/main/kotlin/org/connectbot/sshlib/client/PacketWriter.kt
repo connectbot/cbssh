@@ -172,34 +172,66 @@ internal class PacketWriter(
         wake.trySend(Unit)
     }
 
-    suspend fun writePacket(type: Int, payload: ByteArray = byteArrayOf(), beforeWrite: () -> Unit = {}, afterWrite: () -> Unit = {}, discard: () -> Unit = {}): Deferred<Unit> = submitPacket(type, payload, beforeWrite, afterWrite, discard, copyPayload = true)
+    suspend fun writePacket(type: Int, payload: ByteArray = byteArrayOf(), beforeWrite: () -> Unit = {}, afterWrite: () -> Unit = {}, discard: () -> Unit = {}) {
+        submitPacket(type, payload, beforeWrite, afterWrite, discard, copyPayload = true)
+    }
+
+    /** Disconnect also needs the receipt to finish the write before closing the transport. */
+    suspend fun writePacketWithReceipt(type: Int, payload: ByteArray): Deferred<Unit> {
+        val receipt = CompletableDeferred<Unit>()
+        submitPacket(type, payload, {}, {}, {}, copyPayload = true, requestedReceipt = receipt)
+        return receipt
+    }
 
     /** Transfer an exclusively owned serialized buffer. The caller must never access it again. */
-    suspend fun writeOwnedPacket(type: Int, payload: ByteArray): Deferred<Unit> = submitPacket(type, payload, {}, {}, {}, copyPayload = false)
+    suspend fun writeOwnedPacket(type: Int, payload: ByteArray) {
+        submitPacket(type, payload, {}, {}, {}, copyPayload = false)
+    }
 
-    private suspend fun submitPacket(type: Int, payload: ByteArray, beforeWrite: () -> Unit, afterWrite: () -> Unit, discard: () -> Unit, copyPayload: Boolean): Deferred<Unit> {
+    private suspend fun submitPacket(
+        type: Int,
+        payload: ByteArray,
+        beforeWrite: () -> Unit,
+        afterWrite: () -> Unit,
+        discard: () -> Unit,
+        copyPayload: Boolean,
+        requestedReceipt: CompletableDeferred<Unit>? = null,
+    ) {
         val batch = currentCoroutineContext()[DeferredIo]
         val permits = if (eligible(1, type)) controlSlots else slots
+
+        fun enqueueAdmitted(): Deferred<Unit> {
+            val receipt = requestedReceipt ?: CompletableDeferred<Unit>()
+            val failure = closed
+            if (failure != null) {
+                receipt.completeExceptionally(failure)
+                discard()
+                permits.release()
+                return receipt
+            }
+            val id = trace?.nextId() ?: 0
+            val bytes = if (copyPayload) payload.copyOf() else payload
+            enqueue(Write(type, bytes, beforeWrite, afterWrite, receipt, permits, discard, id), payload)
+            return receipt
+        }
+
         if (batch == null) {
             permits.acquire()
             if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
             // Acquiring the permit is admission. Cancellation after admission cannot retract
             // a packet whose peer may already have seen it.
-            val receipt = withContext(dispatcher + NonCancellable) {
-                enqueue(type, payload, beforeWrite, afterWrite, permits, discard, copyPayload)
-            }
+            val receipt = withContext(dispatcher + NonCancellable) { enqueueAdmitted() }
             receipt.await()
-            return receipt
+            return
         }
 
         // The protocol owner must never wait for queue capacity or transport I/O.
         val receipt = onWriterDispatcher {
             if (!permits.tryAcquire()) failAdmission(discard)
             if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.admitted(payload)
-            enqueue(type, payload, beforeWrite, afterWrite, permits, discard, copyPayload)
+            enqueueAdmitted()
         }
         batch.add(receipt)
-        return receipt
     }
 
     private suspend inline fun onWriterDispatcher(crossinline admit: suspend () -> Deferred<Unit>): Deferred<Unit> {
@@ -216,22 +248,12 @@ internal class PacketWriter(
         throw failure
     }
 
-    private fun enqueue(type: Int, payload: ByteArray, before: () -> Unit, after: () -> Unit, permits: Semaphore, discard: () -> Unit, copyPayload: Boolean): Deferred<Unit> {
-        val receipt = CompletableDeferred<Unit>()
-        val failure = closed
-        if (failure != null) {
-            receipt.completeExceptionally(failure)
-            discard()
-            permits.release()
-        } else {
-            val id = trace?.nextId() ?: 0
-            pending.addLast(Write(type, if (copyPayload) payload.copyOf() else payload, before, after, receipt, permits, discard, id))
-            if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.enqueued(payload, id, receipt)
-            if (VERIFY_TRANSITIONS) (trace as? GlobalObserver)?.bind(payload, id)
-            trace?.record("Enqueued", id, type)
-            wake.trySend(Unit)
-        }
-        return receipt
+    private fun enqueue(write: Write, payload: ByteArray) {
+        pending.addLast(write)
+        if (VERIFY_TRANSITIONS) (trace as? WriterObserver)?.enqueued(payload, write.id, write.completion)
+        if (VERIFY_TRANSITIONS) (trace as? GlobalObserver)?.bind(payload, write.id)
+        trace?.record("Enqueued", write.id, write.type)
+        wake.trySend(Unit)
     }
 
     /** Closing is independent of a blocked transport write. */

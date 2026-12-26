@@ -26,6 +26,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.connectbot.sshlib.crypto.AesGcmCipher
 import org.connectbot.sshlib.protocol.DeferredIo
@@ -97,16 +98,19 @@ class PacketWriterTest {
             writer.beginKex()
             val effects = DeferredIo()
             val admission = backgroundScope.async(callerDispatcher + effects) {
-                listOf(writer.writeOwnedPacket(94, byteArrayOf(1)), writer.writeOwnedPacket(94, byteArrayOf(2)))
+                writer.writeOwnedPacket(94, byteArrayOf(1))
+                writer.writePacketWithReceipt(94, byteArrayOf(2))
             }
             runCurrent()
-            val receipts = admission.await()
-            assertTrue(receipts.none { it.isCompleted })
+            val receipt = admission.await()
+            assertFalse(receipt.isCompleted)
             val completion = backgroundScope.async { effects.await() }
             runCurrent()
             assertFalse(completion.isCompleted)
             writer.completeKex()
             completion.await()
+            assertTrue(receipt.isCompleted)
+            receipt.await()
             val reader = PacketIO(ByteArrayTransport(bytes.getWrittenData()))
             assertContentEquals(byteArrayOf(1), reader.readPacket()._raw_body())
             assertContentEquals(byteArrayOf(2), reader.readPacket()._raw_body())
@@ -293,8 +297,13 @@ class PacketWriterTest {
         runCurrent()
         writer.completeKex()
         entered.await()
+        val effects = DeferredIo()
+        val disconnect = withContext(effects) { writer.writePacketWithReceipt(1, byteArrayOf()) }
+        assertFalse(disconnect.isCompleted)
         writer.close()
         writes.forEach { assertIs<TransportException>(it.await().exceptionOrNull()) }
+        assertFailsWith<TransportException> { disconnect.await() }
+        assertFailsWith<TransportException> { effects.await() }
         assertFalse(release.isCompleted)
     }
 

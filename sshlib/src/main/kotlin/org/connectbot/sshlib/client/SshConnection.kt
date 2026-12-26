@@ -3352,7 +3352,7 @@ class SshConnection(
                 setLanguage(createAsciiString(""))
                 _check()
             }
-            outboundPacketController.writePacket(
+            outboundPacketController.writePacketWithReceipt(
                 SshEnums.MessageType.SSH_MSG_DISCONNECT.id().toInt(),
                 msg.toByteArray(),
             )
@@ -3385,7 +3385,7 @@ class SshConnection(
             setLanguage(createAsciiString(""))
             _check()
         }
-        return outboundPacketController.writePacket(
+        return outboundPacketController.writePacketWithReceipt(
             SshEnums.MessageType.SSH_MSG_DISCONNECT.id().toInt(),
             msg.toByteArray(),
         )
