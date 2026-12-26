@@ -101,11 +101,13 @@ listOf(
     }
 }
 
-// TLC 1.8 writes trace exploration modules beside the checked specification.
 val clearFormalEvidence = tasks.register<Delete>("clearFormalEvidence") {
+    group = "verification"
+    description = "Clear previous TLA+ evidence and coverage reports"
     delete(layout.buildDirectory.dir("tla/evidence"), layout.buildDirectory.dir("tla/coverage"))
 }
 
+// TLC 1.8 writes trace exploration modules beside the checked specification.
 val prepareTlaModels = tasks.register<Sync>("prepareTlaModels") {
     from(tlaModelDirectory)
     into(layout.buildDirectory.dir("tla/models"))
@@ -594,6 +596,7 @@ tasks.register<Exec>("checkCryptoVerif") {
 
 val testFormalCoverage = tasks.register<Exec>("testFormalCoverage") {
     group = "verification"
+    description = "Run unit tests for the formal coverage and evidence checks"
     commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_*.py")
 }
 
