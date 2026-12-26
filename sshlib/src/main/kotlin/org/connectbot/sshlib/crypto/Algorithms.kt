@@ -355,6 +355,7 @@ internal enum class SignatureEntry(
     SSH_RSA(KEY_TYPE_SSH_RSA, RsaSignatureAlgorithm),
     SK_ED25519("sk-ssh-ed25519@openssh.com", SkSignatureAlgorithm),
     SK_ECDSA_P256("sk-ecdsa-sha2-nistp256@openssh.com", SkSignatureAlgorithm),
+    SK_ECDSA_P384("sk-ecdsa-sha2-nistp384@openssh.com", SkSignatureAlgorithm),
     ;
 
     companion object {

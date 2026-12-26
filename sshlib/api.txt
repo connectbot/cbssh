@@ -1072,6 +1072,7 @@ package org.connectbot.sshlib.sk {
     method @InaccessibleFromKotlin public java.lang.String getSshName();
     property public String sshName;
     enum_constant public static final org.connectbot.sshlib.sk.SkAlgorithm ECDSA_P256;
+    enum_constant public static final org.connectbot.sshlib.sk.SkAlgorithm ECDSA_P384;
     enum_constant public static final org.connectbot.sshlib.sk.SkAlgorithm ED25519;
     field public static final org.connectbot.sshlib.sk.SkAlgorithm.Companion Companion;
   }

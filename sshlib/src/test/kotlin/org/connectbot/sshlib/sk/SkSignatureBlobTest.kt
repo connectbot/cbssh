@@ -147,6 +147,9 @@ class SkSignatureBlobTest {
 
     @Test
     fun `rejects malformed DER for ECDSA`() {
+        assertFailsWith<SshException> {
+            SkSignatureBlob.pack(SkAlgorithm.ECDSA_P384, byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x12), 0x01, 1u)
+        }
         // Empty bytes
         assertFailsWith<SshException> {
             SkSignatureBlob.pack(SkAlgorithm.ECDSA_P256, ByteArray(0), 0x01, 1u)

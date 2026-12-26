@@ -24,6 +24,7 @@ import org.connectbot.sshlib.crypto.encodeSshString
 import org.connectbot.sshlib.protocol.AsciiString
 import org.connectbot.sshlib.protocol.EcdsaPublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEcdsaP256PublicKeyBlob
+import org.connectbot.sshlib.protocol.SkEcdsaP384PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEd25519PublicKeyBlob
 import org.connectbot.sshlib.protocol.SshEd25519PublicKeyBlob
 import org.connectbot.sshlib.protocol.SshPublicKey
@@ -144,6 +145,8 @@ class SshCertificate private constructor(
                 }
 
                 is SkEcdsaP256PublicKeyBlob -> blob.curveName().contentEquals("nistp256".toByteArray(Charsets.US_ASCII)) && blob.publicKey().data().size == 65 && blob.publicKey().data().firstOrNull() == 4.toByte()
+
+                is SkEcdsaP384PublicKeyBlob -> blob.curveName().contentEquals("nistp384".toByteArray(Charsets.US_ASCII)) && blob.publicKey().data().size == 97 && blob.publicKey().data().firstOrNull() == 4.toByte()
 
                 is SshRsaPublicKeyBlob -> listOf(blob.e().body(), blob.n().body()).all {
                     it.isNotEmpty() && it[0] >= 0 && it.any { b -> b != 0.toByte() } &&

@@ -26,6 +26,19 @@ import kotlin.test.assertFailsWith
 class SkPublicKeyDecoderTest {
 
     @Test
+    fun `P384 requires its own curve name and point width`() {
+        val algorithm = SkAlgorithm.ECDSA_P384
+        val point = ByteArray(97).also { it[0] = 4 }
+        val blob = SkPublicKeyEncoder.encode(algorithm, point, "ssh:")
+        assertEquals(SkPublicKey(algorithm, point, "ssh:"), SkPublicKeyDecoder.decode(blob))
+        val wrongCurve = sshString(algorithm.sshName.toByteArray()) + sshString("nistp256".toByteArray()) +
+            sshString(point) + sshString("ssh:".toByteArray())
+        assertFailsWith<SshException> { SkPublicKeyDecoder.decode(wrongCurve) }
+        assertFailsWith<SshException> { SkPublicKeyEncoder.encode(algorithm, point.copyOf(65), "ssh:") }
+        assertFailsWith<SshException> { SkPublicKeyEncoder.encode(SkAlgorithm.ECDSA_P256, point, "ssh:") }
+    }
+
+    @Test
     fun `round-trips Ed25519 SK public key`() {
         val original = SkPublicKey(
             algorithm = SkAlgorithm.ED25519,

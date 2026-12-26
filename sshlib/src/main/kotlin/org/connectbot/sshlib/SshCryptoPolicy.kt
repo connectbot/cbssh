@@ -133,7 +133,7 @@ class SshCryptoPolicy private constructor(
                 val (signature, keyFactory) = when {
                     entry.sshName == "ssh-ed448" -> "Ed448" to "Ed448"
                     (entry.sshName.endsWith("nistp256") || entry.sshName == "sk-ecdsa-sha2-nistp256@openssh.com") -> "SHA256withECDSA" to "EC"
-                    entry.sshName.endsWith("nistp384") -> "SHA384withECDSA" to "EC"
+                    entry.sshName.endsWith("nistp384") || entry == SignatureEntry.SK_ECDSA_P384 -> "SHA384withECDSA" to "EC"
                     entry.sshName.endsWith("nistp521") -> "SHA512withECDSA" to "EC"
                     entry.sshName == "rsa-sha2-512" -> "SHA512withRSA" to "RSA"
                     entry.sshName == "rsa-sha2-256" -> "SHA256withRSA" to "RSA"

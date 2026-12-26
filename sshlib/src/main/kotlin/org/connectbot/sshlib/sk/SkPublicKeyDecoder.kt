@@ -20,6 +20,7 @@ package org.connectbot.sshlib.sk
 import io.kaitai.struct.ByteBufferKaitaiStream
 import org.connectbot.sshlib.SshException
 import org.connectbot.sshlib.protocol.SkEcdsaP256PublicKeyBlob
+import org.connectbot.sshlib.protocol.SkEcdsaP384PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEd25519PublicKeyBlob
 import org.connectbot.sshlib.protocol.SshPublicKey
 
@@ -37,9 +38,6 @@ import org.connectbot.sshlib.protocol.SshPublicKey
 public object SkPublicKeyDecoder {
 
     private const val ED25519_RAW_KEY_SIZE: Int = 32
-    private const val P256_FIELD_SIZE: Int = 32
-    private const val P256_POINT_SIZE: Int = 1 + 2 * P256_FIELD_SIZE
-    private const val P256_CURVE_IDENTIFIER: String = "nistp256"
 
     /**
      * Decode an SK public-key wire blob.
@@ -76,19 +74,18 @@ public object SkPublicKeyDecoder {
                 SkPublicKey(SkAlgorithm.ED25519, rawKey, application)
             }
 
-            is SkEcdsaP256PublicKeyBlob -> {
-                val ecPoint = keyBlob.publicKey().data()
-                if (ecPoint.size != P256_POINT_SIZE || ecPoint[0] != 0x04.toByte()) {
-                    throw SshException(
-                        "sk-ecdsa-sha2-nistp256 EC point must be $P256_POINT_SIZE bytes starting with 0x04, " +
-                            "got ${ecPoint.size} bytes",
-                    )
-                }
-                val application = keyBlob.application().data().toString(Charsets.UTF_8)
-                SkPublicKey(SkAlgorithm.ECDSA_P256, ecPoint, application)
-            }
+            is SkEcdsaP256PublicKeyBlob -> decodeEc(algorithm, keyBlob.publicKey().data(), keyBlob.application().data(), 65)
+
+            is SkEcdsaP384PublicKeyBlob -> decodeEc(algorithm, keyBlob.publicKey().data(), keyBlob.application().data(), 97)
 
             else -> throw SshException("Unexpected key blob type for $algoName")
         }
+    }
+
+    private fun decodeEc(algorithm: SkAlgorithm, point: ByteArray, application: ByteArray, size: Int): SkPublicKey {
+        if (point.size != size || point[0] != 4.toByte()) {
+            throw SshException("${algorithm.sshName} EC point must be $size bytes starting with 0x04, got ${point.size} bytes")
+        }
+        return SkPublicKey(algorithm, point, application.toString(Charsets.UTF_8))
     }
 }

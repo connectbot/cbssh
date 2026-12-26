@@ -287,8 +287,8 @@ class SkAuthIntegrationTest {
                     signer.sign()
                 }
 
-                SkAlgorithm.ECDSA_P256 -> {
-                    val signer = Signature.getInstance("SHA256withECDSA")
+                SkAlgorithm.ECDSA_P256, SkAlgorithm.ECDSA_P384 -> {
+                    val signer = Signature.getInstance(if (algorithm == SkAlgorithm.ECDSA_P384) "SHA384withECDSA" else "SHA256withECDSA")
                     signer.initSign(privateKey)
                     signer.update(authData)
                     signer.sign() // DER-encoded SEQUENCE { INTEGER r, INTEGER s }

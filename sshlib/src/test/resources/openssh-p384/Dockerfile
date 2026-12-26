@@ -10,4 +10,4 @@ RUN curl -fsSL "https://codeload.github.com/openssh/openssh-portable/tar.gz/${OP
     ssh -Q key | grep -Fx ssh-mldsa87-p384
 RUN adduser -D testuser && echo 'testuser:unused' | chpasswd && \
     mkdir -p /var/empty /home/testuser/.ssh && chown testuser /home/testuser/.ssh
-CMD ["sh", "-ec", "ssh-keygen -q -t mldsa87-p384 -N '' -f /etc/ssh/host && exec /usr/sbin/sshd -D -e -h /etc/ssh/host -o HostKeyAlgorithms=ssh-mldsa87-p384 -o PubkeyAcceptedAlgorithms=ssh-mldsa87-p384 -o AuthenticationMethods=publickey"]
+CMD ["sh", "-ec", "ssh-keygen -q -t mldsa87-p384 -N '' -f /etc/ssh/host && exec /usr/sbin/sshd -D -e -h /etc/ssh/host -o HostKeyAlgorithms=ssh-mldsa87-p384 -o PubkeyAcceptedAlgorithms=ssh-mldsa87-p384,sk-ecdsa-sha2-nistp384@openssh.com -o AuthenticationMethods=publickey"]

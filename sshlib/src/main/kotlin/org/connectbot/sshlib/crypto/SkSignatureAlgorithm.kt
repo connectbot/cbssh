@@ -21,6 +21,7 @@ import org.connectbot.sshlib.SshException
 import org.connectbot.sshlib.protocol.EcdsaSignatureBlob
 import org.connectbot.sshlib.protocol.SkEcdsaP256PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEcdsaP256SignatureBlob
+import org.connectbot.sshlib.protocol.SkEcdsaP384PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEd25519PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEd25519SignatureBlob
 import org.connectbot.sshlib.protocol.SshPublicKey
@@ -47,6 +48,7 @@ internal object SkSignatureAlgorithm : SshSignatureAlgorithm {
             val rawSignature: ByteArray
             var extensions = byteArrayOf()
             var messageHash = hash(data)
+            val curve = if (pubKey.keyBlob() is SkEcdsaP384PublicKeyBlob) "nistp384" else "nistp256"
             val ed = pubKey.keyBlob() is SkEd25519PublicKeyBlob
             if (ed) {
                 val key = pubKey.keyBlob() as SkEd25519PublicKeyBlob
@@ -58,9 +60,19 @@ internal object SkSignatureAlgorithm : SshSignatureAlgorithm {
                 flags = signature.flags()
                 counter = signature.counter()
             } else {
-                val key = pubKey.keyBlob() as SkEcdsaP256PublicKeyBlob
-                application = key.application().data()
-                rawKey = key.publicKey().data()
+                when (val key = pubKey.keyBlob()) {
+                    is SkEcdsaP256PublicKeyBlob -> {
+                        application = key.application().data()
+                        rawKey = key.publicKey().data()
+                    }
+
+                    is SkEcdsaP384PublicKeyBlob -> {
+                        application = key.application().data()
+                        rawKey = key.publicKey().data()
+                    }
+
+                    else -> return false
+                }
                 val material: EcdsaSignatureBlob
                 when (val signature = sig.signatureBlob()) {
                     is SkEcdsaP256SignatureBlob -> {
@@ -94,9 +106,9 @@ internal object SkSignatureAlgorithm : SshSignatureAlgorithm {
             if (application.any { it == '\u0000'.code.toByte() } || !pubKey._io().isEof) return false
             val counterBytes = ByteBuffer.allocate(Int.SIZE_BYTES).putInt(counter.toInt()).array()
             val signed = hash(application) + byteArrayOf(flags.toByte()) + counterBytes + extensions + messageHash
-            val name = if (ed) "ssh-ed25519" else "ecdsa-sha2-nistp256"
+            val name = if (ed) "ssh-ed25519" else "ecdsa-sha2-$curve"
             val keyBytes = encodeSshString(name.toByteArray()) +
-                (if (ed) byteArrayOf() else encodeSshString("nistp256".toByteArray())) + encodeSshString(rawKey)
+                (if (ed) byteArrayOf() else encodeSshString(curve.toByteArray())) + encodeSshString(rawKey)
             val signatureBytes = encodeSshString(name.toByteArray()) + encodeSshString(rawSignature)
             SignatureVerifier.verify(keyBytes, signatureBytes, signed, name)
         } catch (_: Exception) {
