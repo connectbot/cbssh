@@ -32,6 +32,11 @@ import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 
+// SEC1 uncompressed points contain one format byte and two fixed-width coordinates.
+internal const val P256_POINT_SIZE = 1 + 2 * 32
+internal const val P384_POINT_SIZE = 1 + 2 * 48
+internal const val P521_POINT_SIZE = 1 + 2 * 66
+
 internal object EcdsaSignatureAlgorithm : SshSignatureAlgorithm {
     override fun verify(pubKey: SshPublicKey, sig: SshSignature, data: ByteArray): Boolean {
         val keyBlob = pubKey.keyBlob() as EcdsaPublicKeyBlob
