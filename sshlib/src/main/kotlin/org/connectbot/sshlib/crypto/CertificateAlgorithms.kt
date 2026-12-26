@@ -27,6 +27,7 @@ internal val certificateKeyTypes = mapOf(
     "ecdsa-sha2-nistp521$CERTIFICATE_SUFFIX" to "ecdsa-sha2-nistp521",
     "sk-ssh-ed25519$CERTIFICATE_SUFFIX" to "sk-ssh-ed25519@openssh.com",
     "sk-ecdsa-sha2-nistp256$CERTIFICATE_SUFFIX" to "sk-ecdsa-sha2-nistp256@openssh.com",
+    "sk-ecdsa-sha2-nistp384$CERTIFICATE_SUFFIX" to "sk-ecdsa-sha2-nistp384@openssh.com",
 )
 
 internal fun certificateSignatureAlgorithm(name: String): String = when (name) {
@@ -43,6 +44,8 @@ internal fun certificateAlgorithm(name: String): String? = when (name) {
     "sk-ssh-ed25519@openssh.com" -> "sk-ssh-ed25519$CERTIFICATE_SUFFIX"
 
     "sk-ecdsa-sha2-nistp256@openssh.com" -> "sk-ecdsa-sha2-nistp256$CERTIFICATE_SUFFIX"
+
+    "sk-ecdsa-sha2-nistp384@openssh.com" -> "sk-ecdsa-sha2-nistp384$CERTIFICATE_SUFFIX"
 
     else -> null
 }

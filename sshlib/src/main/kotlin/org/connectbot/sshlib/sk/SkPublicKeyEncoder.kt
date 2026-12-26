@@ -45,24 +45,22 @@ import org.connectbot.sshlib.crypto.encodeSshString
 public object SkPublicKeyEncoder {
 
     private const val ED25519_RAW_KEY_SIZE: Int = 32
-    private const val P256_FIELD_SIZE: Int = 32
-    private const val P256_POINT_SIZE: Int = 1 + 2 * P256_FIELD_SIZE
-    private const val P256_CURVE_IDENTIFIER: String = "nistp256"
 
     /**
      * Build the SK public-key wire blob.
      *
      * @param algorithm SK algorithm.
      * @param rawKey For [SkAlgorithm.ED25519] the 32-byte raw Ed25519 public key.
-     *   For [SkAlgorithm.ECDSA_P256] the 65-byte uncompressed SEC1 point
-     *   (`0x04 || X(32) || Y(32)`).
+     *   For ECDSA the uncompressed SEC1 point (65 bytes for P-256 or
+     *   97 bytes for P-384).
      * @param application Relying-party identifier (e.g. `"ssh:"`).
      * @throws SshException if [rawKey] has the wrong size for the algorithm,
      *   or if the ECDSA point is malformed.
      */
     public fun encode(algorithm: SkAlgorithm, rawKey: ByteArray, application: String): ByteArray = when (algorithm) {
         SkAlgorithm.ED25519 -> encodeEd25519(rawKey, application)
-        SkAlgorithm.ECDSA_P256 -> encodeEcdsaP256(rawKey, application)
+        SkAlgorithm.ECDSA_P256 -> encodeEc(algorithm, rawKey, application, "nistp256", 65)
+        SkAlgorithm.ECDSA_P384 -> encodeEc(algorithm, rawKey, application, "nistp384", 97)
     }
 
     private fun encodeEd25519(rawKey: ByteArray, application: String): ByteArray {
@@ -76,15 +74,15 @@ public object SkPublicKeyEncoder {
             encodeSshString(application.toByteArray(Charsets.UTF_8))
     }
 
-    private fun encodeEcdsaP256(ecPoint: ByteArray, application: String): ByteArray {
-        if (ecPoint.size != P256_POINT_SIZE || ecPoint[0] != 0x04.toByte()) {
+    private fun encodeEc(algorithm: SkAlgorithm, ecPoint: ByteArray, application: String, curve: String, pointSize: Int): ByteArray {
+        if (ecPoint.size != pointSize || ecPoint[0] != 0x04.toByte()) {
             throw SshException(
-                "sk-ecdsa-sha2-nistp256 EC point must be $P256_POINT_SIZE bytes starting with 0x04, " +
+                "${algorithm.sshName} EC point must be $pointSize bytes starting with 0x04, " +
                     "got ${ecPoint.size} bytes${if (ecPoint.isNotEmpty()) " starting with 0x%02x".format(ecPoint[0]) else ""}",
             )
         }
-        return encodeSshString(SkAlgorithm.ECDSA_P256.sshName.toByteArray(Charsets.US_ASCII)) +
-            encodeSshString(P256_CURVE_IDENTIFIER.toByteArray(Charsets.US_ASCII)) +
+        return encodeSshString(algorithm.sshName.toByteArray(Charsets.US_ASCII)) +
+            encodeSshString(curve.toByteArray(Charsets.US_ASCII)) +
             encodeSshString(ecPoint) +
             encodeSshString(application.toByteArray(Charsets.UTF_8))
     }

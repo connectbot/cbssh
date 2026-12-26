@@ -35,10 +35,12 @@ class SkHostKeyTest {
     fun `native security key host signatures authenticate all FIDO fields`() {
         for (algorithm in SkAlgorithm.entries) {
             val ed = algorithm == SkAlgorithm.ED25519
+            val bits = if (algorithm == SkAlgorithm.ECDSA_P384) 384 else 256
+            val width = bits / 8
             val generator = KeyPairGenerator.getInstance(if (ed) "Ed25519" else "EC")
-            if (!ed) generator.initialize(ECGenParameterSpec("secp256r1"))
+            if (!ed) generator.initialize(ECGenParameterSpec("secp${bits}r1"))
             val pair = generator.generateKeyPair()
-            fun coordinate(bytes: ByteArray) = bytes.takeLast(32).toByteArray().let { ByteArray(32 - it.size) + it }
+            fun coordinate(bytes: ByteArray) = bytes.takeLast(width).toByteArray().let { ByteArray(width - it.size) + it }
             val raw = if (ed) {
                 pair.public.encoded.takeLast(32).toByteArray()
             } else {
@@ -50,7 +52,7 @@ class SkHostKeyTest {
             fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
             for (flags in listOf(0, 1, 5)) {
                 val counter = byteArrayOf(-1, -1, -1, -1)
-                val signer = Signature.getInstance(if (ed) "Ed25519" else "SHA256withECDSA")
+                val signer = Signature.getInstance(if (ed) "Ed25519" else "SHA${bits}withECDSA")
                 signer.initSign(pair.private)
                 signer.update(hash("ssh:test".toByteArray()) + byteArrayOf(flags.toByte()) + counter + hash(message))
                 val signature = SkSignatureBlob.pack(algorithm, signer.sign(), flags.toByte(), UInt.MAX_VALUE)

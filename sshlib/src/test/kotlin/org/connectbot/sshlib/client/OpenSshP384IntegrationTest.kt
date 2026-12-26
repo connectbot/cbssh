@@ -26,12 +26,19 @@ import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.KeyboardInteractiveCallback
 import org.connectbot.sshlib.PublicKey
+import org.connectbot.sshlib.SshCertificate
 import org.connectbot.sshlib.SshClient
 import org.connectbot.sshlib.SshClientConfig
 import org.connectbot.sshlib.SshKeys
 import org.connectbot.sshlib.SshSigning
 import org.connectbot.sshlib.crypto.MldsaAlgorithm
+import org.connectbot.sshlib.crypto.SignatureVerifier
 import org.connectbot.sshlib.crypto.withMldsaTestProvider
+import org.connectbot.sshlib.sk.SkAlgorithm
+import org.connectbot.sshlib.sk.SkAuthHelpers
+import org.connectbot.sshlib.sk.SkPublicKeyDecoder
+import org.connectbot.sshlib.sk.SkSignatureBlob
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -43,6 +50,9 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -102,9 +112,39 @@ internal class OpenSshP384IntegrationTest {
         authenticate(pair, change)
     }
 
-    private fun authenticate(pair: KeyPair, change: SignatureChange) = runBlocking {
-        val identity = SshSigning.encodePublicKey(pair)
-        shell("echo '${publicLine(pair)}' >> /home/testuser/.ssh/authorized_keys")
+    @Test
+    fun `OpenSSH accepts an ES384 security key assertion`() = withMldsaTestProvider {
+        val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
+        val point = pair.public.encoded.takeLast(97).toByteArray()
+        val algorithm = SkAlgorithm.ECDSA_P384
+        val identity = SkAuthHelpers.buildAuthPublicKey(algorithm, point, "ssh:test")
+        assertEquals(algorithm, SkPublicKeyDecoder.decode(identity.publicKeyBlob).algorithm)
+        val line = "${algorithm.sshName} ${Base64.getEncoder().encodeToString(identity.publicKeyBlob)}"
+        val certificate = shell(
+            "echo '$line' > /tmp/sk.pub && ssh-keygen -q -t ed25519 -N '' -f /tmp/sk-ca && " +
+                "ssh-keygen -q -s /tmp/sk-ca -I test /tmp/sk.pub && cat /tmp/sk-cert.pub",
+        )
+        assertTrue(SshCertificate.decode(certificate).publicKey.encoded.contentEquals(identity.publicKeyBlob))
+        authenticate(identity, SignatureChange.NONE) { data ->
+            val sha = MessageDigest.getInstance("SHA-256")
+            val signed = sha.digest("ssh:test".toByteArray()) + byteArrayOf(5, 0, 0, 0, 1) + sha.digest(data)
+            val der = Signature.getInstance("SHA384withECDSA").apply {
+                initSign(pair.private)
+                update(signed)
+            }.sign()
+            val blob = SkSignatureBlob.pack(algorithm, der, 5, 1u)
+            assertTrue(SignatureVerifier.verify(identity.publicKeyBlob, blob, data, algorithm.sshName))
+            blob
+        }
+    }
+
+    private fun authenticate(pair: KeyPair, change: SignatureChange) = authenticate(SshSigning.encodePublicKey(pair), change) {
+        SshSigning.signWithKeyPair(ALGORITHM, pair, it)
+    }
+
+    private fun authenticate(identity: AuthPublicKey, change: SignatureChange, sign: (ByteArray) -> ByteArray) = runBlocking {
+        val line = "${identity.algorithmName} ${Base64.getEncoder().encodeToString(identity.publicKeyBlob)}"
+        shell("echo '$line' >> /home/testuser/.ssh/authorized_keys")
         val pinned = Base64.getDecoder().decode(shell("cut -d' ' -f2 /etc/ssh/host.pub"))
         var verified = 0
         val client = SshClient(
@@ -140,9 +180,9 @@ internal class OpenSshP384IntegrationTest {
                 ) = null
 
                 override suspend fun onSignatureRequest(key: AuthPublicKey, dataToSign: ByteArray): ByteArray {
-                    assertEquals(ALGORITHM, key.algorithmName)
+                    assertEquals(identity.algorithmName, key.algorithmName)
                     signed = true
-                    val signature = SshSigning.signWithKeyPair(ALGORITHM, pair, dataToSign)
+                    val signature = sign(dataToSign)
                     // Change a byte in the ML-DSA payload or the low byte of ECDSA s, preserving framing.
                     when (change) {
                         SignatureChange.NONE -> Unit

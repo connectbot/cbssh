@@ -55,7 +55,7 @@ import java.nio.BufferUnderflowException
  *   uint32  counter
  * ```
  *
- * For ECDSA-P256, [pack] accepts the DER `SEQUENCE { INTEGER r, INTEGER s }`
+ * For ECDSA, [pack] accepts the DER `SEQUENCE { INTEGER r, INTEGER s }`
  * format that CTAP2 returns and converts it to `mpint r || mpint s` internally.
  *
  * The `flags` and `counter` parameters of [pack] come from the CTAP2
@@ -76,7 +76,7 @@ public object SkSignatureBlob {
      *
      * @param algorithm SK algorithm.
      * @param rawSignature For [SkAlgorithm.ED25519]: the raw 64-byte Ed25519
-     *   signature from the authenticator. For [SkAlgorithm.ECDSA_P256]: the
+     *   signature from the authenticator. For ECDSA: the
      *   DER-encoded `SEQUENCE { INTEGER r, INTEGER s }` signature from CTAP2.
      * @param flags Authenticator flags byte (see [FLAG_USER_PRESENCE],
      *   [FLAG_USER_VERIFICATION]).
@@ -92,7 +92,7 @@ public object SkSignatureBlob {
     ): ByteArray {
         val sigMaterial = when (algorithm) {
             SkAlgorithm.ED25519 -> packEd25519Material(rawSignature)
-            SkAlgorithm.ECDSA_P256 -> packEcdsaP256MaterialFromDer(rawSignature)
+            SkAlgorithm.ECDSA_P256, SkAlgorithm.ECDSA_P384 -> packEcdsaMaterialFromDer(rawSignature)
         }
         return encodeSshString(algorithm.sshName.toByteArray(Charsets.US_ASCII)) +
             encodeSshString(sigMaterial) +
@@ -120,7 +120,7 @@ public object SkSignatureBlob {
             throw SshException("Invalid WebAuthn authenticator data", e)
         }
         if (origin.isEmpty() || origin.any { it == '\u0000' || it == '"' }) throw SshException("Invalid WebAuthn origin")
-        val material = EcdsaSignatureBlob(ByteBufferKaitaiStream(encodeSshString(packEcdsaP256MaterialFromDer(signature)))).apply { _read() }
+        val material = EcdsaSignatureBlob(ByteBufferKaitaiStream(encodeSshString(packEcdsaMaterialFromDer(signature)))).apply { _read() }
         val blob = WebauthnSkSignatureBlob().apply {
             setSignature(material)
             setFlags(auth.flags())
@@ -143,7 +143,7 @@ public object SkSignatureBlob {
         return rawSignature
     }
 
-    private fun packEcdsaP256MaterialFromDer(derSignature: ByteArray): ByteArray {
+    private fun packEcdsaMaterialFromDer(derSignature: ByteArray): ByteArray {
         if (derSignature.isEmpty()) {
             throw SshException("Malformed ECDSA DER signature: empty input")
         }

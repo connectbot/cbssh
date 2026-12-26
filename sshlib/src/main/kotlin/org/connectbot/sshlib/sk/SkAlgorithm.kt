@@ -34,6 +34,9 @@ public enum class SkAlgorithm(public val sshName: String) {
 
     /** ECDSA P-256 hardware-backed key (`sk-ecdsa-sha2-nistp256@openssh.com`). */
     ECDSA_P256("sk-ecdsa-sha2-nistp256@openssh.com"),
+
+    /** ECDSA P-384 hardware-backed key. */
+    ECDSA_P384("sk-ecdsa-sha2-nistp384@openssh.com"),
     ;
 
     public companion object {
@@ -51,7 +54,7 @@ public enum class SkAlgorithm(public val sshName: String) {
  * @property algorithm Which SK algorithm this key uses.
  * @property rawKey Algorithm-specific raw public key bytes. For [SkAlgorithm.ED25519]
  *   this is the 32-byte raw Ed25519 public key. For [SkAlgorithm.ECDSA_P256] this is
- *   the uncompressed SEC1 point (`0x04 || X(32) || Y(32)`, 65 bytes).
+ *   the uncompressed SEC1 point (`0x04 || X(32) || Y(32)`, 65 bytes). P-384 uses 48-byte coordinates (97 bytes).
  * @property application The relying-party identifier the key was bound to (typically
  *   `"ssh:"` for keys generated with `ssh-keygen -t ed25519-sk`).
  */
