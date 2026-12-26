@@ -267,6 +267,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Full checkouts only include commits reachable from the current refs.
+      - name: Fetch the previous tip for coverage comparison after a force push
+        if: github.event_name == 'push' && github.event.forced
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: git fetch --no-tags --depth=1 origin "$PREVIOUS_SHA"
+
       - uses: actions/download-artifact@v8.0.2
         with:
           pattern: formal-shard-*
