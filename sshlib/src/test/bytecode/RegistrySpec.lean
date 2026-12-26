@@ -105,6 +105,9 @@ def advance (s : Index) (i : Input) (o : Outcome) : Index :=
   | .order xs => { s with owners := xs }
   | _ => o.effects.foldl write s
 
+-- Use integer equality directly. The generic ordering instance depends on classical choice.
+local instance : ReflBEq Int := LawfulBEq.toReflBEq
+
 theorem erased {α : Type} (xs : List (Int × α)) (k x : Int) :
     (erase xs k).lookup x = if x = k then none else xs.lookup x := by
   induction xs with
