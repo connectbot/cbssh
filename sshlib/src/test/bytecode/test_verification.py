@@ -13,6 +13,7 @@ from verify import (
     audit,
     audit_reports,
     compare,
+    configured_lean_version,
     control_groups,
     inventory,
     require_observations,
@@ -79,7 +80,7 @@ class GateTest(unittest.TestCase):
                 dict(
                     group=group,
                     slices=slices,
-                    lean="4.22.0",
+                    lean=configured_lean_version(),
                     jar=digest,
                     methods=sorted(witnesses),
                     judgments=sorted(judgments),
@@ -101,6 +102,12 @@ class GateTest(unittest.TestCase):
         audit_reports(root, group, digest)
         with self.assertRaisesRegex(ValueError, "inventory"):
             audit_reports(root, group, "b" * 64)
+        report = root / "results.json"
+        original = report.read_text()
+        report.write_text(json.dumps({**json.loads(original), "lean": "0.0.0"}))
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            audit_reports(root, group, digest)
+        report.write_text(original)
         for name in ("axioms.txt", "Compiled-lean.tsv", "Faulty-jvm.tsv", "wrong-interpreter.tsv"):
             file = root / name
             contents = file.read_text()

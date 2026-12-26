@@ -11,10 +11,8 @@ import subprocess
 def lean_runner(work):
     lean = shutil.which(os.environ.get("LEAN", "lean"))
     if not lean:
-        raise ValueError("Set LEAN to the Lean 4.22.0 executable")
+        raise ValueError("Set LEAN to the Lean executable")
     version = subprocess.check_output([lean, "--short-version"], text=True).strip()
-    if version != "4.22.0":
-        raise ValueError(f"Expected Lean 4.22.0, got {version}")
 
     def run(*args, **kwargs):
         return subprocess.run(

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from zipfile import ZipFile
 
 from mutations import compile_faults, controls as kotlin_controls
@@ -237,6 +238,11 @@ def interpreter_control(work, group, actual, programs):
     return outcome
 
 
+def configured_lean_version():
+    with (SOURCE.parents[3] / "mise.channel.toml").open("rb") as config:
+        return tomllib.load(config)["tools"]["github:leanprover/lean4"]["version"].removeprefix("v")
+
+
 def audit_reports(directory, group, digest):
     """Repeat the evidence checks using the reviewed vectors and judgments in this checkout."""
     build = Path(directory)
@@ -251,7 +257,7 @@ def audit_reports(directory, group, digest):
     metadata = dict(
         group=group,
         slices=list(slices),
-        lean="4.22.0",
+        lean=configured_lean_version(),
         jar=digest,
         methods=sorted(witnesses),
         judgments=sorted(names),

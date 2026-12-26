@@ -66,8 +66,6 @@ private def checkExample (env : Environment) : IO Unit := do
     throw (IO.userError "Lean spacing or idempotence check failed")
 
 def main (args : List String) : IO UInt32 := do
-  unless Lean.versionString == "4.22.0" do
-    throw (IO.userError s!"Expected Lean 4.22.0, got {Lean.versionString}")
   let mode :: files := args | throw (IO.userError "Missing formatting mode")
   unless (mode == "--apply" || mode == "--check") && !files.isEmpty do
     throw (IO.userError "Usage: lean --run spotless/LeanFormat.lean (--apply | --check) FILE...")

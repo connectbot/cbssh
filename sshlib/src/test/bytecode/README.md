@@ -25,8 +25,8 @@ about the complete library.
 ## How to run the checks
 
 From the repository root use Python 3.12, JDK 17 for Gradle and a JDK 25
-toolchain for the class file API and probes. Lean 4.22.0 is pinned in
-[mise.channel.toml](../../../../mise.channel.toml). With both JDKs visible
+toolchain for the class file API and probes. Bytecode evidence must match the Lean version
+pinned in [mise.channel.toml](../../../../mise.channel.toml). With both JDKs visible
 to Gradle, run the following.
 
 ```sh
