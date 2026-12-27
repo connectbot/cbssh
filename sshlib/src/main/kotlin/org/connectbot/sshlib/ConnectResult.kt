@@ -1,6 +1,6 @@
 /*
  * ConnectBot SSH Library
- * Copyright 2025 Kenny Root
+ * Copyright 2025-2026 Kenny Root
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,7 +23,12 @@ package org.connectbot.sshlib
 sealed interface ConnectResult {
     data object Success : ConnectResult
     data class HostKeyRejected(val key: PublicKey) : ConnectResult
-    data class AlgorithmMismatch(val message: String) : ConnectResult
+    data class AlgorithmMismatch(val message: String) : ConnectResult {
+        internal var proposal: ProposalMismatch? = null
+
+        /** Resolve device-supported legacy options off the UI thread. No connection or policy is changed. */
+        fun legacyOffer(): LegacyOffer? = proposal?.analyze()
+    }
     data class TransportError(val cause: Throwable) : ConnectResult
     data class ProtocolError(val message: String, val cause: Throwable? = null) : ConnectResult
 }
