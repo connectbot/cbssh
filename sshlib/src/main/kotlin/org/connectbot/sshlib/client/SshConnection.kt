@@ -60,6 +60,7 @@ import org.connectbot.sshlib.ConnectionInfo
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.KeyboardInteractiveCallback
 import org.connectbot.sshlib.PingResult
+import org.connectbot.sshlib.ProposalMismatch
 import org.connectbot.sshlib.PublicKey
 import org.connectbot.sshlib.SessionExit
 import org.connectbot.sshlib.SshCertificate
@@ -722,7 +723,7 @@ class SshConnection(
                 e.message?.startsWith("No matching") == true ||
                     e.message?.startsWith("No KEX") == true ||
                     e.message?.startsWith("Unknown KEX") == true ->
-                    ConnectResult.AlgorithmMismatch(e.message ?: "Algorithm mismatch")
+                    ConnectResult.AlgorithmMismatch(e.message ?: "Algorithm mismatch").also { it.proposal = e as? ProposalMismatch }
 
                 e.message?.contains("host key", ignoreCase = true) == true ->
                     ConnectResult.ProtocolError(e.message ?: "Host key error", e)
@@ -1437,21 +1438,36 @@ class SshConnection(
             }
         }
 
+        fun mismatch(category: AlgorithmCategory, failed: List<String>, message: String): Nothing {
+            if (!initialExchange) throw SshException(message)
+            val compression = compressionAlgorithms.split(',')
+            throw ProposalMismatch(
+                message,
+                category,
+                failed,
+                serverKexList,
+                serverHostKeyAlgs,
+                listOf(serverEncC2S, serverEncS2C),
+                listOf(serverMacC2S, serverMacS2C),
+                compression.any { it in serverCompC2S } && compression.any { it in serverCompS2C },
+            )
+        }
+
         negotiatedKex = clientKexList.firstOrNull { it in serverKexList }
-            ?: throw SshException("No matching KEX algorithm. Client: $localKexAlgorithms, Server: $serverKexAlgs")
+            ?: mismatch(AlgorithmCategory.KEX, serverKexAlgs, "No matching KEX algorithm. Client: $localKexAlgorithms, Server: $serverKexAlgs")
         logger.info("  Negotiated KEX: $negotiatedKex")
 
         val clientHostKeyList = hostKeyAlgorithms.split(",")
         val matchingHostKey = clientHostKeyList.firstOrNull { it in serverHostKeyAlgs }
-            ?: throw SshException("No matching host key algorithm. Client: $hostKeyAlgorithms, Server: $serverHostKeyAlgs")
+            ?: mismatch(AlgorithmCategory.HOST_KEY, serverHostKeyAlgs, "No matching host key algorithm. Client: $hostKeyAlgorithms, Server: $serverHostKeyAlgs")
         logger.info("  Negotiated host key: $matchingHostKey")
         negotiatedHostKeyAlgorithm = matchingHostKey
 
         val clientEncList = encryptionAlgorithms.split(",")
         negotiatedEncryptionC2S = clientEncList.firstOrNull { it in serverEncC2S }
-            ?: throw SshException("No matching encryption algorithm (c->s). Client: $encryptionAlgorithms, Server: $serverEncC2S")
+            ?: mismatch(AlgorithmCategory.CIPHER, serverEncC2S, "No matching encryption algorithm (c->s). Client: $encryptionAlgorithms, Server: $serverEncC2S")
         negotiatedEncryptionS2C = clientEncList.firstOrNull { it in serverEncS2C }
-            ?: throw SshException("No matching encryption algorithm (s->c). Client: $encryptionAlgorithms, Server: $serverEncS2C")
+            ?: mismatch(AlgorithmCategory.CIPHER, serverEncS2C, "No matching encryption algorithm (s->c). Client: $encryptionAlgorithms, Server: $serverEncS2C")
         logger.info("  Negotiated encryption c->s: $negotiatedEncryptionC2S")
         logger.info("  Negotiated encryption s->c: $negotiatedEncryptionS2C")
 
@@ -1461,7 +1477,7 @@ class SshConnection(
         if (!isAeadC2S) {
             val clientMacList = macAlgorithms.split(",")
             negotiatedMacC2S = clientMacList.firstOrNull { it in serverMacC2S }
-                ?: throw SshException("No matching MAC algorithm (c->s). Client: $macAlgorithms, Server: $serverMacC2S")
+                ?: mismatch(AlgorithmCategory.MAC, serverMacC2S, "No matching MAC algorithm (c->s). Client: $macAlgorithms, Server: $serverMacC2S")
             logger.info("  Negotiated MAC c->s: $negotiatedMacC2S")
         } else {
             logger.info("  MAC c->s: not needed (AEAD)")
@@ -1470,7 +1486,7 @@ class SshConnection(
         if (!isAeadS2C) {
             val clientMacList = macAlgorithms.split(",")
             negotiatedMacS2C = clientMacList.firstOrNull { it in serverMacS2C }
-                ?: throw SshException("No matching MAC algorithm (s->c). Client: $macAlgorithms, Server: $serverMacS2C")
+                ?: mismatch(AlgorithmCategory.MAC, serverMacS2C, "No matching MAC algorithm (s->c). Client: $macAlgorithms, Server: $serverMacS2C")
             logger.info("  Negotiated MAC s->c: $negotiatedMacS2C")
         } else {
             logger.info("  MAC s->c: not needed (AEAD)")

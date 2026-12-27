@@ -30,6 +30,7 @@ import org.connectbot.sshlib.AgentIdentity
 import org.connectbot.sshlib.AgentProvider
 import org.connectbot.sshlib.AgentResult
 import org.connectbot.sshlib.AgentSigningContext
+import org.connectbot.sshlib.AlgorithmCategory
 import org.connectbot.sshlib.AuthHandler
 import org.connectbot.sshlib.AuthPublicKey
 import org.connectbot.sshlib.AuthResult
@@ -41,6 +42,7 @@ import org.connectbot.sshlib.PublicKey
 import org.connectbot.sshlib.SessionExit
 import org.connectbot.sshlib.SshClient
 import org.connectbot.sshlib.SshClientConfig
+import org.connectbot.sshlib.SshCryptoPolicy
 import org.connectbot.sshlib.SshException
 import org.connectbot.sshlib.SshKeys
 import org.connectbot.sshlib.SshSigning
@@ -661,6 +663,37 @@ class SshClientIntegrationTest {
             assertFalse(client.isAuthenticated, "Client should not be authenticated")
         } finally {
             client.disconnect()
+        }
+    }
+
+    @Test
+    fun `minimal legacy suggestion negotiates with OpenSSH`(): Unit = runBlocking {
+        val server: GenericContainer<*> = GenericContainer(opensshContainer.dockerImageName)
+            .withExposedPorts(22)
+            .withCommand("/usr/sbin/sshd", "-D", "-e", "-o", "HostKeyAlgorithms=ssh-rsa", "-o", "MACs=hmac-sha2-256", "-o", "Ciphers=aes128-ctr")
+            .waitingFor(Wait.forLogMessage(".*Server listening.*", 1))
+        server.use {
+            it.start()
+            suspend fun connect(policy: SshCryptoPolicy): ConnectResult {
+                val client = SshClient(
+                    SshClientConfig {
+                        host = server.host
+                        port = server.getMappedPort(22)
+                        hostKeyVerifier = acceptAllVerifier
+                        cryptoPolicy(policy)
+                    },
+                )
+                return try {
+                    client.connect()
+                } finally {
+                    client.disconnect()
+                }
+            }
+            val mismatch = connect(SshCryptoPolicy.resolve()) as ConnectResult.AlgorithmMismatch
+            val offer = checkNotNull(mismatch.legacyOffer())
+            assertEquals(mapOf(AlgorithmCategory.HOST_KEY to listOf("ssh-rsa"), AlgorithmCategory.MAC to listOf("hmac-sha2-256")), offer.additions)
+            val policy = SshCryptoPolicy.resolve(overrides = offer.additions.mapValues { "+${it.value.single()}" })
+            assertEquals(ConnectResult.Success, connect(policy))
         }
     }
 

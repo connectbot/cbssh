@@ -211,6 +211,7 @@ package org.connectbot.sshlib {
     method public boolean equals(java.lang.Object? other);
     method @InaccessibleFromKotlin public java.lang.String getMessage();
     method public int hashCode();
+    method public org.connectbot.sshlib.LegacyOffer? legacyOffer();
     method public java.lang.String toString();
     property public String message;
   }
@@ -355,6 +356,15 @@ package org.connectbot.sshlib {
     ctor public KnownHostsVerifier(File file, String hostname, int port, org.connectbot.sshlib.SshKeyRevocationList revocations);
     ctor public KnownHostsVerifier(File file, String hostname, org.connectbot.sshlib.SshKeyRevocationList revocations);
     method public suspend java.lang.Object? verify(org.connectbot.sshlib.PublicKey key, kotlin.coroutines.Continuation<? super java.lang.Boolean>);
+  }
+
+  public final class LegacyOffer {
+    method @InaccessibleFromKotlin public java.util.Map<org.connectbot.sshlib.AlgorithmCategory,java.util.List<java.lang.String>> getAdditions();
+    method @InaccessibleFromKotlin public org.connectbot.sshlib.AlgorithmCategory getCategory();
+    method @InaccessibleFromKotlin public java.lang.Integer? getMinimumDhBits();
+    property public java.util.Map<org.connectbot.sshlib.AlgorithmCategory,java.util.List<java.lang.String>> additions;
+    property public org.connectbot.sshlib.AlgorithmCategory category;
+    property public java.lang.Integer? minimumDhBits;
   }
 
   public abstract sealed exhaustive class PingResult {
