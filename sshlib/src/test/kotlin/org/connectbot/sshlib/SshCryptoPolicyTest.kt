@@ -25,6 +25,19 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class SshCryptoPolicyTest {
+    @Test fun `default policy prefers larger classical curves after hybrid exchanges`() {
+        val algorithms = SshCryptoPolicy.resolve().algorithms
+        val kex = algorithms.getValue(AlgorithmCategory.KEX)
+        assertEquals("mlkem768x25519-sha256", kex.first())
+        assertEquals(
+            listOf("ecdh-sha2-nistp384", "ecdh-sha2-nistp521", "curve25519-sha256"),
+            kex.filter { it.startsWith("ecdh-") || it.startsWith("curve") }.take(3),
+        )
+        val keys = algorithms.getValue(AlgorithmCategory.HOST_KEY)
+        assertEquals(listOf("ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521"), keys.filter { it.startsWith("ecdsa-") }.take(2))
+        assertEquals("sk-ecdsa-sha2-nistp384@openssh.com", keys.first { it.startsWith("sk-") })
+    }
+
     @Test fun `future requires hybrid and 256 bit encryption`() {
         val policy = SshCryptoPolicy.resolve(CryptoPolicyPreset.FUTURE)
         assertEquals(3072, policy.minimumRsaBits)
