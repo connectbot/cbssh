@@ -31,7 +31,7 @@ jobs:
           python3 .github/scripts/vendor_bouncycastle.py --check
 
       - name: Setup mise
-        uses: jdx/mise-action@v5.6.2
+        uses: jdx/mise-action@v5.7.0
         with:
           install: true
           install_args: actionlint shellcheck
@@ -75,7 +75,7 @@ jobs:
           dependency-graph: disabled
           validate-wrappers: true
       - name: Install Lean
-        uses: jdx/mise-action@v5.6.2
+        uses: jdx/mise-action@v5.7.0
         with:
           install: true
           install_args: github:leanprover/lean4
@@ -198,7 +198,7 @@ jobs:
       - *packaging-jdk
       - *formal-gradle
       - name: Set up TLA+ tools
-        uses: jdx/mise-action@v5.6.2
+        uses: jdx/mise-action@v5.7.0
         with:
           install: true
           install_args: github:tlaplus/tlaplus
