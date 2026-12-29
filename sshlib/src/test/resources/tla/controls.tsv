@@ -137,6 +137,10 @@ Mutations/premature-open-full	SftpClientStateMachine	NoOperationsBeforeInitializ
 Mutations/premature-open-projected	SftpClientStateMachine	NoOperationsBeforeInitialization
 Mutations/read-directory-full	SftpClientStateMachine	HandleTypeOKAndOperationsGuarded
 Mutations/read-directory-projected	SftpClientStateMachine	HandleTypeOKAndOperationsGuarded
+Mutations/early-byte-rekey-full	SshClientStateMachine	AutomaticRekeyRequiresAuthentication
+Mutations/early-byte-rekey-projected	SshClientStateMachine	AutomaticRekeyRequiresAuthentication
+Mutations/early-timer-rekey-full	SshClientStateMachine	AutomaticRekeyRequiresAuthentication
+Mutations/early-timer-rekey-projected	SshClientStateMachine	AutomaticRekeyRequiresAuthentication
 Mutations/rekey-full	SshClientStateMachine	RekeyStartIsWellFormed
 Mutations/rekey-overwrite-full	SshClientStateMachine	RekeyTransitionsPreserveChannels
 Mutations/rekey-overwrite-projected	SshClientStateMachine	RekeyTransitionsPreserveChannels
@@ -200,7 +204,9 @@ Correspondence/no-start-auth	KotlinReplay	Transport.7.ReceiveServiceAccept.effec
 Correspondence/no-activate	KotlinReplay	Transport.6.ReceiveNewKeys.effects
 Correspondence/no-newkeys-reset	KotlinReplay	Transport.5.HostKeyVerified.effects
 Correspondence/omit-early-marker	KotlinReplay	Transport.3.ReceiveNonKexPacket.state
-Correspondence/no-rekey-start	KotlinReplay	Transport.10.RekeyStarted.state
+Correspondence/early-byte-rekey	KotlinReplay	Transport.9.ByteLimitRekey.acceptance
+Correspondence/early-timer-rekey	KotlinReplay	Transport.9.TimerRekey.acceptance
+Correspondence/no-rekey-start	KotlinReplay	Transport.10.PeerRekey.state
 Correspondence/lost-auth-success	KotlinReplay	Transport.9.AuthenticationSuccess.state
 Correspondence/lost-global	KotlinReplay	Transport.10.SendGlobalRequest.effects
 Correspondence/wrong-recipient	KotlinReplay	Transport.10.ReceiveChannelSuccess.effects
@@ -236,6 +242,8 @@ Correspondence/auth-no-partial	KotlinReplay	Authentication.4.Partial.state
 Correspondence/auth-compete	KotlinReplay	Authentication.3.Success.state
 Correspondence/auth-abandoned	KotlinReplay	Authentication.2.Stop.state
 Correspondence/auth-early-clear	KotlinReplay	Authentication.3.Challenge.state
+Correspondence/lost-byte-rekey	KotlinReplay	Authentication.3.Success.state
+Correspondence/lost-timer-rekey	KotlinReplay	Authentication.5.Deadline.state
 Correspondence/auth-rekey	KotlinReplay	Authentication.3.Rekey.state
 Correspondence/ping-id	KotlinReplay	Extensions.4.One.state
 Correspondence/reset-extensions	KotlinReplay	Extensions.2.Update.state

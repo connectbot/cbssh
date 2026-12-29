@@ -13,7 +13,7 @@ Commands == {"Connect","ReceiveVersion","StrictInit","PlainInit","ReceiveNonKexP
     "UnexpectedKexInit","ReceiveKex.DhGexGroup","HostKeyVerified","ReceiveNewKeys",
     "ReceiveServiceAccept","WrongService","BeginAuthentication","ReceiveUserauthInfoRequest",
     "ReceiveUserauthBanner","AuthorizeAuthenticatedPacket","AuthorizeConnectionPacket",
-    "AuthorizeExtInfo","RekeyStarted","ReceiveIgnore","ReceiveDebug","Disconnect",
+    "AuthorizeExtInfo","PeerRekey","ByteLimitRekey","TimerRekey","ReceiveIgnore","ReceiveDebug","Disconnect",
     "ReceiveChannelSuccess","ReceiveChannelFailure"} \cup AuthResponses \cup ProofReplies
     \cup GlobalEvents \cup Outer
 Command(t,c) == IF c \in {"StrictInit","PlainInit"}
@@ -47,7 +47,7 @@ Callbacks(t,op) ==
       [] op = "AuthenticationFailure" -> <<"authenticationFailure">>
       [] op = "ReceiveUserauthBanner" -> <<"receiveUserauthBanner">>
       [] op = "ReceiveUserauthInfoRequest" -> <<"receiveUserauthInfoRequest">>
-      [] op = "RekeyStarted" -> <<"rekeyStarted","sendKexInit">>
+      [] op \in RekeyInputs -> <<"rekeyStarted","sendKexInit">>
       [] op = "OpenChannel" -> <<"sendChannelOpen.session.7.10.4">>
       [] op = "ReceiveChannelOpenConfirmation" -> <<"receiveChannelOpenConfirmation">>
       [] op = "ReceiveChannelOpenFailure" -> <<"receiveChannelOpenFailure">>

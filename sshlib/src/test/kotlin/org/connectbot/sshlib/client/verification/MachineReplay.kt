@@ -187,7 +187,11 @@ internal suspend fun History.transport(ops: List<String>) {
 
             "Disconnect" -> machine.disconnect()
 
-            "RekeyStarted" -> machine.requestRekey()
+            "PeerRekey" -> machine.receivePeerRekey()
+
+            "ByteLimitRekey" -> machine.requestByteLimitRekey()
+
+            "TimerRekey" -> machine.requestTimerRekey()
 
             else -> error(op)
         }

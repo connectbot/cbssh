@@ -44,6 +44,12 @@ def mutants(expected):
     change(source, "omit-early-marker",
            'receivedNonKexBeforeInitialKexInit = true',
            'receivedNonKexBeforeInitialKexInit = !@fault')
+    change(source, "early-byte-rekey",
+           'process(SshEvent.ByteLimitRekey)',
+           'process(if (@fault) SshEvent.PeerRekey else SshEvent.ByteLimitRekey)')
+    change(source, "early-timer-rekey",
+           'process(SshEvent.TimerRekey)',
+           'process(if (@fault) SshEvent.PeerRekey else SshEvent.TimerRekey)')
     change(source, "no-rekey-start",
            'callbacks.rekeyStarted()',
            'if (!@fault) callbacks.rekeyStarted()')
@@ -184,6 +190,12 @@ def mutants(expected):
     change(source, "auth-early-clear",
            'val strategy = authResultChannel',
            'if (@fault) authRequestPending = false\n        val strategy = authResultChannel')
+    change(source, "lost-byte-rekey",
+           'if (!isRekeying && !hasBufferedPackets && stateMachine.isAuthenticated() && (',
+           'if (!@fault && !isRekeying && !hasBufferedPackets && stateMachine.isAuthenticated() && (')
+    change(source, "lost-timer-rekey",
+           'if (!isRekeying && stateMachine.isAuthenticated()) {',
+           'if (!@fault && !isRekeying && stateMachine.isAuthenticated()) {')
     change(source, "auth-rekey",
            'private fun rekeyComplete() {',
            'private fun rekeyComplete() {\n        if (@fault) authRequestPending = false')

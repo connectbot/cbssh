@@ -15,3 +15,9 @@ acb52092435224528ed18005980ff61216462e5e6f413353c5f6474026871768	Global Distingu
 d5e819362b78f40a43e5c484cfbb33a39f6b344562ee8f9f2b91c1805e3c8526	swapped-global Detect settlement of an unselected sibling after the head has been selected and claimed.
 1860c4a4efa511b5384c71c7d9a0860a2a0e43e0f1761d81b814a0a41252dd39	lost-global-close A leaked unselected slot is observed as Registered on disconnect.
 96865e7b804f64bc1338b349867d6052c45488e438a59069124703280593818d	wrap-collision Include cancellation, attempted ID recycling and exhaustion retry in the expected divergence.
+ea4190d3cb37094ded2969876f59e527f276b56d260c79a80a67a5f190c2c9b2	Correspondence/no-rekey-start Keep the missing callback check on the explicit PeerRekey event at step ten.
+51067e9233dd0c2382190534e185f729f30c30d451a0d09a57612186c75271cd	Authentication Add five schedules for byte limits and elapsed time before login, including rejection and retry.
+aeac2ba9cf9e455367b7afb93a850d0b20a365a36e8ff36af8204e622070a3ba	Transport Exercise peer, byte-limit and timer inputs independently at every reachable node.
+90e0b370ca330c6c0e7663ed28c81b067452d621aff43bcb90274f5bc454506b	no-rekey-start Replay the same authenticated exchange through the peer entry point after separating automatic triggers.
+556d8abbc9faa838106895832092f86576b1dc3775e42ce8aca1a8009bbd0f77	SshClientStateMachineTest Require an additional test for automatic rekey refusals before authentication and after a failed attempt.
+42dd87eb5e6eb006b9784d942a6a19f30648c83462c06aa8f0d6e49e7ac00812	Transport/PostAuthenticated.REKEY_STARTED Replace the shared transition with a peer transition and two automatic transitions under Authenticated.

@@ -1642,7 +1642,7 @@ class SshConnection(
             if (!isRekeying && stateMachine.isAuthenticated()) {
                 connectionScope.launch {
                     try {
-                        dispatchCommand("TimerRekey") { requestRekey() }
+                        dispatchCommand("TimerRekey") { requestTimerRekey() }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
@@ -3078,7 +3078,7 @@ class SshConnection(
                         serverKexInit = byteArrayOf(kexInitMsgType) + packet._raw_body()
                         val kexInit = packet.body() as SshMsgKexinit
                         if (stateMachine.isPostAuthenticated()) {
-                            requireAccepted(stateMachine.requestRekey(), msgType)
+                            requireAccepted(stateMachine.receivePeerRekey(), msgType)
                         }
                         requireAccepted(stateMachine.receiveKexInit(kexInit), msgType)
                         if (stateMachine.isDisconnected()) {
@@ -3311,7 +3311,7 @@ class SshConnection(
                             packetIO.bytesReceivedOnWire >= rekeyBytesLimit
                         )
                 ) {
-                    check(stateMachine.requestRekey()) { "Byte-limit rekey is not valid in the current SSH state" }
+                    check(stateMachine.requestByteLimitRekey()) { "Byte-limit rekey is not valid in the current SSH state" }
                 }
             }
             pendingHostVerification?.let { decision ->

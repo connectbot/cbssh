@@ -22,6 +22,11 @@ Authentication(s) ==
         pending == ~dead /\ ((started /\ ~done) \/ (retry /\ ~success))
         phase == IF dead THEN "Disconnected" ELSE IF success THEN "Authenticated"
                  ELSE IF pending THEN "Authenticating" ELSE "AuthenticationReady"
+        \* Byte debt survives a rejected attempt. Time spent logging in does
+        \* not count toward the first interval. Observe completed exchanges.
+        byteDue == success /\ Has(s,"ByteLimit")
+        timerDue == success /\ Earlier(s,"Success","Deadline") /\ Has(s,"Deadline")
+        exchanges == IF byteDue \/ timerDue \/ Has(s,"Rekey") THEN 1 ELSE 0
         effects == CASE a = "WrongRole" -> <<IF success THEN "unimplemented5" ELSE "unimplemented4">>
                      [] a = "Discover" -> <<"requestnone">>
                      [] a = "Offer" -> <<"offerkeyboard-interactive+password","requestkeyboard-interactive">>
@@ -35,5 +40,5 @@ Authentication(s) ==
                      [] a = "Reject" /\ strategy -> <<"offerpassword">>
                      [] a \in {"Password","Retry"} -> <<"requestpassword">>
                      [] OTHER -> <<>>
-    IN Result(s,<<result,second,prompt,pending,phase,IF Has(s,"Rekey") THEN 1 ELSE 0,dead>>,effects)
+    IN Result(s,<<result,second,prompt,pending,phase,exchanges,dead>>,effects)
 ====

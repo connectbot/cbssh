@@ -7,6 +7,8 @@ InitialTransport == [phase |-> "Unconnected", resume |-> "AuthenticationReady",
     protected |-> FALSE, pending |-> FALSE, verified |-> FALSE, trusted |-> FALSE]
 
 ExchangePhases == {"WaitKex","WaitKexDhGexInit","WaitHostKey","WaitNewKeys"}
+AutomaticRekeys == {"ByteLimitRekey","TimerRekey"}
+RekeyInputs == AutomaticRekeys \cup {"PeerRekey"}
 ServicePhases == {"AuthenticationReady","Authenticating","Authenticated"}
 InitialNegotiation == {"ReceiveInitialStrictKexInit","ReceiveInitialNonStrictKexInit"}
 ProofReplies == {"ReceiveKex.DhReply","ReceiveKex.EcdhReply","ReceiveKex.DhGexReply"}
@@ -22,7 +24,7 @@ PhaseInputs(t) ==
       [] t.phase = "WaitHostKey" -> {"HostKeyVerified"}
       [] t.phase = "WaitNewKeys" -> {"ReceiveNewKeys"}
       [] t.phase = "WaitService" -> {"AuthorizeExtInfo","ReceiveServiceAccept"}
-      [] t.phase = "Authenticated" -> GlobalEvents \cup
+      [] t.phase = "Authenticated" -> AutomaticRekeys \cup GlobalEvents \cup
            {"AuthorizeAuthenticatedPacket","ReceiveChannelSuccess","ReceiveChannelFailure"}
       [] t.phase \in {"AuthenticationReady","Authenticating"} ->
            {"ReceiveUserauthBanner"} \cup (IF t.pending THEN {} ELSE {"BeginAuthentication"})
@@ -32,7 +34,7 @@ PhaseInputs(t) ==
 TransportInputs(t) ==
     IF t.phase = "Disconnected" THEN {} ELSE
     {"Disconnect","ReceiveIgnore","ReceiveDebug"} \cup PhaseInputs(t)
-    \cup (IF t.phase \in ServicePhases THEN {"RekeyStarted","AuthorizeExtInfo","AuthorizeConnectionPacket"} ELSE {})
+    \cup (IF t.phase \in ServicePhases THEN {"PeerRekey","AuthorizeExtInfo","AuthorizeConnectionPacket"} ELSE {})
     \cup (IF t.phase \in ExchangePhases THEN {"UnexpectedKexInit"}
           \cup (IF t.strict /\ ~t.exchange THEN {"ReceiveNonKexPacket"} ELSE {}) ELSE {})
 
@@ -44,7 +46,7 @@ FatalInput(t,op) ==
 PhaseAfter(t,op) ==
     CASE FatalInput(t,op) \/ op = "Disconnect" -> "Disconnected"
       [] op = "Connect" -> "WaitVersion"
-      [] op \in {"ReceiveVersion","RekeyStarted"} -> "WaitKexInit"
+      [] op \in {"ReceiveVersion"} \cup RekeyInputs -> "WaitKexInit"
       [] op \in InitialNegotiation \cup {"ReceiveRekeyKexInit"} -> "WaitKex"
       [] op = "ReceiveKex.DhGexGroup" -> "WaitKexDhGexInit"
       [] op \in ProofReplies -> "WaitHostKey"
@@ -59,8 +61,8 @@ TransportAfter(t,op) ==
     LET dest == PhaseAfter(t,op)
         live == dest # "Disconnected"
     IN [phase |-> dest,
-        resume |-> IF op = "RekeyStarted" THEN t.phase ELSE t.resume,
-        exchange |-> live /\ (op = "RekeyStarted" \/ (t.exchange /\ op # "ReceiveNewKeys")),
+        resume |-> IF op \in RekeyInputs THEN t.phase ELSE t.resume,
+        exchange |-> live /\ (op \in RekeyInputs \/ (t.exchange /\ op # "ReceiveNewKeys")),
         strict |-> t.strict \/ op = "ReceiveInitialStrictKexInit",
         early |-> IF dest = "WaitKex" THEN FALSE ELSE t.early \/ (live /\ op = "ReceiveNonKexPacket"),
         authenticated |-> t.authenticated \/ op = "AuthenticationSuccess",
@@ -78,7 +80,7 @@ TransportOutput(t,op) ==
       [] op = "ReceiveIgnore" -> {"Ignore"}
       [] op = "ReceiveDebug" -> {"Debug"}
       [] op = "ReceiveNonKexPacket" -> {"RecordNonKexBeforeInitialKexInit"}
-      [] op = "RekeyStarted" -> {"RekeyStarted","SendKexInit"}
+      [] op \in RekeyInputs -> {"RekeyStarted","SendKexInit"}
       [] op = "ReceiveRekeyKexInit" -> {"ReceiveKexInit","SendKexExchangeInit"}
       [] op \in InitialNegotiation ->
            {"ClearNonKexBeforeInitialKexInit","ReceiveKexInit","SendKexExchangeInit"}
@@ -100,7 +102,8 @@ TransportOutput(t,op) ==
       [] OTHER -> {op}
 
 InputOrigins(op) ==
-    CASE op = "RekeyStarted" -> {"LocalCommand","ParsedPacket","Timer"}
+    CASE op = "TimerRekey" -> {"Timer"}
+      [] op = "ByteLimitRekey" -> {"LocalCommand"}
       [] op \in {"Connect","BeginAuthentication","SendGlobalRequest","OpenChannel","SendChannelRequest"} -> {"LocalCommand"}
       [] op \in {"HostKeyVerified","None"} -> {"Internal"}
       [] OTHER -> {"ParsedPacket"}
