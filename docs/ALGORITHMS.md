@@ -33,7 +33,7 @@ for server compatibility and migration advice.
 
 - `keyboard-interactive`
 - `password`
-- `publickey` (including FIDO2 / Security Key algorithms `sk-ssh-ed25519@openssh.com` and `sk-ecdsa-sha2-nistp256@openssh.com`)
+- `publickey` (including FIDO2 / Security Key algorithms `sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`, and `sk-ecdsa-sha2-nistp384@openssh.com`)
 
 Security Key authentication requires a caller-provided FIDO2/CTAP2 stack; the
 library supplies SSH encoding helpers. See [Security Key authentication](SK_AUTH.md).
@@ -96,6 +96,11 @@ PEM block.
 ML-KEM and SNTRUP761 key exchanges are available on Android and JVM 17 without
 installing additional cryptographic providers. Pure ML-KEM methods require
 explicit opt-in through `kexAlgorithms`.
+
+The default policy offers hybrid exchanges first. As in OpenSSH 10.7, its
+classical preferences start with P-384 and P-521 before Curve25519 and P-256.
+For host keys, available composite signatures precede P-384 and P-521.
+P-384 also leads the security-key algorithms.
 
 The default key exchange list also advertises `kex-strict-c-v00@openssh.com`
 (strict key exchange) and `ext-info-c` (extension negotiation). These are
