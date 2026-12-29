@@ -64,7 +64,7 @@ import kotlin.test.assertTrue
 @ResourceLock("JCA_PROVIDERS")
 internal class OpenSshP384IntegrationTest {
     companion object {
-        private const val REVISION = "d1fbebca70af4d1dd990a7a72b11c5434e79d2ff"
+        private const val REVISION = "10.7p1"
         private const val ALGORITHM = "ssh-mldsa87-p384"
 
         @Container

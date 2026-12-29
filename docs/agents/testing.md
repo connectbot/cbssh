@@ -56,7 +56,7 @@ real SSH servers in Docker. All require Docker to be running.
 
 | Test class | Server | Docker resource dir | Port | Wait log pattern |
 |---|---|---|---|---|
-| `OpenSshP384IntegrationTest` | OpenSSH d1fbebca | `openssh-p384/` | 22 | `Server listening` |
+| `OpenSshP384IntegrationTest` | OpenSSH 10.7p1 | `openssh-p384/` | 22 | `Server listening` |
 | `SshClientIntegrationTest` | OpenSSH 10.6p1 | `openssh-server/` | 22 | `Server listening` |
 | `PortForwardingIntegrationTest` | OpenSSH 10.6p1 | `openssh-server/` | 22 | `Server listening` |
 | `SftpClientIntegrationTest` | OpenSSH 10.6p1 | `openssh-server/` | 22 | `Server listening` |
