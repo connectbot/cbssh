@@ -102,3 +102,8 @@ Actual provider interoperability must be tested in the consuming application.
 
 Applications that already decode assertions can instead use the dependency-free
 `SkSignatureBlob.packWebAuthn(signature, authenticatorData, clientDataJson, origin)`.
+
+For ES384 passkeys with OpenSSH 10.7 or newer, retain the uncompressed P-384
+point and use `SkAlgorithm.ECDSA_P384` when building the public key. Pass the
+same algorithm as the first argument to `signatureFromResponseJson` or
+`packWebAuthn`. The original overloads continue to use ES256.

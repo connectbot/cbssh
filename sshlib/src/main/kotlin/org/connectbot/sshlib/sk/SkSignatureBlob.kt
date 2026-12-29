@@ -111,7 +111,17 @@ public object SkSignatureBlob {
         authenticatorData: ByteArray,
         clientDataJson: ByteArray,
         origin: String,
+    ): ByteArray = packWebAuthn(SkAlgorithm.ECDSA_P256, signature, authenticatorData, clientDataJson, origin)
+
+    /** Pack an ES256 or ES384 WebAuthn assertion using the credential's curve. */
+    public fun packWebAuthn(
+        algorithm: SkAlgorithm,
+        signature: ByteArray,
+        authenticatorData: ByteArray,
+        clientDataJson: ByteArray,
+        origin: String,
     ): ByteArray {
+        if (algorithm == SkAlgorithm.ED25519) throw SshException("WebAuthn requires an ECDSA security key")
         val auth = try {
             WebauthnAuthenticatorData(ByteBufferKaitaiStream(authenticatorData)).apply { _read() }
         } catch (e: BufferUnderflowException) {
@@ -130,7 +140,7 @@ public object SkSignatureBlob {
             setExtensions(createByteString(auth.extensions()))
             _check()
         }
-        return encodeSshString("webauthn-sk-ecdsa-sha2-nistp256@openssh.com".toByteArray(Charsets.US_ASCII)) + blob.toByteArray()
+        return encodeSshString("webauthn-${algorithm.sshName}".toByteArray(Charsets.US_ASCII)) + blob.toByteArray()
     }
 
     private fun packEd25519Material(rawSignature: ByteArray): ByteArray {

@@ -30,11 +30,12 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.connectbot.sshlib.SshException
 import org.connectbot.sshlib.protocol.WebauthnAuthenticatorData
+import org.connectbot.sshlib.sk.SkAlgorithm
 import org.connectbot.sshlib.sk.SkSignatureBlob
 import java.security.MessageDigest
 import java.util.Base64
 
-/** Platform-independent request and response adapter for ES256 SSH passkeys. */
+/** Platform-independent request and response adapter for ES256 and ES384 SSH passkeys. */
 public object WebAuthnAuth {
     /** Creates Credential Manager request options, requiring user verification. */
     public fun createRequestJson(rpId: String, credentialId: ByteArray, dataToSign: ByteArray): String {
@@ -58,7 +59,10 @@ public object WebAuthnAuth {
      * OpenSSH performs cryptographic signature verification.
      * @throws SshException if the response is malformed or incompatible.
      */
-    public fun signatureFromResponseJson(responseJson: String, rpId: String, dataToSign: ByteArray): ByteArray = try {
+    public fun signatureFromResponseJson(responseJson: String, rpId: String, dataToSign: ByteArray): ByteArray = signatureFromResponseJson(SkAlgorithm.ECDSA_P256, responseJson, rpId, dataToSign)
+
+    /** Use the algorithm recorded when the passkey was registered. */
+    public fun signatureFromResponseJson(algorithm: SkAlgorithm, responseJson: String, rpId: String, dataToSign: ByteArray): ByteArray = try {
         val root = Json.parseToJsonElement(responseJson).jsonObject
         if (root.string("type") != "public-key") {
             throw SshException("Expected public-key credential")
@@ -91,7 +95,7 @@ public object WebAuthnAuth {
             throw SshException("WebAuthn RP ID mismatch")
         }
 
-        SkSignatureBlob.packWebAuthn(decode(response.string("signature")), auth, clientBytes, origin)
+        SkSignatureBlob.packWebAuthn(algorithm, decode(response.string("signature")), auth, clientBytes, origin)
     } catch (e: SshException) {
         throw e
     } catch (e: Exception) {

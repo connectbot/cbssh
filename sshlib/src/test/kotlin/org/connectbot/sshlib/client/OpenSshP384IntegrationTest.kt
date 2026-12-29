@@ -137,6 +137,18 @@ internal class OpenSshP384IntegrationTest {
             assertTrue(SignatureVerifier.verify(identity.publicKeyBlob, blob, data, algorithm.sshName))
             blob
         }
+        authenticate(identity, SignatureChange.NONE) { data ->
+            val origin = "https://example.com"
+            val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(data)
+            val client = "{\"type\":\"webauthn.get\",\"challenge\":\"$challenge\",\"origin\":\"$origin\"}".toByteArray()
+            val sha = MessageDigest.getInstance("SHA-256")
+            val auth = sha.digest("ssh:test".toByteArray()) + byteArrayOf(5, 0, 0, 0, 2)
+            val der = Signature.getInstance("SHA384withECDSA").apply {
+                initSign(pair.private)
+                update(auth + sha.digest(client))
+            }.sign()
+            SkSignatureBlob.packWebAuthn(algorithm, der, auth, client, origin)
+        }
     }
 
     private fun authenticate(pair: KeyPair, change: SignatureChange) = authenticate(SshSigning.encodePublicKey(pair), change) {
