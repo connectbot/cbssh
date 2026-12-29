@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -30,6 +31,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import org.connectbot.sshlib.AuthResult
 import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.PublicKey
@@ -79,6 +81,13 @@ class RekeyTest {
         try {
             val result = connectInBackground(connection, backgroundScope, dispatcher)
             assertIs<ConnectResult.Success>(result)
+            val auth = backgroundScope.async(dispatcher) { connection.authenticatePassword("user", "pass") }
+            server.awaitUserauthRequest()
+            server.sendIgnore()
+            runCurrent()
+            assertEquals(0, server.rekeyCount.value)
+            server.sendUserauthSuccess()
+            assertIs<AuthResult.Success>(auth.await())
 
             server.sendIgnore()
             server.rekeyCount.first { it >= 1 }
@@ -110,6 +119,13 @@ class RekeyTest {
         try {
             val result = connectInBackground(connection, backgroundScope, dispatcher)
             assertIs<ConnectResult.Success>(result)
+            val auth = backgroundScope.async(dispatcher) { connection.authenticatePassword("user", "pass") }
+            server.awaitUserauthRequest()
+            server.sendIgnore()
+            runCurrent()
+            assertEquals(0, server.rekeyCount.value)
+            server.sendUserauthSuccess()
+            assertIs<AuthResult.Success>(auth.await())
 
             assertEquals(0, server.rekeyCount.value)
 

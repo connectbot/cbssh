@@ -609,6 +609,7 @@ internal class SshClientStateMachine(
 
     // Resolve configured state objects once. Queries always read KStateMachine's own activity.
     private val postAuthenticatedState = namedState("PostAuthenticated")
+    private val authenticatedState = postAuthenticatedState.states.single { it.name == "Authenticated" }
     private val waitingForKexInitState = namedState("WaitKexInit")
     private val disconnectedState = namedState("Disconnected")
     private val keyExchangeStates = arrayOf(
@@ -742,6 +743,9 @@ internal class SshClientStateMachine(
     suspend fun requestRekey(): Boolean = process(SshEvent.RekeyStarted)
 
     suspend fun unexpectedKexInit(description: String): Boolean = process(SshEvent.UnexpectedKexInit(description))
+
+    // PostAuthenticated also includes the states that wait for user authentication.
+    fun isAuthenticated(): Boolean = authenticatedState.isActive
 
     fun isPostAuthenticated(): Boolean = postAuthenticatedState.isActive
 

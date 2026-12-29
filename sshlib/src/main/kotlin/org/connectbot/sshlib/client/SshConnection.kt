@@ -1638,7 +1638,7 @@ class SshConnection(
         rekeyTimerJob?.cancel()
         rekeyTimerJob = connectionScope.launch {
             delay(rekeyIntervalMs)
-            if (!isRekeying && stateMachine.isPostAuthenticated()) {
+            if (!isRekeying && stateMachine.isAuthenticated()) {
                 connectionScope.launch {
                     try {
                         dispatchCommand("TimerRekey") { requestRekey() }
@@ -2087,7 +2087,6 @@ class SshConnection(
 
     private fun receiveServiceAccept(service: String) {
         logger.info("Service accepted: $service")
-        startRekeyTimer()
         pendingConnect?.complete(ConnectResult.Success)
         pendingConnect = null
     }
@@ -2100,6 +2099,7 @@ class SshConnection(
         logger.info("Authentication successful")
         authRequestPending = false
         packetIO.activateCompression()
+        startRekeyTimer()
         startKeepAlive()
         infoRequestChannel = null
     }
@@ -3305,7 +3305,7 @@ class SshConnection(
                 if (queuedPacket != null) packetsReceivedDuringRekey.removeFirst()
                 // Check the byte limit in the same owner operation as packet dispatch.
                 // Drain replayed packets before requesting another exchange; never await writes.
-                if (!isRekeying && !hasBufferedPackets && stateMachine.isPostAuthenticated() && (
+                if (!isRekeying && !hasBufferedPackets && stateMachine.isAuthenticated() && (
                         packetIO.bytesSentOnWire >= rekeyBytesLimit ||
                             packetIO.bytesReceivedOnWire >= rekeyBytesLimit
                         )
