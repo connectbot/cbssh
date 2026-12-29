@@ -53,7 +53,10 @@
           }
         ]
       },
-      "Workflow scripts"
+      {
+        "name": "Source provenance and workflow checks",
+        "aliases": ["Workflow scripts"]
+      }
     ]
   }
 }
