@@ -44,7 +44,7 @@ jobs:
   lean:
     name: Lean / Channel and JVM correspondence
     needs: preflight
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
       MISE_ENV: channel
@@ -134,7 +134,7 @@ jobs:
   cryptoverif:
     name: CryptoVerif / Proofs and Kotlin correspondence
     needs: preflight
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
       FIRST_SHARD: CryptoProofs
