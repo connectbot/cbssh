@@ -3,7 +3,7 @@
 # ConnectBot SSH Library
 
 [jvm]\
-[[Continuous Integration](https://img.shields.io/github/actions/workflow/status/connectbot/cbssh/ci.yml?branch=main&label=CI)](https://github.com/connectbot/cbssh/actions/workflows/ci.yml?query=branch%3Amain)[[Maven Central](https://img.shields.io/maven-central/v/org.connectbot.sshlib/sshlib?label=Maven%20Central&color=blue)](https://central.sonatype.com/artifact/org.connectbot.sshlib/sshlib)[[SLSA v1 Build Level 3](https://img.shields.io/badge/SLSA%20v1-Build%20Level%203-blue)](https://slsa.dev/spec/v1.0/levels#build-l3-hardened-builds)[[License](https://img.shields.io/github/license/connectbot/cbssh?label=License&color=blue)](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/LICENSE)[[Quality Gate Status](https://img.shields.io/sonar/quality_gate/connectbot_cbssh?server=https%3A%2F%2Fsonarcloud.io&label=Quality%20Gate)](https://sonarcloud.io/summary/overall?id=connectbot_cbssh)[[Coverage](https://img.shields.io/sonar/coverage/connectbot_cbssh?server=https%3A%2F%2Fsonarcloud.io&label=Coverage)](https://sonarcloud.io/summary/overall?id=connectbot_cbssh)
+[[Continuous Integration](https://img.shields.io/github/actions/workflow/status/connectbot/cbssh/ci.yml?branch=main&label=CI)](https://github.com/connectbot/cbssh/actions/workflows/ci.yml?query=branch%3Amain)[[Maven Central](https://img.shields.io/maven-central/v/org.connectbot.sshlib/sshlib?label=Maven%20Central&color=blue)](https://central.sonatype.com/artifact/org.connectbot.sshlib/sshlib)[[SLSA v1 Build Level 3](https://img.shields.io/badge/SLSA%20v1-Build%20Level%203-blue)](https://slsa.dev/spec/v1.0/levels#build-l3-hardened-builds)[[License](https://img.shields.io/github/license/connectbot/cbssh?label=License&color=blue)](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/LICENSE)[[Quality Gate Status](https://img.shields.io/sonar/quality_gate/connectbot_cbssh?server=https%3A%2F%2Fsonarcloud.io&label=Quality%20Gate)](https://sonarcloud.io/summary/overall?id=connectbot_cbssh)[[Coverage](https://img.shields.io/sonar/coverage/connectbot_cbssh?server=https%3A%2F%2Fsonarcloud.io&label=Coverage)](https://sonarcloud.io/summary/overall?id=connectbot_cbssh)
 
 ConnectBot SSH is a Kotlin client library for SSH connections, authentication, interactive shells, command execution, SFTP, and port forwarding. It uses coroutines, declarative protocol definitions, and explicit state machines.
 
@@ -43,9 +43,9 @@ The library supports a wide range of post-quantum and other modern SSH algorithm
 - 
    **MACs**: HMAC-SHA2 (including ETM variants)
 
-Hybrid post-quantum SSH includes ML-KEM-768/X25519 and SNTRUP761/X25519 key exchange (`mlkem768x25519-sha256` and `sntrup761x25519-sha512`) as well as ML-DSA-44/Ed25519 (`ssh-mldsa44-ed25519`) and ML-DSA-87/P-384 (`ssh-mldsa87-p384`) signatures with a compatible provider and peer. See [checking negotiated algorithms](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/ALGORITHMS.md#checking-negotiated-algorithms).
+Hybrid post-quantum SSH includes ML-KEM-768/X25519 and SNTRUP761/X25519 key exchange (`mlkem768x25519-sha256` and `sntrup761x25519-sha512`) as well as ML-DSA-44/Ed25519 (`ssh-mldsa44-ed25519`) and ML-DSA-87/P-384 (`ssh-mldsa87-p384`) signatures with a compatible provider and peer. See [checking negotiated algorithms](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/ALGORITHMS.md#checking-negotiated-algorithms).
 
-For a complete list of supported algorithms and their respective RFCs, see [docs/ALGORITHMS.md](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/ALGORITHMS.md).
+For a complete list of supported algorithms and their respective RFCs, see [docs/ALGORITHMS.md](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/ALGORITHMS.md).
 
 The defaults offer only encrypt-then-MAC (ETM) HMAC-SHA2 variants and exclude SHA-1 key exchange and MACs, CBC/3DES ciphers, and `ssh-rsa` host-key signatures. These legacy algorithms and non-ETM MACs remain available only through the explicit `kexAlgorithms`, `hostKeyAlgorithms`, `encryptionAlgorithms`, and `macAlgorithms` settings in `SshClientConfig`. RSA user authentication normally requires the server to advertise `rsa-sha2-256` or `rsa-sha2-512` through `server-sig-algs`. Explicitly including `ssh-rsa` in the configured host-key algorithm wishlist also permits the legacy RSA/SHA-1 signature when advertised, or as the base-key algorithm when that extension is absent.
 
@@ -67,7 +67,7 @@ dependencies {
 
 ### Build
 
-Published artifacts from the attested build pipeline include SLSA provenance and SBOM attestations. See [verifying build provenance](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/BUILD_PROVENANCE.md) for Maven/Gradle downloads, standard verification commands, and downstream build use.
+Published artifacts from the attested build pipeline include SLSA provenance and SBOM attestations. See [verifying build provenance](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/BUILD_PROVENANCE.md) for Maven/Gradle downloads, standard verification commands, and downstream build use.
 
 Building from source requires JDK 17 and a running Docker daemon for integration tests. The Gradle wrapper handles Gradle installation.
 
@@ -82,7 +82,7 @@ Building from source requires JDK 17 and a running Docker daemon for integration
 
 Run `./gradlew spotlessApply` to format code and `./gradlew spotlessCheck` to check it. Spotless uses google-java-format with four-space indentation for Java, including the JVM probes. Generated files and the verified Bouncy Castle sources are excluded.
 
-For Lean, use the [proof toolchain](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/sshlib/src/test/bytecode/README.md#how-to-run-the-checks). Exporting `LEAN` includes Lean in both Spotless commands. To format or check just the proof sources and their formatter, run the following from the repository root.
+For Lean, use the [proof toolchain](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/sshlib/src/test/bytecode/README.md#how-to-run-the-checks). Exporting `LEAN` includes Lean in both Spotless commands. To format or check just the proof sources and their formatter, run the following from the repository root.
 
 ```sh
 export MISE_ENV=channel
@@ -92,7 +92,7 @@ export LEAN="$(mise where github:leanprover/lean4)/bin/lean"
 ./gradlew leanFormatCheck
 ```
 
-The [Lean formatter](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/spotless/LeanFormat.lean) uses Lean's parser and pretty-printer to normalize spacing between tokens. It preserves line breaks and indentation, then checks that each edit parses to the same syntax tree before writing any files. If spacing would break the alignment of a multiline record, put the first field on its own line. CI runs `leanFormatCheck` in the Lean job.
+The [Lean formatter](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/spotless/LeanFormat.lean) uses Lean's parser and pretty-printer to normalize spacing between tokens. It preserves line breaks and indentation, then checks that each edit parses to the same syntax tree before writing any files. If spacing would break the alignment of a multiline record, put the first field on its own line. CI runs `leanFormatCheck` in the Lean job.
 
 ### Use the Test CLI Client
 
@@ -239,13 +239,13 @@ try {
 
 The library supports OpenSSH user and host certificates, CA trust, and KRL revocation checks.
 
-See [docs/SSH_CERTIFICATES.md](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/SSH_CERTIFICATES.md) for configuration and authentication examples.
+See [docs/SSH_CERTIFICATES.md](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/SSH_CERTIFICATES.md) for configuration and authentication examples.
 
 ### FIDO2 / Security Key Authentication
 
 The library supports authentication with `sk-ssh-ed25519@openssh.com` and `sk-ecdsa-sha2-nistp256@openssh.com` keys. Callers provide their own FIDO2 stack and surface the resulting assertion through the library's helpers.
 
-See [docs/SK_AUTH.md](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/SK_AUTH.md) for detailed implementation details and examples.
+See [docs/SK_AUTH.md](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/SK_AUTH.md) for detailed implementation details and examples.
 
 ### SSH Agent Forwarding
 
@@ -304,9 +304,9 @@ Run integration tests with: `./gradlew :sshlib:test` (requires Docker).
 
 ## Formal verification
 
-[The Lean checks](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/sshlib/src/test/bytecode/README.md) compare selected methods from the packaged JVM library with independent contracts for channel credit, SFTP request IDs, global replies, channel ownership, packet selection and directional key changes. They prove safety for arbitrarily long sequences of these operations under stated assumptions. [The channel request proof](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/sshlib/src/test/channel-refinement/README.md) also relates finite and infinite scheduled executions to an abstract SSH contract, including cancellation, shutdown and replies buffered during rekey.
+[The Lean checks](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/sshlib/src/test/bytecode/README.md) compare selected methods from the packaged JVM library with independent contracts for channel credit, SFTP request IDs, global replies, channel ownership, packet selection and directional key changes. They prove safety for arbitrarily long sequences of these operations under stated assumptions. [The channel request proof](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/sshlib/src/test/channel-refinement/README.md) also relates finite and infinite scheduled executions to an abstract SSH contract, including cancellation, shutdown and replies buffered during rekey.
 
-[The TLA+ checks](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/sshlib/src/test/resources/tla/PROOF_STRATEGY.md) compare Kotlin transitions, coroutine schedules and observable effects with bounded SSH and SFTP models. [The CryptoVerif proofs](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/sshlib/src/test/cryptoverif/PROOF_STRATEGY.md) connect selected hybrid key exchanges, key installation and authenticated traffic in both directions under explicit cryptographic assumptions. Each combined proof covers one exchange. A separate model checks a strict rekey transition. A test peer independently computes shared secrets, traffic keys and protected packets. The replay compares successful and rejected model traces with Kotlin through the initial exchange and two rekeys. Review the [assumptions](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/sshlib/src/test/cryptoverif/reviewed.tsv) and [symbolic bounds](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/sshlib/src/test/cryptoverif/reviewed-bounds.tsv) when changing a protocol model.
+[The TLA+ checks](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/sshlib/src/test/resources/tla/PROOF_STRATEGY.md) compare Kotlin transitions, coroutine schedules and observable effects with bounded SSH and SFTP models. [The CryptoVerif proofs](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/sshlib/src/test/cryptoverif/PROOF_STRATEGY.md) connect selected hybrid key exchanges, key installation and authenticated traffic in both directions under explicit cryptographic assumptions. Each combined proof covers one exchange. A separate model checks a strict rekey transition. A test peer independently computes shared secrets, traffic keys and protected packets. The replay compares successful and rejected model traces with Kotlin through the initial exchange and two rekeys. Review the [assumptions](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/sshlib/src/test/cryptoverif/reviewed.tsv) and [symbolic bounds](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/sshlib/src/test/cryptoverif/reviewed-bounds.tsv) when changing a protocol model.
 
 CI requires the same SHA-256 digests for the `protocol` and `sshlib` JARs across all verification jobs and checks the staged JARs again before publication. These checks do not establish whole-JVM refinement or end-to-end security for every library configuration or execution.
 
@@ -322,19 +322,19 @@ CI requires the same SHA-256 digests for the `protocol` and `sshlib` JARs across
 ## Documentation
 
 - 
-   [Changelog](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/CHANGELOG.md)
+   [Changelog](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/CHANGELOG.md)
 - 
-   [Supported algorithms](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/ALGORITHMS.md)
+   [Supported algorithms](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/ALGORITHMS.md)
 - 
-   [Security Key authentication](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/SK_AUTH.md)
+   [Security Key authentication](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/SK_AUTH.md)
 - 
-   [Integration testing](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/agents/testing.md)
+   [Integration testing](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/agents/testing.md)
 
 ## License
 
-cbssh is licensed under the [Apache License 2.0](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/LICENSE).
+cbssh is licensed under the [Apache License 2.0](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/LICENSE).
 
-The test-only SSH exchange and traffic models are based on [CryptoVerif 2.13](https://bblanche.gitlabpages.inria.fr/cryptoverif/) under [CeCILL-B](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/third_party/cryptoverif/LICENSE). Copyright (C) ENS, CNRS, INRIA, MPI-SP, 2005-2026. See the [credits and modification notice](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/third_party/cryptoverif/README.md).
+The test-only SSH exchange and traffic models are based on [CryptoVerif 2.13](https://bblanche.gitlabpages.inria.fr/cryptoverif/) under [CeCILL-B](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/third_party/cryptoverif/LICENSE). Copyright (C) ENS, CNRS, INRIA, MPI-SP, 2005-2026. See the [credits and modification notice](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/third_party/cryptoverif/README.md).
 
 ## Copyright
 
@@ -342,7 +342,7 @@ Copyright 2019-2026, [Kenny Root](https://github.com/kruton/)
 
 ### Optional WebAuthn adapter
 
-Use `org.connectbot.sshlib:sshlib-webauthn` at the same version as `sshlib` for Android Credential Manager request/response JSON handling. The core library does not depend on JSON. See [WebAuthn integration](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/docs/SK_AUTH.md#webauthn--android-credential-manager).
+Use `org.connectbot.sshlib:sshlib-webauthn` at the same version as `sshlib` for Android Credential Manager request/response JSON handling. The core library does not depend on JSON. See [WebAuthn integration](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/docs/SK_AUTH.md#webauthn--android-credential-manager).
 
 ## Packages
 
@@ -359,7 +359,7 @@ Use `org.connectbot.sshlib:sshlib-webauthn` at the same version as `sshlib` for 
 
 Changes since v0.7.0.
 
-[Compare source versions](https://github.com/connectbot/cbssh/compare/v0.7.0...fb977e0369b73ca97387db3dcd789e86c10748bc)
+[Compare source versions](https://github.com/connectbot/cbssh/compare/v0.7.0...b38accb6a648841b9e89ea4472dd46e85372c94a)
 
 ### SSH
 
@@ -398,5 +398,5 @@ Changes for library users since `0.7.0`.
 [0.3.1]: https://github.com/connectbot/cbssh/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/connectbot/cbssh/compare/v0.2.1...v0.3.0
 
-[View changelog](https://github.com/connectbot/cbssh/blob/fb977e0369b73ca97387db3dcd789e86c10748bc/CHANGELOG.md)
+[View changelog](https://github.com/connectbot/cbssh/blob/b38accb6a648841b9e89ea4472dd46e85372c94a/CHANGELOG.md)
 <!-- END DOCS API CHANGES -->
