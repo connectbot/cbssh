@@ -87,7 +87,7 @@ dependencies:
             - 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
     'connectbot/actions@main':
         ref: 'main'
-        commit: 'sha1-28ad12380a51ea1fb89093429d2769e174947193'
+        commit: 'sha1-8122574eef4c27cf0f7d44afdc24c0c6b5d766b3'
         owner_id: 5605419
         repo_id: 1369420724
         uses:
