@@ -2,13 +2,51 @@
 
 ## [Unreleased][Unreleased]
 
-Changes for library users since `0.6.17`.
+Changes for library users since `0.7.0`.
+
+## [0.7.0][0.7.0]
+
+Changes for library users since `0.6.18`.
+
+### Added
+
+- Added support for OpenSSH composite user and host certificates
+  (`ssh-mldsa44-ed25519-cert` and `ssh-mldsa87-p384-cert`). Both require
+  a provider for the corresponding signature algorithm. Host certificate
+  negotiation remains opt-in.
+- Added support for WebAuthn assertions from ES384 (P-384) security keys
+  in `sshlib-webauthn`.
+
+### Changed
+
+- Updated the default algorithm order to match OpenSSH 10.7. Hybrid key
+  exchanges still come first, followed by P-384 and P-521 ahead of
+  Curve25519 and P-256. The client now prefers P-384 and P-521 for
+  classical host keys and P-384 for security keys.
 
 ### Fixed
 
-- Reassemble forwarded agent requests that arrive in more than one packet.
-  OpenSSH clients reported `agent refused operation` at random and could
-  not log in with a forwarded key.
+- Delayed automatic rekeying until login completes. This prevents OpenSSH
+  from rejecting authentication when a large certificate triggers the
+  rekey threshold. Servers can still initiate a rekey during login.
+
+## [0.6.18][0.6.18]
+
+Changes for library users since `0.6.17`.
+
+### Added
+
+- Added `ConnectResult.AlgorithmMismatch.legacyOffer()` to suggest the
+  minimum exceptions to the default policy needed for a legacy server.
+
+### Fixed
+
+- Reassembled forwarded agent requests split across packets, fixing
+  intermittent `agent refused operation` errors when using a forwarded key.
+- Retried rejected RSA probes with the other advertised RSA SHA-2 algorithm
+  when client policy permits it. This restores login on OpenSSH versions
+  before 9.6 that advertise both algorithms but accept only one
+  (connectbot/connectbot#2822).
 
 ## [0.6.17][0.6.17]
 
@@ -479,7 +517,9 @@ Changes for library users since `0.2.1`.
 - Limited zlib decompression output per packet to reduce decompression-bomb
   denial-of-service risk.
 
-[Unreleased]: https://github.com/connectbot/cbssh/compare/v0.6.17...main
+[Unreleased]: https://github.com/connectbot/cbssh/compare/v0.7.0...main
+[0.7.0]: https://github.com/connectbot/cbssh/compare/v0.6.18...v0.7.0
+[0.6.18]: https://github.com/connectbot/cbssh/compare/v0.6.17...v0.6.18
 [0.6.17]: https://github.com/connectbot/cbssh/compare/v0.6.16...v0.6.17
 [0.6.16]: https://github.com/connectbot/cbssh/compare/v0.6.15...v0.6.16
 [0.6.15]: https://github.com/connectbot/cbssh/compare/v0.6.14...v0.6.15
