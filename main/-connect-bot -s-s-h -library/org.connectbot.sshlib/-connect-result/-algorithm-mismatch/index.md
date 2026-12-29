@@ -16,3 +16,9 @@ data class [AlgorithmMismatch](index.md)(val message: [String](https://kotlinlan
 | Name | Summary |
 |---|---|
 | [message](message.md) | [jvm]<br>val [message](message.md): [String](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html) |
+
+## Functions
+
+| Name | Summary |
+|---|---|
+| [legacyOffer](legacy-offer.md) | [jvm]<br>fun [legacyOffer](legacy-offer.md)(): [LegacyOffer](../../-legacy-offer/index.md)?<br>Resolve device-supported legacy options off the UI thread. No connection or policy is changed. |

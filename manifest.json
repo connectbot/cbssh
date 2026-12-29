@@ -3,20 +3,56 @@
   "versions": {
     "main": {
       "published": {
-        "commit": "62804cb3bc8d034b54a1663dadd268b6247f216d",
-        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
+        "commit": "fb977e0369b73ca97387db3dcd789e86c10748bc",
+        "config": "fc939fc2ba16f031f4508512f9adb09793f76ad73993ac8bc91496dd9ee04cf7",
         "policy": 1
       },
       "attempt": {
-        "commit": "62804cb3bc8d034b54a1663dadd268b6247f216d",
-        "config": "dcb483c3cb7295efc77a1d97ced39989dfe5f4e410d1df6903f88776a6c3b530",
+        "commit": "fb977e0369b73ca97387db3dcd789e86c10748bc",
+        "config": "fc939fc2ba16f031f4508512f9adb09793f76ad73993ac8bc91496dd9ee04cf7",
         "policy": 1,
         "status": "success"
       }
     },
-    "v0.7.0": {},
-    "v0.6.18": {},
-    "v0.6.17": {},
+    "v0.7.0": {
+      "published": {
+        "commit": "fa237e3befec6095acc8e5978e6f535359a11c17",
+        "config": "fc939fc2ba16f031f4508512f9adb09793f76ad73993ac8bc91496dd9ee04cf7",
+        "policy": 1
+      },
+      "attempt": {
+        "commit": "fa237e3befec6095acc8e5978e6f535359a11c17",
+        "config": "fc939fc2ba16f031f4508512f9adb09793f76ad73993ac8bc91496dd9ee04cf7",
+        "policy": 1,
+        "status": "success"
+      }
+    },
+    "v0.6.18": {
+      "published": {
+        "commit": "f4cf9c7d138468576eb47eec6155ab7f069cb39c",
+        "config": "fc939fc2ba16f031f4508512f9adb09793f76ad73993ac8bc91496dd9ee04cf7",
+        "policy": 1
+      },
+      "attempt": {
+        "commit": "f4cf9c7d138468576eb47eec6155ab7f069cb39c",
+        "config": "fc939fc2ba16f031f4508512f9adb09793f76ad73993ac8bc91496dd9ee04cf7",
+        "policy": 1,
+        "status": "success"
+      }
+    },
+    "v0.6.17": {
+      "published": {
+        "commit": "f07552883680b6a7ed8e2f5a8089b03bce3f1949",
+        "config": "fc939fc2ba16f031f4508512f9adb09793f76ad73993ac8bc91496dd9ee04cf7",
+        "policy": 1
+      },
+      "attempt": {
+        "commit": "f07552883680b6a7ed8e2f5a8089b03bce3f1949",
+        "config": "fc939fc2ba16f031f4508512f9adb09793f76ad73993ac8bc91496dd9ee04cf7",
+        "policy": 1,
+        "status": "success"
+      }
+    },
     "v0.6.16": {
       "published": {
         "commit": "aeb886b11efdb5b93735ace93338e88152abc12d",

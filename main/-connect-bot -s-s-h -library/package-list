@@ -87,6 +87,7 @@ $dokka.location:org.connectbot.sshlib.sk/SkSignatureBlob/FLAG_USER_PRESENCE/#/Po
 $dokka.location:org.connectbot.sshlib.sk/SkSignatureBlob/FLAG_USER_VERIFICATION/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib.sk/-sk-signature-blob/-f-l-a-g_-u-s-e-r_-v-e-r-i-f-i-c-a-t-i-o-n.html
 $dokka.location:org.connectbot.sshlib.sk/SkSignatureBlob/pack/#org.connectbot.sshlib.sk.SkAlgorithm#kotlin.ByteArray#kotlin.Byte#kotlin.UInt/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib.sk/-sk-signature-blob/pack.html
 $dokka.location:org.connectbot.sshlib.sk/SkSignatureBlob/packWebAuthn/#kotlin.ByteArray#kotlin.ByteArray#kotlin.ByteArray#kotlin.String/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib.sk/-sk-signature-blob/pack-web-authn.html
+$dokka.location:org.connectbot.sshlib.sk/SkSignatureBlob/packWebAuthn/#org.connectbot.sshlib.sk.SkAlgorithm#kotlin.ByteArray#kotlin.ByteArray#kotlin.ByteArray#kotlin.String/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib.sk/-sk-signature-blob/pack-web-authn.html
 $dokka.location:org.connectbot.sshlib.transport////PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib.transport/index.html
 $dokka.location:org.connectbot.sshlib.transport/AddressResolver///PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib.transport/-address-resolver/index.html
 $dokka.location:org.connectbot.sshlib.transport/AddressResolver/resolve/#kotlin.String/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib.transport/-address-resolver/resolve.html
@@ -220,6 +221,7 @@ $dokka.location:org.connectbot.sshlib/CertificateAuthorityVerifier/CertificateAu
 $dokka.location:org.connectbot.sshlib/CertificateAuthorityVerifier/verify/#org.connectbot.sshlib.PublicKey/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-certificate-authority-verifier/verify.html
 $dokka.location:org.connectbot.sshlib/ConnectResult.AlgorithmMismatch///PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connect-result/-algorithm-mismatch/index.html
 $dokka.location:org.connectbot.sshlib/ConnectResult.AlgorithmMismatch/AlgorithmMismatch/#kotlin.String/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connect-result/-algorithm-mismatch/-algorithm-mismatch.html
+$dokka.location:org.connectbot.sshlib/ConnectResult.AlgorithmMismatch/legacyOffer/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connect-result/-algorithm-mismatch/legacy-offer.html
 $dokka.location:org.connectbot.sshlib/ConnectResult.AlgorithmMismatch/message/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connect-result/-algorithm-mismatch/message.html
 $dokka.location:org.connectbot.sshlib/ConnectResult.HostKeyRejected///PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connect-result/-host-key-rejected/index.html
 $dokka.location:org.connectbot.sshlib/ConnectResult.HostKeyRejected/HostKeyRejected/#org.connectbot.sshlib.PublicKey/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-connect-result/-host-key-rejected/-host-key-rejected.html
@@ -278,6 +280,10 @@ $dokka.location:org.connectbot.sshlib/KnownHostsVerifier/KnownHostsVerifier/#jav
 $dokka.location:org.connectbot.sshlib/KnownHostsVerifier/KnownHostsVerifier/#java.io.File#kotlin.String#kotlin.Int/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-known-hosts-verifier/-known-hosts-verifier.html
 $dokka.location:org.connectbot.sshlib/KnownHostsVerifier/KnownHostsVerifier/#java.io.File#kotlin.String#org.connectbot.sshlib.SshKeyRevocationList/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-known-hosts-verifier/-known-hosts-verifier.html
 $dokka.location:org.connectbot.sshlib/KnownHostsVerifier/verify/#org.connectbot.sshlib.PublicKey/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-known-hosts-verifier/verify.html
+$dokka.location:org.connectbot.sshlib/LegacyOffer///PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-legacy-offer/index.html
+$dokka.location:org.connectbot.sshlib/LegacyOffer/additions/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-legacy-offer/additions.html
+$dokka.location:org.connectbot.sshlib/LegacyOffer/category/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-legacy-offer/category.html
+$dokka.location:org.connectbot.sshlib/LegacyOffer/minimumDhBits/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-legacy-offer/minimum-dh-bits.html
 $dokka.location:org.connectbot.sshlib/PingResult.Failure///PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ping-result/-failure/index.html
 $dokka.location:org.connectbot.sshlib/PingResult.Failure/Failure/#kotlin.Throwable/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ping-result/-failure/-failure.html
 $dokka.location:org.connectbot.sshlib/PingResult.Failure/cause/#/PointingToDeclaration/-connect-bot -s-s-h -library/org.connectbot.sshlib/-ping-result/-failure/cause.html
