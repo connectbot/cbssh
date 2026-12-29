@@ -25,6 +25,7 @@ import org.connectbot.sshlib.crypto.MldsaAlgorithm
 import org.connectbot.sshlib.crypto.SignatureEntry
 import org.connectbot.sshlib.crypto.certificateAlgorithm
 import org.connectbot.sshlib.crypto.certificateSignatureAlgorithm
+import org.connectbot.sshlib.crypto.isCertificateAlgorithm
 import org.connectbot.sshlib.protocol.AsciiString
 import org.connectbot.sshlib.protocol.SshPublicKey
 import org.connectbot.sshlib.protocol.SshRsaPublicKeyBlob
@@ -77,7 +78,7 @@ class SshCryptoPolicy private constructor(
 ) {
     internal fun acceptsKey(blob: ByteArray, category: AlgorithmCategory): Boolean = try {
         val type = AsciiString(ByteBufferKaitaiStream(blob)).apply { _read() }.value()
-        if (type.endsWith("-cert-v01@openssh.com")) {
+        if (type.isCertificateAlgorithm()) {
             val cert = SshCertificate.decode(blob)
             val signature = SshSignature(ByteBufferKaitaiStream(cert.signature)).apply { _read() }
             val authorityAlgorithm = signature.algorithmName()

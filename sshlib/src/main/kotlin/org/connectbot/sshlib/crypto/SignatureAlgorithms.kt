@@ -33,7 +33,7 @@ internal fun signatureVerificationAlgorithm(signatureAlgorithm: String): String 
 }
 
 /** Match a wire signature to the negotiated algorithm without allowing RSA hash substitution. */
-internal fun signatureMatchesNegotiatedAlgorithm(signatureAlgorithm: String, negotiatedAlgorithm: String): Boolean = !negotiatedAlgorithm.endsWith(CERTIFICATE_SUFFIX) &&
+internal fun signatureMatchesNegotiatedAlgorithm(signatureAlgorithm: String, negotiatedAlgorithm: String): Boolean = !negotiatedAlgorithm.isCertificateAlgorithm() &&
     signatureVerificationAlgorithm(signatureAlgorithm) == negotiatedAlgorithm
 
 /** Check key compatibility independently of the negotiated signature/hash choice. */

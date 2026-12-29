@@ -89,6 +89,7 @@ import org.connectbot.sshlib.crypto.SshPrivateKey
 import org.connectbot.sshlib.crypto.SshPublicKeyEncoder
 import org.connectbot.sshlib.crypto.certificateAlgorithm
 import org.connectbot.sshlib.crypto.certificateSignatureAlgorithm
+import org.connectbot.sshlib.crypto.isCertificateAlgorithm
 import org.connectbot.sshlib.crypto.verifyHostKeyProofs
 import org.connectbot.sshlib.kaitaiParseFailureOrNull
 import org.connectbot.sshlib.protocol.AsciiString
@@ -1157,7 +1158,7 @@ class SshConnection(
 
     private fun authenticationAlgorithm(key: AuthPublicKey): String? {
         val type = keyBlobAlgorithmName(key.publicKeyBlob)
-        if (type?.endsWith(CERTIFICATE_SUFFIX) == true) SshCertificate.decode(key.publicKeyBlob).toAuthPublicKey()
+        if (type?.isCertificateAlgorithm() == true) SshCertificate.decode(key.publicKeyBlob).toAuthPublicKey()
         if (cryptoPolicy?.acceptsKey(key.publicKeyBlob, AlgorithmCategory.PUBKEY) == false) {
             onAlgorithmWarning(AlgorithmPolicyWarning(AlgorithmCategory.PUBKEY, key.algorithmName, AlgorithmPolicyWarningReason.RSA_TOO_SMALL))
             return null
@@ -1194,7 +1195,7 @@ class SshConnection(
             else -> return null
         }
         if (!needsRsaProbeFallback || alternate !in serverSigAlgs.orEmpty()) return null
-        val request = if (selected.endsWith(CERTIFICATE_SUFFIX)) certificateAlgorithm(alternate) ?: return null else alternate
+        val request = if (selected.isCertificateAlgorithm()) certificateAlgorithm(alternate) ?: return null else alternate
         val allowed = pubkeyAlgorithms.split(',')
         return request.takeIf {
             if (restrictPubkeyAlgorithms) it in allowed else allowed.any { name -> certificateSignatureAlgorithm(name) == alternate }
@@ -2515,7 +2516,7 @@ class SshConnection(
             val sid = sessionId?.copyOf() ?: return
             val authenticatedKey = serverHostKeyBlob?.copyOf() ?: return
             val negotiated = initialHostKeyAlgorithm ?: return
-            if (keyBlobAlgorithmName(authenticatedKey)?.endsWith(CERTIFICATE_SUFFIX) == true) return
+            if (keyBlobAlgorithmName(authenticatedKey)?.isCertificateAlgorithm() == true) return
             hostKeyUpdates.receive {
                 connectionScope.launch {
                     try {

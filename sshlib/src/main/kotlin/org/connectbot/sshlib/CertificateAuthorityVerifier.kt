@@ -55,7 +55,7 @@ internal fun verifyHostCertificate(
 
 internal fun validCertificateSignature(certificate: SshCertificate): Boolean {
     val algorithm = AsciiString(ByteBufferKaitaiStream(certificate.signature)).apply { _read() }.value()
-    if (algorithm !in setOf("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "rsa-sha2-256", "rsa-sha2-512")) return false
+    if (algorithm !in setOf("ssh-mldsa44-ed25519", "ssh-mldsa87-p384", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "rsa-sha2-256", "rsa-sha2-512")) return false
     return SignatureVerifier.verifyWithKeyType(certificate.signatureKey.encoded, certificate.signature, certificate.signedBytes)
 }
 

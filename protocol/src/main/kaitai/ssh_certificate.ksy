@@ -4,6 +4,8 @@ meta:
   imports:
     - ascii_string
     - byte_string
+    - ssh_mldsa_public_key_blob
+    - ssh_mldsa_p384_public_key_blob
     - ssh_rsa_public_key_blob
     - ssh_ed25519_public_key_blob
     - ecdsa_public_key_blob
@@ -20,6 +22,8 @@ seq:
     type:
       switch-on: algorithm_name.value
       cases:
+        '"ssh-mldsa44-ed25519-cert"': ssh_mldsa_public_key_blob(1344)
+        '"ssh-mldsa87-p384-cert"': ssh_mldsa_p384_public_key_blob
         '"ssh-rsa-cert-v01@openssh.com"': ssh_rsa_public_key_blob
         '"ssh-ed25519-cert-v01@openssh.com"': ssh_ed25519_public_key_blob
         '"ecdsa-sha2-nistp256-cert-v01@openssh.com"': ecdsa_public_key_blob

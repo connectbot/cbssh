@@ -19,6 +19,7 @@ package org.connectbot.sshlib
 
 import org.connectbot.sshlib.crypto.KexEntry
 import org.connectbot.sshlib.crypto.SignatureEntry
+import org.connectbot.sshlib.crypto.certificateSignatureAlgorithm
 
 /**
  * Negotiated algorithm details for an established SSH connection.
@@ -45,5 +46,5 @@ data class ConnectionInfo(
 
     /** True for a negotiated hybrid or standalone post-quantum server host key, independent of key exchange. */
     val isServerHostKeyPostQuantum: Boolean
-        get() = SignatureEntry.fromSshName(serverHostKeyAlgorithm)?.isPostQuantum == true
+        get() = SignatureEntry.fromSshName(certificateSignatureAlgorithm(serverHostKeyAlgorithm))?.isPostQuantum == true
 }

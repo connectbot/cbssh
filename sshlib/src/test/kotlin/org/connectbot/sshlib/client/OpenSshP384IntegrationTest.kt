@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeout
 import org.connectbot.sshlib.AuthHandler
 import org.connectbot.sshlib.AuthPublicKey
 import org.connectbot.sshlib.AuthResult
+import org.connectbot.sshlib.CertificateAuthorityVerifier
 import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.KeyboardInteractiveCallback
@@ -56,6 +57,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -102,6 +104,41 @@ internal class OpenSshP384IntegrationTest {
         val imported = SshKeys.decodePemPrivateKey(privateKey, passphrase)
         assertEquals(publicLine(imported), shell("cut -d' ' -f1,2 $file.pub"))
         authenticate(imported, SignatureChange.NONE)
+    }
+
+    @ParameterizedTest
+    @EnumSource(MldsaAlgorithm::class, names = ["MLDSA44_ED25519", "MLDSA87_P384"])
+    fun `composite host and user certificates interoperate with OpenSSH`(algorithm: MldsaAlgorithm) = withMldsaTestProvider { provider ->
+        val pair = KeyPairGenerator.getInstance(algorithm.jcaName, provider).generateKeyPair()
+        val key = SshSigning.encodePublicKey(pair)
+        val name = algorithm.sshName
+        val path = "/tmp/$name"
+        val line = "$name ${Base64.getEncoder().encodeToString(key.publicKeyBlob)}"
+        val host = SshCertificate.decode(
+            shell(
+                "echo '$line' > $path.pub && ssh-keygen -q -t ${name.removePrefix("ssh-")} -N '' -f $path-ca && " +
+                    "ssh-keygen -q -s $path-ca -I host -h -n example.com $path.pub && cat $path-cert.pub",
+            ),
+        )
+        assertEquals("$name-cert", host.algorithmName)
+        assertEquals(name, host.signatureKey.type)
+        val verifier = CertificateAuthorityVerifier("example.com", listOf(host.signatureKey))
+        val certified = PublicKey(host.algorithmName, host.encoded)
+        runBlocking {
+            assertTrue(verifier.verify(certified))
+            assertFalse(verifier.verify(certified.copy(encoded = host.encoded.apply { this[lastIndex]++ })))
+        }
+        val data = "exchange hash".toByteArray()
+        val signature = SshSigning.signWithKeyPair(host.algorithmName, pair, data)
+        assertTrue(SignatureVerifier.verify(host.encoded, signature, data, host.algorithmName))
+        assertFalse(SignatureVerifier.verify(host.encoded, signature, data, name))
+        val user = SshCertificate.decode(
+            shell(
+                "sed 's/^/cert-authority /' $path-ca.pub >> /home/testuser/.ssh/authorized_keys && " +
+                    "ssh-keygen -q -s $path-ca -I user -n testuser $path.pub && cat $path-cert.pub",
+            ),
+        )
+        authenticate(user.toAuthPublicKey(), SignatureChange.NONE) { SshSigning.signWithKeyPair(user.algorithmName, pair, it) }
     }
 
     enum class SignatureChange { NONE, MLDSA, ECDSA }
@@ -157,7 +194,7 @@ internal class OpenSshP384IntegrationTest {
 
     private fun authenticate(identity: AuthPublicKey, change: SignatureChange, sign: (ByteArray) -> ByteArray) = runBlocking {
         val line = "${identity.algorithmName} ${Base64.getEncoder().encodeToString(identity.publicKeyBlob)}"
-        shell("echo '$line' >> /home/testuser/.ssh/authorized_keys")
+        if (!identity.algorithmName.endsWith("-cert")) shell("echo '$line' >> /home/testuser/.ssh/authorized_keys")
         val pinned = Base64.getDecoder().decode(shell("cut -d' ' -f2 /etc/ssh/host.pub"))
         var verified = 0
         val client = SshClient(
@@ -205,7 +242,7 @@ internal class OpenSshP384IntegrationTest {
                     return signature
                 }
             }
-            val result = client.authenticate("testuser", handler)
+            val result = withTimeout(30_000) { client.authenticate("testuser", handler) }
             assertTrue(signed)
             if (change == SignatureChange.NONE) {
                 assertIs<AuthResult.Success>(result)

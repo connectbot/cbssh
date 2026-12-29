@@ -1,5 +1,9 @@
 # OpenSSH Certificate Authentication
 
+Composite user and host certificates (`ssh-mldsa44-ed25519-cert` and
+`ssh-mldsa87-p384-cert`) require a provider for the corresponding composite
+signature. Host certificate negotiation remains opt-in.
+
 OpenSSH v01 user and host certificates are supported for Ed25519, RSA, and
 ECDSA (P-256/P-384/P-521). SK-Ed25519 and SK-ECDSA user certificates work through
 `AuthHandler` with an application-provided signer. Certificates are issued outside
@@ -72,7 +76,7 @@ val verifier = CertificateAuthorityVerifier(
 
 Both built-in verifiers check the CA signature, host certificate type, validity,
 hostname principal, critical options, and configured revocations. CA signatures
-must use Ed25519, ECDSA, or RSA/SHA-2. `KnownHostsVerifier` supports `@revoked`,
+must use a supported composite, Ed25519, ECDSA, or RSA/SHA-2. `KnownHostsVerifier` supports `@revoked`,
 negated host patterns, and `[hostname]:port` entries. Unknown host critical options
 are rejected; unknown noncritical extensions are ignored. Certificate-authenticated
 connections do not learn raw host keys through the host-key update extension.
