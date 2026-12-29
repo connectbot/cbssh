@@ -112,7 +112,7 @@ class FakeSshServer(
 
     private lateinit var serverIo: PacketIO
     private lateinit var clientVersionStr: String
-    private val serverVersionStr = "SSH-2.0-FakeServer_1.0"
+    var serverVersionStr = "SSH-2.0-FakeServer_1.0"
     private val writeMutex = Mutex()
 
     private var sessionId: ByteArray? = null
