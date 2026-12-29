@@ -121,7 +121,9 @@ internal class SshClientStateMachine(
         object AuthorizeConnectionPacket : SshEvent()
         object AuthorizeExtInfo : SshEvent()
         object Disconnect : SshEvent()
-        object RekeyStarted : SshEvent()
+        object PeerRekey : SshEvent()
+        object ByteLimitRekey : SshEvent()
+        object TimerRekey : SshEvent()
         data class UnexpectedKexInit(val description: String) : SshEvent()
     }
 
@@ -203,6 +205,18 @@ internal class SshClientStateMachine(
                 onEntry { callbacks.onStateEnter("Authenticated") }
                 onExit { callbacks.onStateExit("Authenticated") }
 
+                formalTransition<SshEvent.ByteLimitRekey>(
+                    id = SshTransitionId.BYTE_LIMIT_REKEY,
+                    targetState = waitKexInit,
+                    origins = localCommand,
+                    effects = setOf(SshEffect.REKEY_STARTED, SshEffect.SEND_KEX_INIT),
+                ) { startRekey() }
+                formalTransition<SshEvent.TimerRekey>(
+                    id = SshTransitionId.TIMER_REKEY,
+                    targetState = waitKexInit,
+                    origins = setOf(SshEventOrigin.TIMER),
+                    effects = setOf(SshEffect.REKEY_STARTED, SshEffect.SEND_KEX_INIT),
+                ) { startRekey() }
                 formalTransition<SshEvent.AuthorizeAuthenticatedPacket>(
                     id = SshTransitionId.AUTHORIZE_AUTHENTICATED_PACKET,
                     origins = parsedPacket,
@@ -288,15 +302,12 @@ internal class SshClientStateMachine(
                 historyType = HistoryType.DEEP,
             )
 
-            formalTransition<SshEvent.RekeyStarted>(
-                id = SshTransitionId.REKEY_STARTED,
+            formalTransition<SshEvent.PeerRekey>(
+                id = SshTransitionId.PEER_REKEY,
                 targetState = waitKexInit,
-                origins = setOf(SshEventOrigin.LOCAL_COMMAND, SshEventOrigin.PARSED_PACKET, SshEventOrigin.TIMER),
+                origins = parsedPacket,
                 effects = setOf(SshEffect.REKEY_STARTED, SshEffect.SEND_KEX_INIT),
-            ) {
-                callbacks.rekeyStarted()
-                callbacks.sendKexInit()
-            }
+            ) { startRekey() }
             formalTransition<SshEvent.AuthorizeExtInfo>(
                 id = SshTransitionId.AUTHORIZE_POST_AUTH_EXT_INFO,
                 origins = parsedPacket,
@@ -740,7 +751,16 @@ internal class SshClientStateMachine(
 
     suspend fun disconnect(): Boolean = process(SshEvent.Disconnect)
 
-    suspend fun requestRekey(): Boolean = process(SshEvent.RekeyStarted)
+    private suspend fun startRekey() {
+        callbacks.rekeyStarted()
+        callbacks.sendKexInit()
+    }
+
+    suspend fun receivePeerRekey(): Boolean = process(SshEvent.PeerRekey)
+
+    suspend fun requestByteLimitRekey(): Boolean = process(SshEvent.ByteLimitRekey)
+
+    suspend fun requestTimerRekey(): Boolean = process(SshEvent.TimerRekey)
 
     suspend fun unexpectedKexInit(description: String): Boolean = process(SshEvent.UnexpectedKexInit(description))
 

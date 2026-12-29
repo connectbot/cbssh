@@ -5,6 +5,10 @@ Agent	Allow,Open,Ask	Throw,Close	-	Stop
 Agent	Allow,Open,Ask	Return,Stop	-	-
 Agent	Allow,Open,Ask,Again	Return,Close	-	Stop
 Agent	Allow,Open,Ask,WriteFault	-	-	Stop
+Authentication	Password,ByteLimit	-	-	Success,Stop
+Authentication	Password	ByteLimit,Reject	-	Retry,Success,Stop
+Authentication	Password,LoginDelay	-	-	Success,BeforeDeadline,Deadline,Stop
+Authentication	Password,LoginDelay,Reject,Retry	-	-	Success,BeforeDeadline,Deadline,Stop
 Authentication	Password,Overlap	Rekey,Success	-	Stop
 Authentication	Password,Overlap	Rekey,Reject	-	Stop
 Authentication	Keyboard,Overlap,Challenge	Answer,Cancel,Rekey	-	Reject,Retry,Success,Stop

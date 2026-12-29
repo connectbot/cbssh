@@ -156,7 +156,7 @@ NoChannelsBeforeAuthentication ==
 
 RekeyTransitionsPreserveChannels ==
     activeChannel = 0 /\
-        (event = "RekeyStarted" \/ rekeying \/ "RekeyComplete" \in effects) =>
+        (event \in {"PeerRekey","ByteLimitRekey","TimerRekey"} \/ rekeying \/ "RekeyComplete" \in effects) =>
             channels = previousChannels
 
 AuthenticatedRekeyChannelGuardsRemainEnabled ==
@@ -202,8 +202,17 @@ AuthenticationSuccessIsGuarded ==
 AuthenticationPacketIsGuarded ==
     event = "AuthorizeAuthenticationPacket" => previousState = "Authenticating"
 
+AutomaticRekeyRequiresAuthentication ==
+    /\ event \in {"ByteLimitRekey","TimerRekey"} =>
+        /\ previousState = "Authenticated"
+        /\ authenticationEstablished
+        /\ ~previousAuthRequestPending
+    /\ event = "ByteLimitRekey" => origin = "LocalCommand"
+    /\ event = "TimerRekey" => origin = "Timer"
+    /\ event = "PeerRekey" => origin = "ParsedPacket"
+
 RekeyStartIsWellFormed ==
-    event = "RekeyStarted" =>
+    event \in {"PeerRekey","ByteLimitRekey","TimerRekey"} =>
         /\ previousState \in PostAuthenticatedStates
         /\ state = "WaitKexInit"
         /\ history = previousState

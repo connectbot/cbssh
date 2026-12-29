@@ -155,7 +155,11 @@ internal object SystemReplay {
 
             "AuthenticationFailure" -> machine.authenticationFailure()
 
-            "RekeyStarted" -> machine.requestRekey()
+            "PeerRekey" -> machine.receivePeerRekey()
+
+            "ByteLimitRekey" -> machine.requestByteLimitRekey()
+
+            "TimerRekey" -> machine.requestTimerRekey()
 
             else -> error(op)
         }

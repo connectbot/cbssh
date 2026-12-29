@@ -60,13 +60,13 @@ different subsystem has thousands of checks.
 A row covers one client behavior whose failure could admit an unauthorized
 operation, corrupt or misroute a message, lose data or a reply, strand a
 caller, leak ownership or prevent progress under promised service conditions.
-The inventory has 60 rows. It groups related inputs that share a
+The inventory has 61 rows. It groups related inputs that share a
 single decision and lists the evidence for each. Audit the inventory when
 adding a feature, changing an assumption or investigating a defect.
 
 | IDs | Source and applicability |
 |---|---|
-| WIRE, KEX | [SSH transport](https://www.rfc-editor.org/rfc/rfc4253.html), the client handshake deadline, configured trust and algorithm policy, strict KEX, OpenSSH certificates and host updates. Check ordering, acceptance, rejection and effects. |
+| WIRE, KEX | [SSH transport](https://www.rfc-editor.org/rfc/rfc4253.html), the client handshake deadline, configured trust, algorithm and automatic rekey policies, strict KEX, OpenSSH certificates and host updates. Check ordering, acceptance, rejection and effects. |
 | EXT, AUTH | [Extension negotiation](https://www.rfc-editor.org/rfc/rfc8308.html), [user authentication](https://www.rfc-editor.org/rfc/rfc4252.html), [interactive challenges](https://www.rfc-editor.org/rfc/rfc4256.html) and ping correlation. Include failed, repeated, interrupted and partial attempts. |
 | CHAN, FLOW, REQ | [SSH connection protocol](https://www.rfc-editor.org/rfc/rfc4254.html) and client delivery contracts. Include pending work, wrong recipients, both stream directions, backpressure, cancellation and close. |
 | WRITE, LIVE | Client writer ownership, shutdown and conditional service under replenishment. Include both queue admission and receipt. |
@@ -162,14 +162,14 @@ request. The cursor jump keeps this a short test. The
 
 | Reviewed denominator | Required observation |
 |---|---|
-| 60 critical rows | All L4 prerequisites and every mapped L4+ family and mutation pass. Unmapped rows, families and mutations fail. |
-| 5,569 command cases | Try each outgoing input from every reachable bounded menu node, including refusals, self-loops and returns to visited states. |
-| 121 Kotlin transitions and six constructor outcomes | Fire every declared protocol transition in the five machines. Match startup leaves and the commands triggering each transition. |
-| 2,925 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
+| 61 critical rows | All L4 prerequisites and every mapped L4+ family and mutation pass. Unmapped rows, families and mutations fail. |
+| 5,741 command cases | Try each outgoing input from every reachable bounded menu node, including refusals, self-loops and returns to visited states. |
+| 123 Kotlin transitions and six constructor outcomes | Fire every declared protocol transition in the five machines. Match startup leaves and the commands triggering each transition. |
+| 2,930 bounded programs | Exercise every legal ordering of the declared alternatives, including fixed boundary cases. |
 | 1,248 runnable choices | At each of the 813 distinct prefixes with runnable work, exercise every reported next coroutine. Check this independently on the TLC and JVM traces. |
-| 13,802 distinct steps | Compare 9,196 positive and 4,606 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
-| 3,743 effect slots and 11,886 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
-| 108 implementation mutations | Detect 101 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 307 registered control runs. |
+| 13,997 distinct steps | Compare 9,231 positive and 4,766 negative results with their post-state. A schedule step can report successful delivery of an input whose protocol outcome is rejection in the state or effects. |
+| 3,770 effect slots and 12,066 silent steps | Compare each ordered observable value at its exact step. Require an empty sequence for silence. Multiple effects can occur at one step. |
+| 112 implementation mutations | Detect 105 targeted replay faults and seven snapshot faults at the intended observation. These are included in the 315 registered control runs. |
 
 These counts describe the current [inventory](correspondence.tsv).
 The [report](README.md#critical-requirement-coverage) gives measured and
@@ -470,8 +470,28 @@ the strict KEX extension and the client's lifecycle contract.
 | Remember traffic preceding initial KEXINIT until negotiation resolves. Check the strict rejection path, clear history on acceptance, reject non-KEX traffic during strict initial exchange and reset the corresponding sequence number on each protection switch. | `StrictKexInitMustBeFirst`, `AcceptedInitialKexPacketOrderClearsHistory`, `StrictInitialKexRejectsNonKexPackets`, `StrictKexProtectionSwitchesResetSequenceNumbers` |
 | Require initial key activation before starting authentication. Allow one outstanding authentication request and clear its pending flag on the modeled responses. Accept authentication packets and success in the appropriate phase. | `UserAuthenticationRequiresInitialNewKeys`, `AuthenticationRequestIsGuarded`, `AuthenticationRequestResponseClearsPending`, `AuthenticationPacketIsGuarded`, `AuthenticationSuccessIsGuarded` |
 | Restrict authenticated events and effects to their permitted phase. Keep the established-authentication fact across rekey. Do not allocate channels before authentication. | `AuthenticatedEventsAreGuarded`, `NoAuthenticatedEffectsBeforeAuthentication`, `AuthenticationStateIsMonotonic`, `NoChannelsBeforeAuthentication` |
+| Allow byte-limit and timer rekey only after authentication succeeds. A peer KEXINIT can interrupt a pending authentication request. | `AutomaticRekeyRequiresAuthentication`, `SshComparison.Allowed`, `SshComparison.Required` |
 | Save and restore the correct state across rekey. Preserve channel state and eligibility for local channel operations. Suppress higher-layer send effects during KEX. Check actual writer gating separately. | `RekeyStartIsWellFormed`, `RekeyingHasSavedPostAuthenticationState`, `RekeyCompletionIsWellFormed`, `RekeyTransitionsPreserveChannels`, `AuthenticatedRekeyChannelGuardsRemainEnabled`, `NoHigherLayerPacketsSentDuringKex` |
 | Once established, authentication and strict KEX stay established. A disconnected connection never resumes. These temporal safety properties make no promise that a session reaches those states. | `AuthenticationNeverDowngrades`, `StrictKexIsSticky`, `DisconnectedIsTerminal` |
+
+#### Automatic rekey during login
+
+[KEX-12](requirements.tsv) is a client interoperability policy. The
+[transport reference](TransportReference.tla) separates `PeerRekey`,
+`ByteLimitRekey` and `TimerRekey`. The lifecycle check treats the two
+automatic triggers as inputs. It checks when each can start an exchange.
+[Transport witnesses](TransportWitness.tla) probe refusals before login,
+both successful starts and a peer exchange that restores pending authentication.
+
+[Authentication schedules](AuthenticationSchedules.tla) exercise the
+connection with a simulated peer and virtual time. A large banner crosses
+the byte limit before success or on either side of a failed attempt.
+The next successful login must complete one exchange. A login lasting
+longer than the configured interval must wait a full interval after
+success before the first timed exchange. The replay checks the peer's
+exchange count, pending request and authentication result after each step.
+These finite schedules assume a responsive peer. They do not prove progress
+under arbitrary timing, packet sizes or repeated interruptions.
 
 #### Directional key changes and overlapping exchanges
 

@@ -17,6 +17,7 @@ KEX-10	Transport;Authentication	duplicate-kex
 EXT-01	Transport;Extensions	reset-extensions
 EXT-02	Extensions	ping-id
 KEX-11	Epochs;Handshake;Writer;WriterTasks	epoch-single-gate;epoch-leak-cipher;epoch-leak-aead;epoch-inbound-reset;epoch-outbound-reset;epoch-no-buffer;writer-lost-callback
+KEX-12	Transport;Authentication	early-byte-rekey;early-timer-rekey;lost-byte-rekey;lost-timer-rekey
 AUTH-01	Transport;Handshake;Authentication	no-start-auth;no-activate
 AUTH-02	Transport;Authentication	auth-compete;auth-early-clear;auth-abandoned
 AUTH-03	Transport;Authentication	auth-withdrawal;auth-no-partial

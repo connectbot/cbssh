@@ -4,7 +4,9 @@ no-start-auth	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,Host
 no-activate	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,HostKeyVerified,ReceiveNewKeys	6	effects	receiveNewKeys,sendClientExtInfo,sendServiceRequest.ssh-userauth
 no-newkeys-reset	Transport/Connect,ReceiveVersion,StrictInit,ReceiveKex.DhReply,HostKeyVerified	5	effects	commit,sendNewKeys
 omit-early-marker	Transport/Connect,ReceiveVersion,ReceiveNonKexPacket	3	state	WaitKexInit,false,false,false,false,false,true
-no-rekey-start	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,HostKeyVerified,ReceiveNewKeys,ReceiveServiceAccept,BeginAuthentication,AuthenticationSuccess,RekeyStarted	10	state	WaitKexInit,false,false,false,false,false,true
+early-byte-rekey	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,HostKeyVerified,ReceiveNewKeys,ReceiveServiceAccept,BeginAuthentication,ByteLimitRekey	9	acceptance	true
+early-timer-rekey	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,HostKeyVerified,ReceiveNewKeys,ReceiveServiceAccept,BeginAuthentication,TimerRekey	9	acceptance	true
+no-rekey-start	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,HostKeyVerified,ReceiveNewKeys,ReceiveServiceAccept,BeginAuthentication,AuthenticationSuccess,PeerRekey	10	state	WaitKexInit,false,false,false,false,false,true
 lost-auth-success	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,HostKeyVerified,ReceiveNewKeys,ReceiveServiceAccept,BeginAuthentication,AuthenticationSuccess	9	state	Authenticated,false,false,true,false,true,false
 lost-global	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,HostKeyVerified,ReceiveNewKeys,ReceiveServiceAccept,BeginAuthentication,AuthenticationSuccess,SendGlobalRequest	10	effects	-
 wrong-recipient	Transport/Connect,ReceiveVersion,PlainInit,ReceiveKex.DhReply,HostKeyVerified,ReceiveNewKeys,ReceiveServiceAccept,BeginAuthentication,AuthenticationSuccess,ReceiveChannelSuccess	10	effects	receiveChannelSuccess.0
@@ -40,6 +42,8 @@ auth-no-partial	Authentication/Discover,Offer,Challenge,Partial,Rekey,Success,St
 auth-compete	Authentication/Discover,Compete,Success,Stop	3	state	Waiting,Error,false,false,Authenticated,0,false
 auth-abandoned	Authentication/Discover,Stop	2	state	Waiting,Idle,false,false,Disconnected,0,true
 auth-early-clear	Authentication/Discover,Offer,Challenge,Overlap,Success,Stop	3	state	Waiting,Idle,false,false,Authenticating,0,false
+lost-byte-rekey	Authentication/Password,ByteLimit,Success,Stop	3	state	Success,Idle,false,false,Authenticated,0,false
+lost-timer-rekey	Authentication/Password,LoginDelay,Success,BeforeDeadline,Deadline,Stop	5	state	Success,Idle,false,false,Authenticated,0,false
 auth-rekey	Authentication/Password,Overlap,Rekey,Success,Stop	3	state	Waiting,Error,false,false,Authenticating,1,false
 ping-id	Extensions/Full,Login,Pair,One,Rekey,Short,Stop	4	state	true,true,ssh-ed25519,false,1,Waiting,Success
 reset-extensions	Extensions/Minimal,Update,Extra,Login,Pair,Stop	2	state	true,true,rsa-sha2-256,false,0

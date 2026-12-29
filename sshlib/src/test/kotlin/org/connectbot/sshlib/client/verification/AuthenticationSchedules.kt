@@ -23,6 +23,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.connectbot.sshlib.AlgorithmCategory
@@ -56,6 +57,8 @@ internal suspend fun TestScope.peer(
         override suspend fun verify(key: PublicKey) = true
     },
     policy: SshCryptoPolicy? = null,
+    rekeyIntervalMs: Long = Long.MAX_VALUE,
+    rekeyBytesLimit: Long = Long.MAX_VALUE,
     configure: FakeSshServer.() -> Unit = {},
     block: suspend (SshConnection, FakeSshServer, PausedTransport) -> Unit,
 ) {
@@ -81,8 +84,8 @@ internal suspend fun TestScope.peer(
             transport = transport,
             hostKeyVerifier = verifier,
             coroutineDispatcher = dispatcher,
-            rekeyIntervalMs = Long.MAX_VALUE,
-            rekeyBytesLimit = Long.MAX_VALUE,
+            rekeyIntervalMs = rekeyIntervalMs,
+            rekeyBytesLimit = rekeyBytesLimit,
         )
     }
     try {
@@ -110,7 +113,10 @@ internal fun Deferred<AuthResult>?.authResult(): String {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun History.authentication(ops: List<String>) = runTest {
-    peer { connection, server, transport ->
+    peer(
+        rekeyIntervalMs = if ("LoginDelay" in ops) 1_000L else Long.MAX_VALUE,
+        rekeyBytesLimit = if ("ByteLimit" in ops) 16_384L else Long.MAX_VALUE,
+    ) { connection, server, transport ->
         check(connection.connect() == ConnectResult.Success)
         server.observeAuth = ::effect
         val gate = CompletableDeferred<Unit>()
@@ -186,6 +192,14 @@ internal fun History.authentication(ops: List<String>) = runTest {
                 "Cancel" -> checkNotNull(attempt).cancel()
 
                 "Rekey" -> server.initiateRekey()
+
+                "ByteLimit" -> server.sendUserauthBanner("x".repeat(18_000))
+
+                "LoginDelay" -> advanceTimeBy(1_500)
+
+                "BeforeDeadline" -> advanceTimeBy(999)
+
+                "Deadline" -> advanceTimeBy(1)
 
                 "Offer" -> server.sendUserauthFailure(setOf("keyboard-interactive", "password"), false)
 

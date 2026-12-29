@@ -53,7 +53,7 @@ class SshClientStateMachineTest {
         assertTrue(machine.beginAuthentication())
         assertTrue(machine.authenticationSuccess())
         assertTrue(machine.isPostAuthenticated())
-        assertTrue(machine.requestRekey())
+        assertTrue(machine.requestByteLimitRekey())
         assertFalse(machine.isPostAuthenticated())
         assertTrue(machine.isKexInProgress())
         assertTrue(machine.isWaitingForKexInit())
@@ -111,6 +111,29 @@ class SshClientStateMachineTest {
     }
 
     @Test
+    fun `automatic rekey requires successful authentication`() = runTest {
+        val callbacks = RecordingCallbacks()
+        val machine = authenticationReadyMachine(callbacks)
+        suspend fun assertDeferred() {
+            callbacks.actions.clear()
+            assertFalse(machine.requestByteLimitRekey())
+            assertFalse(machine.requestTimerRekey())
+            assertTrue(callbacks.actions.isEmpty())
+            assertFalse(machine.isKexInProgress())
+        }
+        assertDeferred()
+        assertTrue(machine.beginAuthentication())
+        assertDeferred()
+        assertTrue(machine.authenticationFailure())
+        assertDeferred()
+        assertTrue(machine.beginAuthentication())
+        assertTrue(machine.authenticationSuccess())
+        callbacks.actions.clear()
+        assertTrue(machine.requestTimerRekey())
+        assertEquals(listOf("rekeyStarted", "sendKexInit"), callbacks.actions)
+    }
+
+    @Test
     fun `pending authorization cannot bypass authentication`() = runTest {
         val callbacks = RecordingCallbacks()
         val machine = authenticationReadyMachine(callbacks)
@@ -121,7 +144,7 @@ class SshClientStateMachineTest {
             release.await()
         }
 
-        val rekey = async { machine.requestRekey() }
+        val rekey = async { machine.receivePeerRekey() }
         entered.await()
         val authorization = async { machine.authorizeAuthenticatedPacket() }
 
@@ -204,7 +227,7 @@ class SshClientStateMachineTest {
         assertTrue(machine.beginAuthentication())
         assertTrue(machine.authenticationSuccess())
 
-        assertTrue(machine.requestRekey())
+        assertTrue(machine.requestByteLimitRekey())
         assertTrue(callbacks.rekeying)
         assertTrue(machine.receiveKexInit(SshMsgKexinit()))
         assertTrue(machine.receiveKexEcdhReply(SshMsgKexEcdhReply()))
@@ -231,7 +254,7 @@ class SshClientStateMachineTest {
         assertTrue(machine.authenticationSuccess())
 
         callbacks.strictKexNegotiated = false
-        assertTrue(machine.requestRekey())
+        assertTrue(machine.requestByteLimitRekey())
         assertTrue(machine.receiveKexInit(SshMsgKexinit()))
         assertTrue(machine.receiveKexEcdhReply(SshMsgKexEcdhReply()))
         assertTrue(machine.hostKeyVerified())
@@ -302,7 +325,7 @@ class SshClientStateMachineTest {
         assertTrue(machine.beginAuthentication())
         assertTrue(machine.authenticationSuccess())
 
-        assertTrue(machine.requestRekey())
+        assertTrue(machine.requestByteLimitRekey())
         assertTrue(machine.authorizeNonKexPacket("IGNORE during rekey"))
         assertTrue(machine.receiveIgnore())
     }
@@ -337,7 +360,7 @@ class SshClientStateMachineTest {
         assertTrue(machine.receiveGlobalSuccess(byteArrayOf()))
         assertTrue(machine.receiveGlobalFailure())
         assertEquals(listOf("sendGlobalRequest", "completeGlobalRequestSuccess", "completeGlobalRequestFailure"), callbacks.actions)
-        assertTrue(machine.requestRekey())
+        assertTrue(machine.requestByteLimitRekey())
         assertFalse(machine.sendGlobalRequest(byteArrayOf(), reply))
         assertFalse(machine.receiveGlobalFailure())
     }
