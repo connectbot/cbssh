@@ -329,6 +329,7 @@ class SshConnection(
         private const val KEX_EXT_INFO_C = "ext-info-c"
         private const val SERVICE_SSH_CONNECTION = "ssh-connection"
         private const val KEY_TYPE_SSH_RSA = "ssh-rsa"
+        private val OPENSSH_BEFORE_96 = Regex("""^SSH-(?:2\.0|1\.99)-OpenSSH_(?:[1-8]\.\d+|9\.[0-5])(?:p\d+)?(?:[ _-]|$)""")
         private const val CHANNEL_FORWARDED_TCPIP = "forwarded-tcpip"
         private const val ERROR_SESSION_ID_NOT_ESTABLISHED = "Session ID not established"
         private const val ERROR_CLIENT_PUBLIC_KEY_NOT_GENERATED = "Client public key not generated"
@@ -1098,7 +1099,7 @@ class SshConnection(
             handler.onAuthMethodsAvailable(allowedMethods)
             val candidate = if (AuthMethod.PUBLIC_KEY in allowedMethods) {
                 if (keys == null) {
-                    val supplied = handler.onPublicKeysNeeded()
+                    val supplied = authenticationOffers(handler.onPublicKeysNeeded())
                     keys = if (cryptoPolicy == null) {
                         supplied
                     } else {
@@ -1112,10 +1113,7 @@ class SshConnection(
             }
             val result = if (candidate != null) {
                 triedPublicKeys.add(candidate)
-                when (val probe = probePublicKey(username, candidate, handler, channel)) {
-                    is InternalAuthResult.PkOk -> signPublicKey(username, candidate, handler, channel)
-                    else -> probe
-                }
+                probeAndSignPublicKey(username, candidate, handler, channel)
             } else {
                 val method = selectPasswordMethods(allowedMethods, preferPasswordAuth)
                     .firstOrNull { it !in excludedMethods }
@@ -1172,18 +1170,66 @@ class SshConnection(
         return selected?.takeIf { !restrictPubkeyAlgorithms || it in pubkeyAlgorithms.split(',') }
     }
 
+    private val needsRsaProbeFallback: Boolean
+        get() = OPENSSH_BEFORE_96.containsMatchIn(serverVersion.orEmpty())
+
+    private fun authenticationOffers(keys: List<AuthPublicKey>): List<AuthPublicKey> {
+        if (!needsRsaProbeFallback) return keys
+        // Hardware signers may offer the same RSA blob under both SHA-2 names.
+        // Probe the pair only once per key to avoid exhausting MaxAuthTries.
+        return keys.distinctBy { key ->
+            when (key.algorithmName) {
+                "rsa-sha2-256", "rsa-sha2-512" -> key.copy(algorithmName = KEY_TYPE_SSH_RSA)
+                else -> key
+            }
+        }
+    }
+
+    // Before 9.6 OpenSSH advertised supported signatures without filtering by
+    // PubkeyAcceptedAlgorithms. Only try the other SHA-2 variant, never SHA-1.
+    private fun alternateRsaAlgorithm(selected: String): String? {
+        val alternate = when (certificateSignatureAlgorithm(selected)) {
+            "rsa-sha2-256" -> "rsa-sha2-512"
+            "rsa-sha2-512" -> "rsa-sha2-256"
+            else -> return null
+        }
+        if (!needsRsaProbeFallback || alternate !in serverSigAlgs.orEmpty()) return null
+        val request = if (selected.endsWith(CERTIFICATE_SUFFIX)) certificateAlgorithm(alternate) ?: return null else alternate
+        val allowed = pubkeyAlgorithms.split(',')
+        return request.takeIf {
+            if (restrictPubkeyAlgorithms) it in allowed else allowed.any { name -> certificateSignatureAlgorithm(name) == alternate }
+        }
+    }
+
+    private suspend fun probeAndSignPublicKey(
+        username: String,
+        key: AuthPublicKey,
+        handler: AuthHandler,
+        channel: Channel<InternalAuthResult>,
+    ): InternalAuthResult? {
+        val selected = authenticationAlgorithm(key)
+            ?: return InternalAuthResult.Failure(allowedAuthentications ?: setOf(AuthMethod.PUBLIC_KEY), partialSuccess = false)
+        var offer = if (selected == key.algorithmName) key else key.copy(algorithmName = selected)
+        var probe = probePublicKey(username, offer, handler, channel)
+        if (probe is InternalAuthResult.Failure && !probe.partialSuccess && AuthMethod.PUBLIC_KEY in probe.allowedMethods) {
+            val alternate = alternateRsaAlgorithm(selected) ?: return probe
+            offer = key.copy(algorithmName = alternate)
+            probe = probePublicKey(username, offer, handler, channel)
+        }
+        if (probe !is InternalAuthResult.PkOk) return probe
+        return signPublicKey(username, offer, handler, channel)
+    }
+
     private suspend fun probePublicKey(
         username: String,
         key: AuthPublicKey,
         handler: AuthHandler,
         channel: Channel<InternalAuthResult>,
     ): InternalAuthResult {
-        val effectiveAlgorithmName = authenticationAlgorithm(key)
-            ?: return InternalAuthResult.Failure(allowedAuthentications ?: setOf(AuthMethod.PUBLIC_KEY), partialSuccess = false)
         sendAuthRequest(username, AuthMethod.PUBLIC_KEY) {
             val pubkeyAuth = UserauthRequestPublickey().apply {
                 setHasSignature(0)
-                setPublicKeyAlgorithmName(createAsciiString(effectiveAlgorithmName))
+                setPublicKeyAlgorithmName(createAsciiString(key.algorithmName))
                 setPublicKeyBlob(createByteString(key.publicKeyBlob))
                 _check()
             }
@@ -1201,22 +1247,19 @@ class SshConnection(
         val sid = sessionId ?: throw SshException(ERROR_SESSION_ID_NOT_ESTABLISHED)
         val hostBoundKeyBlob = serverHostKeyBlob.takeIf { serverAdvertisesHostBound }
 
-        val effectiveAlgorithmName = authenticationAlgorithm(key) ?: return null
-
         val signatureData = if (hostBoundKeyBlob != null) {
-            buildHostBoundSignatureData(sid, username, SERVICE_SSH_CONNECTION, effectiveAlgorithmName, key.publicKeyBlob, hostBoundKeyBlob)
+            buildHostBoundSignatureData(sid, username, SERVICE_SSH_CONNECTION, key.algorithmName, key.publicKeyBlob, hostBoundKeyBlob)
         } else {
-            buildSignatureData(sid, username, SERVICE_SSH_CONNECTION, effectiveAlgorithmName, key.publicKeyBlob)
+            buildSignatureData(sid, username, SERVICE_SSH_CONNECTION, key.algorithmName, key.publicKeyBlob)
         }
 
-        val signingKey = if (effectiveAlgorithmName != key.algorithmName) key.copy(algorithmName = effectiveAlgorithmName) else key
-        val signature = handler.onSignatureRequest(signingKey, signatureData) ?: return null
+        val signature = handler.onSignatureRequest(key, signatureData) ?: return null
 
         if (hostBoundKeyBlob != null) {
             sendAuthRequest(username, AuthMethod.PUBLIC_KEY_HOSTBOUND) {
                 val pubkeyAuth = UserauthRequestPublickeyHostbound().apply {
                     setHasSignature(1)
-                    setPublicKeyAlgorithmName(createAsciiString(effectiveAlgorithmName))
+                    setPublicKeyAlgorithmName(createAsciiString(key.algorithmName))
                     setPublicKeyBlob(createByteString(key.publicKeyBlob))
                     setServerHostKey(createByteString(hostBoundKeyBlob))
                     setSignature(createByteString(signature))
@@ -1228,7 +1271,7 @@ class SshConnection(
             sendAuthRequest(username, AuthMethod.PUBLIC_KEY) {
                 val pubkeyAuth = UserauthRequestPublickey().apply {
                     setHasSignature(1)
-                    setPublicKeyAlgorithmName(createAsciiString(effectiveAlgorithmName))
+                    setPublicKeyAlgorithmName(createAsciiString(key.algorithmName))
                     setPublicKeyBlob(createByteString(key.publicKeyBlob))
                     setSignature(createByteString(signature))
                     _check()
