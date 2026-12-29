@@ -21,6 +21,8 @@ import org.connectbot.sshlib.sk.SkAlgorithm
 import org.connectbot.sshlib.sk.SkPublicKeyEncoder
 import org.connectbot.sshlib.sk.SkSignatureBlob
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.Signature
@@ -66,15 +68,18 @@ class SkHostKeyTest {
         }
     }
 
-    @Test
-    fun `webauthn host signature binds client data and extensions`() {
+    @ParameterizedTest
+    @ValueSource(ints = [256, 384])
+    fun `webauthn host signature binds client data and extensions`(bits: Int) {
+        val sk = if (bits == 384) SkAlgorithm.ECDSA_P384 else SkAlgorithm.ECDSA_P256
+        val width = bits / 8
         val generator = KeyPairGenerator.getInstance("EC")
-        generator.initialize(ECGenParameterSpec("secp256r1"))
+        generator.initialize(ECGenParameterSpec("secp${bits}r1"))
         val pair = generator.generateKeyPair()
-        fun coordinate(bytes: ByteArray) = bytes.takeLast(32).toByteArray().let { ByteArray(32 - it.size) + it }
+        fun coordinate(bytes: ByteArray) = bytes.takeLast(width).toByteArray().let { ByteArray(width - it.size) + it }
         val point = (pair.public as ECPublicKey).w
         val raw = byteArrayOf(4) + coordinate(point.affineX.toByteArray()) + coordinate(point.affineY.toByteArray())
-        val key = SkPublicKeyEncoder.encode(SkAlgorithm.ECDSA_P256, raw, "ssh:test")
+        val key = SkPublicKeyEncoder.encode(sk, raw, "ssh:test")
         val message = "exchange hash".toByteArray()
         val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(message)
         val client = "{\"type\":\"webauthn.get\",\"challenge\":\"$challenge\",\"origin\":\"https://example.com\",\"crossOrigin\":false}".toByteArray()
@@ -83,11 +88,13 @@ class SkHostKeyTest {
             val flags = if (extended) 0x81.toByte() else 1.toByte()
             val extensions = if (extended) byteArrayOf(0xa0.toByte()) else byteArrayOf()
             val auth = hash("ssh:test".toByteArray()) + byteArrayOf(flags) + byteArrayOf(0, 0, 0, 1) + extensions
-            val signer = Signature.getInstance("SHA256withECDSA")
+            val signer = Signature.getInstance("SHA${bits}withECDSA")
             signer.initSign(pair.private)
             signer.update(auth + hash(client))
-            val signature = SkSignatureBlob.packWebAuthn(signer.sign(), auth, client, "https://example.com")
-            val algorithm = SkAlgorithm.ECDSA_P256.sshName
+            val signature = SkSignatureBlob.packWebAuthn(sk, signer.sign(), auth, client, "https://example.com")
+            val algorithm = sk.sshName
+            val other = if (bits == 384) SkAlgorithm.ECDSA_P256 else SkAlgorithm.ECDSA_P384
+            assertFalse(SignatureVerifier.verify(key, signature, message, other.sshName))
             assertTrue(SignatureVerifier.verify(key, signature, message, algorithm))
             assertFalse(SignatureVerifier.verify(key, signature, message + 0, algorithm))
             assertTrue(SignatureVerifier.verifyWithKeyType(key, signature, message))

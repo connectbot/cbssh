@@ -28,6 +28,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.connectbot.sshlib.SshException
+import org.connectbot.sshlib.sk.SkAlgorithm
 import org.connectbot.sshlib.sk.SkSignatureBlob
 import org.junit.jupiter.api.Test
 import java.security.MessageDigest
@@ -61,6 +62,10 @@ class WebAuthnAuthTest {
 
     @Test fun responsePreservesBytes() {
         for (origin in listOf("https://example.com", "android:apk-key-hash:abc")) {
+            assertContentEquals(
+                SkSignatureBlob.packWebAuthn(SkAlgorithm.ECDSA_P384, der, auth(), client(origin), origin),
+                WebAuthnAuth.signatureFromResponseJson(SkAlgorithm.ECDSA_P384, response(client(origin)), rp, challenge),
+            )
             assertContentEquals(SkSignatureBlob.packWebAuthn(der, auth(), client(origin), origin), WebAuthnAuth.signatureFromResponseJson(response(client(origin)), rp, challenge))
         }
     }

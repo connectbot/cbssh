@@ -25,6 +25,10 @@ internal fun signatureVerificationAlgorithm(signatureAlgorithm: String): String 
     "webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
     -> SK_ECDSA
 
+    "webauthn-sk-ecdsa-sha2-nistp384@openssh.com",
+    "webauthn-sk-ecdsa-sha2-nistp384-cert-v01@openssh.com",
+    -> "sk-ecdsa-sha2-nistp384@openssh.com"
+
     else -> signatureAlgorithm
 }
 
