@@ -30,6 +30,8 @@ import org.connectbot.sshlib.protocol.SkEcdsaP256PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEcdsaP384PublicKeyBlob
 import org.connectbot.sshlib.protocol.SkEd25519PublicKeyBlob
 import org.connectbot.sshlib.protocol.SshEd25519PublicKeyBlob
+import org.connectbot.sshlib.protocol.SshMldsaP384PublicKeyBlob
+import org.connectbot.sshlib.protocol.SshMldsaPublicKeyBlob
 import org.connectbot.sshlib.protocol.SshPublicKey
 import org.connectbot.sshlib.protocol.SshRsaPublicKeyBlob
 import org.connectbot.sshlib.protocol.toByteArray
@@ -109,7 +111,7 @@ class SshCertificate private constructor(
             validateCertifiedKey(raw, baseType)
             val caStream = ByteBufferKaitaiStream(wire.signatureKey().data())
             val ca = SshPublicKey(caStream).apply { _read() }
-            if (!caStream.isEof || ca.algorithmName() !in setOf("ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521")) {
+            if (!caStream.isEof || ca.algorithmName() !in setOf("ssh-mldsa44-ed25519", "ssh-mldsa87-p384", "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521")) {
                 throw SshException("Unsupported certificate authority key")
             }
             validateCertifiedKey(wire.signatureKey().data(), ca.algorithmName())
@@ -132,6 +134,10 @@ class SshCertificate private constructor(
             val key = SshPublicKey(stream).apply { _read() }
             if (!stream.isEof) throw SshException("Trailing bytes after certified public key")
             val valid = when (val blob = key.keyBlob()) {
+                is SshMldsaPublicKeyBlob -> type == "ssh-mldsa44-ed25519"
+
+                is SshMldsaP384PublicKeyBlob -> type == "ssh-mldsa87-p384"
+
                 is SshEd25519PublicKeyBlob -> blob.key().data().size == 32
 
                 is SkEd25519PublicKeyBlob -> blob.publicKey().data().size == 32

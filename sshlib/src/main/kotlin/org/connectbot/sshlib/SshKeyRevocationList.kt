@@ -19,7 +19,7 @@ package org.connectbot.sshlib
 
 import io.kaitai.struct.ByteBufferKaitaiStream
 import io.kaitai.struct.KaitaiStruct
-import org.connectbot.sshlib.crypto.CERTIFICATE_SUFFIX
+import org.connectbot.sshlib.crypto.isCertificateAlgorithm
 import org.connectbot.sshlib.protocol.SshKrl
 import org.connectbot.sshlib.protocol.SshPublicKey
 import java.math.BigInteger
@@ -35,7 +35,7 @@ class SshKeyRevocationList private constructor(
     /** Check a raw key or certificate, including revocation of its certified key or CA. */
     @Throws(SshException::class)
     fun isRevoked(key: PublicKey): Boolean = certificateInput("revocation query") {
-        if (key.type.endsWith(CERTIFICATE_SUFFIX)) {
+        if (key.type.isCertificateAlgorithm()) {
             val certificate = SshCertificate.decode(key.encoded)
             if (certificate.algorithmName != key.type) throw SshException("Certificate key type mismatch")
             isKeyRevoked(certificate.publicKey.encoded) || isKeyRevoked(certificate.signatureKey.encoded) ||
@@ -174,7 +174,7 @@ class SshKeyRevocationList private constructor(
         private fun validateRawKey(blob: ByteArray) {
             val stream = ByteBufferKaitaiStream(blob)
             val key = SshPublicKey(stream).apply { _read() }
-            if (!stream.isEof || key.algorithmName().endsWith(CERTIFICATE_SUFFIX)) throw SshException("Expected a raw KRL public key")
+            if (!stream.isEof || key.algorithmName().isCertificateAlgorithm()) throw SshException("Expected a raw KRL public key")
         }
     }
 }

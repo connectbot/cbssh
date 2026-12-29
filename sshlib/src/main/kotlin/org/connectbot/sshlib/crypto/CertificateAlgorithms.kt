@@ -20,6 +20,8 @@ package org.connectbot.sshlib.crypto
 internal const val CERTIFICATE_SUFFIX = "-cert-v01@openssh.com"
 
 internal val certificateKeyTypes = mapOf(
+    "ssh-mldsa44-ed25519-cert" to "ssh-mldsa44-ed25519",
+    "ssh-mldsa87-p384-cert" to "ssh-mldsa87-p384",
     "ssh-ed25519$CERTIFICATE_SUFFIX" to "ssh-ed25519",
     "ssh-rsa$CERTIFICATE_SUFFIX" to "ssh-rsa",
     "ecdsa-sha2-nistp256$CERTIFICATE_SUFFIX" to "ecdsa-sha2-nistp256",
@@ -30,6 +32,8 @@ internal val certificateKeyTypes = mapOf(
     "sk-ecdsa-sha2-nistp384$CERTIFICATE_SUFFIX" to "sk-ecdsa-sha2-nistp384@openssh.com",
 )
 
+internal fun String.isCertificateAlgorithm(): Boolean = endsWith(CERTIFICATE_SUFFIX) || this in certificateKeyTypes
+
 internal fun certificateSignatureAlgorithm(name: String): String = when (name) {
     "rsa-sha2-256$CERTIFICATE_SUFFIX" -> "rsa-sha2-256"
     "rsa-sha2-512$CERTIFICATE_SUFFIX" -> "rsa-sha2-512"
@@ -37,6 +41,8 @@ internal fun certificateSignatureAlgorithm(name: String): String = when (name) {
 }
 
 internal fun certificateAlgorithm(name: String): String? = when (name) {
+    "ssh-mldsa44-ed25519", "ssh-mldsa87-p384" -> "$name-cert"
+
     "ssh-ed25519", "ssh-rsa", "rsa-sha2-256", "rsa-sha2-512",
     "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
     -> name + CERTIFICATE_SUFFIX

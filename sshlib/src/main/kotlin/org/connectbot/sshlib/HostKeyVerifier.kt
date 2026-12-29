@@ -18,7 +18,7 @@
 package org.connectbot.sshlib
 
 import org.connectbot.sshlib.crypto.Base64Compat
-import org.connectbot.sshlib.crypto.CERTIFICATE_SUFFIX
+import org.connectbot.sshlib.crypto.isCertificateAlgorithm
 import java.io.File
 
 /**
@@ -116,7 +116,7 @@ class KnownHostsVerifier(
 
     override suspend fun verify(key: PublicKey): Boolean = try {
         val matching = entries.filter { matchesHostPatterns(it.hosts, hostAlias) }
-        val certificate = if (key.type.endsWith(CERTIFICATE_SUFFIX)) SshCertificate.decode(key.encoded) else null
+        val certificate = if (key.type.isCertificateAlgorithm()) SshCertificate.decode(key.encoded) else null
         val revokedKeys = matching.filter { it.marker == "@revoked" }.map { it.key }
         if (revocations?.isRevoked(key) == true || key in revokedKeys ||
             (certificate != null && (certificate.publicKey in revokedKeys || certificate.signatureKey in revokedKeys))

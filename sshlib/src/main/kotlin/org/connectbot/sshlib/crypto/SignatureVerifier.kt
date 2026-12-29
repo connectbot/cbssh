@@ -35,7 +35,7 @@ internal object SignatureVerifier {
      */
     fun verify(serverHostKey: ByteArray, signatureData: ByteArray, exchangeHash: ByteArray, expectedAlgorithm: String): Boolean {
         val keyType = AsciiString(ByteBufferKaitaiStream(serverHostKey)).apply { _read() }.value()
-        if (keyType.endsWith(CERTIFICATE_SUFFIX)) {
+        if (keyType.isCertificateAlgorithm()) {
             val certificate = SshCertificate.decode(serverHostKey)
             val underlying = certificateSignatureAlgorithm(expectedAlgorithm)
             val matches = if (certificate.publicKey.type == "ssh-rsa") {
@@ -82,7 +82,7 @@ internal object SignatureVerifier {
      */
     fun verifyWithKeyType(hostKey: ByteArray, signatureData: ByteArray, data: ByteArray): Boolean {
         val keyTypeName = AsciiString(ByteBufferKaitaiStream(hostKey)).apply { _read() }.value()
-        if (keyTypeName.endsWith(CERTIFICATE_SUFFIX)) {
+        if (keyTypeName.isCertificateAlgorithm()) {
             val certificate = SshCertificate.decode(hostKey)
             return certificate.type == SshCertificate.Type.HOST && validCertificateSignature(certificate) &&
                 verifyWithKeyType(certificate.publicKey.encoded, signatureData, data)

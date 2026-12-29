@@ -36,8 +36,9 @@ class ConnectionInfoTest {
 
     @Test
     fun `post-quantum host authentication is independent of key exchange`() {
-        val pq = setOf("ssh-mldsa44-ed25519", "ssh-mldsa87-p384", "ssh-mldsa-44", "ssh-mldsa-65", "ssh-mldsa-87")
-        for (name in SignatureEntry.entries.map { it.sshName } + "ssh-mldsa87-p384@example.com") {
+        val certificates = setOf("ssh-mldsa44-ed25519-cert", "ssh-mldsa87-p384-cert")
+        val pq = certificates + setOf("ssh-mldsa44-ed25519", "ssh-mldsa87-p384", "ssh-mldsa-44", "ssh-mldsa-65", "ssh-mldsa-87")
+        for (name in SignatureEntry.entries.map { it.sshName } + certificates + "ssh-mldsa87-p384@example.com") {
             val classical = info("curve25519-sha256").copy(serverHostKeyAlgorithm = name)
             val hybrid = classical.copy(kexAlgorithm = "mlkem768x25519-sha256")
             assertFalse(classical.isPostQuantumSecure)
